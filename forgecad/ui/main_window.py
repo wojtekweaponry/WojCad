@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, 
                                QStackedWidget, QToolBar)
 
 from forgecad.app_info import APP_NAME, FILE_EXTENSION
-from forgecad.commands.modeling import (AddArc, AddCircle, AddLine, AddPolygon, AddRectangle,
+from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLine, AddPolygon,
+                                        AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
                                         MoveSketchPoint, RemoveSketchEntities, SetCircleRadius,
                                         SetFeatureParams, SetSuppressed)
@@ -21,7 +22,7 @@ from forgecad.document.session import Session
 from forgecad.features.builtin import SketchFeature
 from forgecad.kernel.interface import GeometryKernel
 from forgecad.ui.dialogs import CircleDialog, ExtrudeDialog, PlaneDialog, PointDialog, RectangleDialog
-from forgecad.ui.panels import FeatureTree, PropertyEditor
+from forgecad.ui.panels import ConstraintPanel, FeatureTree, PropertyEditor
 from forgecad.ui.sketch_canvas import SketchCanvas
 from forgecad.ui.viewport import NullViewport
 
@@ -72,6 +73,12 @@ class MainWindow(QMainWindow):
         self.messages.setMaximumBlockCount(2000)
         self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea)
         self._dock("Properties", self.props, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.constraints = ConstraintPanel()
+        self._dock("Constraints", self.constraints, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.constraints.constraintSelected.connect(self.canvas.set_highlight)
+        self.constraints.valueEditRequested.connect(self._edit_constraint_value)
+        self.constraints.removeRequested.connect(
+            lambda ids: self._sketch_cmd(RemoveSketchEntities, list(ids)))
         self._dock("Messages", self.messages, Qt.DockWidgetArea.BottomDockWidgetArea)
         self._units_label = QLabel()
         self._cursor_label = QLabel()
@@ -166,6 +173,25 @@ class MainWindow(QMainWindow):
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
         sketch_menu.addActions(self._sketch_actions)
+
+        constrain_menu = mb.addMenu("&Constrain")
+        self._constraint_actions = [
+            a("&Horizontal", lambda: self.constrain("horizontal"), "H"),
+            a("&Vertical", lambda: self.constrain("vertical"), "V"),
+            a("&Parallel", lambda: self.constrain("parallel")),
+            a("Pe&rpendicular", lambda: self.constrain("perpendicular")),
+            a("&Equal", lambda: self.constrain("equal")),
+            a("&Tangent", lambda: self.constrain("tangent"), "T"),
+            a("&Coincident / Point On", lambda: self.constrain("coincident")),
+            a("C&oncentric", lambda: self.constrain("concentric")),
+            a("&Fix Point", lambda: self.constrain("fix")),
+            a("Point to &Origin", lambda: self.constrain("origin")),
+            a("&Dimension", lambda: self.constrain("dimension"), "D"),
+            a("Horizontal Dimension", lambda: self.constrain("horizontal_distance")),
+            a("Vertical Dimension", lambda: self.constrain("vertical_distance")),
+        ]
+        constrain_menu.addActions(self._constraint_actions)
+        self._sketch_actions += self._constraint_actions
 
         model_menu = mb.addMenu("&Model")
         self.act_extrude = a("&Extrude...", self.extrude, "E")
@@ -296,7 +322,14 @@ class MainWindow(QMainWindow):
             self._active_sketch = ""   # e.g. the sketch was undone away
         in_sketch = bool(self._active_sketch)
         self.stack.setCurrentWidget(self.canvas if in_sketch else self.viewport)
-        self.canvas.set_sketch(doc.find(self._active_sketch).sketch if in_sketch else None)
+        if in_sketch:
+            sketch = doc.find(self._active_sketch).sketch
+            analysis = sketch.analysis()
+            self.canvas.set_sketch(sketch, analysis)
+            self.constraints.show_sketch(sketch, analysis)
+        else:
+            self.canvas.set_sketch(None)
+            self.constraints.show_sketch(None, None)
         self.tree.populate(doc)
         self.props.show_feature(doc.find(self.tree.selected_id()))
         self.viewport.show_document(doc)
@@ -379,6 +412,93 @@ class MainWindow(QMainWindow):
         if sketch is not None:
             self._say(f"Finished {sketch.name}. Constraints: {sketch.sketch.constraint_status()}.")
 
+    def _edit_constraint_value(self, constraint_id: str) -> None:
+        feature = self.session.document.find(self._active_sketch)
+        c = feature.sketch.constraints.get(constraint_id) if feature else None
+        if c is None or not c.is_dimension:
+            return
+        unit = "degrees" if c.type == "angle" else "mm"
+        value, ok = QInputDialog.getDouble(self, "Dimension", f"{c.label().split(' ')[0]} ({unit}):",
+                                           abs(c.value) if c.type != "angle" else c.value, -1e6, 1e6, 4)
+        if ok:
+            self._sketch_cmd(SetConstraintValue, constraint_id, value)
+
+    def constrain(self, kind: str) -> None:
+        """Turn the current selection into a constraint of the requested kind."""
+        feature = self.session.document.find(self._active_sketch)
+        if feature is None:
+            return
+        sk = feature.sketch
+        sel = self.canvas.selected_ids()
+        lines = [i for i in sel if i in sk.lines]
+        rounds = [i for i in sel if i in sk.circles or i in sk.arcs]
+        points = [i for i in sel if i in sk.points]
+        plan = self._plan_constraint(kind, sk, lines, rounds, points)
+        if plan is None:
+            needs = {"horizontal": "one or more lines", "vertical": "one or more lines",
+                     "parallel": "two lines", "perpendicular": "two lines",
+                     "equal": "two lines, or two circles/arcs", "tangent": "a line or circle/arc and a circle/arc",
+                     "coincident": "two points, or a point and a line/circle", "concentric": "two circles/arcs",
+                     "fix": "one or more points", "origin": "one point",
+                     "dimension": "a line, a circle/arc, two points, or two lines",
+                     "horizontal_distance": "two points", "vertical_distance": "two points"}[kind]
+            self._say(f"Select {needs} first (click points and geometry; Shift adds to the selection).")
+            return
+        for ctype, refs, needs_value in plan:
+            value = None
+            if needs_value:
+                from forgecad.sketch.constraints import measure
+                current = measure(sk, ctype, tuple(refs))
+                unit = "degrees" if ctype == "angle" else "mm"
+                shown = current if ctype == "angle" else abs(current)
+                value, ok = QInputDialog.getDouble(self, "Dimension", f"{ctype.replace('_', ' ').capitalize()} ({unit}):",
+                                                   shown, -1e6, 1e6, 4)
+                if not ok:
+                    return
+            if self._run(lambda: self.session.execute(AddConstraint(self._active_sketch, ctype, list(refs), value))) is None:
+                return
+        self.canvas.clear_selection()
+
+    @staticmethod
+    def _plan_constraint(kind, sk, lines, rounds, points):
+        """List of (type, refs, needs_value) or None if the selection does not fit."""
+        if kind in ("horizontal", "vertical") and lines and not rounds and not points:
+            return [(kind, [lid], False) for lid in lines]
+        if kind in ("parallel", "perpendicular") and len(lines) == 2 and not rounds and not points:
+            return [(kind, lines, False)]
+        if kind == "equal" and not points:
+            if len(lines) == 2 and not rounds:
+                return [("equal_length", lines, False)]
+            if len(rounds) == 2 and not lines:
+                return [("equal_radius", rounds, False)]
+        if kind == "tangent" and not points and len(lines) + len(rounds) == 2 and rounds:
+            return [("tangent", (lines + rounds) if lines else rounds, False)]
+        if kind == "coincident":
+            if len(points) == 2 and not lines and not rounds:
+                return [("coincident", points, False)]
+            if len(points) == 1 and len(lines) == 1 and not rounds:
+                return [("point_on_line", [points[0], lines[0]], False)]
+            if len(points) == 1 and len(rounds) == 1 and not lines:
+                return [("point_on_circle", [points[0], rounds[0]], False)]
+        if kind == "concentric" and len(rounds) == 2 and not lines and not points:
+            return [("concentric", rounds, False)]
+        if kind == "fix" and points and not lines and not rounds:
+            return [("fix", [p], False) for p in points]
+        if kind == "origin" and len(points) == 1 and not lines and not rounds:
+            return [("coincident", [points[0], "origin"], False)]
+        if kind in ("horizontal_distance", "vertical_distance") and len(points) == 2 and not lines and not rounds:
+            return [(kind, points, True)]
+        if kind == "dimension":
+            if len(lines) == 1 and not rounds and not points:
+                return [("length", lines, True)]
+            if len(rounds) == 1 and not lines and not points:
+                return [("diameter" if rounds[0] in sk.circles else "radius", rounds, True)]
+            if len(points) == 2 and not lines and not rounds:
+                return [("distance", points, True)]
+            if len(lines) == 2 and not rounds and not points:
+                return [("angle", lines, True)]
+        return None
+
     def _sketch_cmd(self, command_cls, *args) -> None:
         if self._active_sketch:
             self._run(lambda: self.session.execute(command_cls(self._active_sketch, *args)))
@@ -416,7 +536,12 @@ class MainWindow(QMainWindow):
         self._run(lambda: self.session.execute(AddCircle(self._active_sketch, cx, cy, radius)))
 
     def _on_sketch_delete(self, entity_ids: list) -> None:
-        self._run(lambda: self.session.execute(RemoveSketchEntities(self._active_sketch, list(entity_ids))))
+        feature = self.session.document.find(self._active_sketch)
+        if feature is None:
+            return
+        ids = [e for e in entity_ids if e in feature.sketch.entity_ids()]
+        if ids:
+            self._run(lambda: self.session.execute(RemoveSketchEntities(self._active_sketch, ids)))
 
     def rectangle_by_size(self) -> None:
         dialog = RectangleDialog(self)

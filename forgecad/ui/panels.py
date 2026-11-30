@@ -156,3 +156,70 @@ class PropertyEditor(QWidget):
                 changed[name] = editor.isChecked()
         if changed and self._feature_id:
             self.paramsEdited.emit(self._feature_id, changed)
+
+
+class ConstraintPanel(QWidget):
+    """Constraints of the active sketch: select to highlight, double-click a
+    dimension to change it, Delete or the button to remove."""
+
+    constraintSelected = Signal(list)          # refs of the selected constraint
+    valueEditRequested = Signal(str)
+    removeRequested = Signal(list)
+
+    def __init__(self, parent=None):
+        from PySide6.QtWidgets import QListWidget
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        self._status = QLabel("No sketch is being edited.")
+        self._status.setWordWrap(True)
+        self._list = QListWidget()
+        self._remove = QPushButton("Delete constraint")
+        layout.addWidget(self._status)
+        layout.addWidget(self._list, 1)
+        layout.addWidget(self._remove)
+        self._refs: dict[str, list[str]] = {}
+        self._list.currentItemChanged.connect(self._on_current)
+        self._list.itemDoubleClicked.connect(lambda item: self.valueEditRequested.emit(item.data(_ID_ROLE)))
+        self._remove.clicked.connect(self._on_remove)
+
+    def show_sketch(self, sketch, analysis) -> None:
+        current = self.selected_id()
+        self._list.blockSignals(True)
+        self._list.clear()
+        self._refs = {}
+        if sketch is None:
+            self._status.setText("No sketch is being edited.")
+            self._list.blockSignals(False)
+            return
+        state_colour = {"full": "#1a1a1a", "under": "#1a46aa", "over": "#c01e1e"}[analysis.state]
+        self._status.setText(f"<span style='color:{state_colour}'><b>{analysis.describe()}</b></span>")
+        from PySide6.QtWidgets import QListWidgetItem
+        bad = set(analysis.conflicting) | set(analysis.redundant)
+        for c in sketch.constraints.values():
+            item = QListWidgetItem(f"{c.label()}   ({', '.join(c.refs)})")
+            item.setData(_ID_ROLE, c.id)
+            if c.id in bad:
+                item.setForeground(QBrush(QColor(190, 30, 30)))
+            self._list.addItem(item)
+            self._refs[c.id] = list(c.refs)
+            if c.id == current:
+                self._list.setCurrentItem(item)
+        self._list.blockSignals(False)
+
+    def selected_id(self) -> str:
+        item = self._list.currentItem()
+        return item.data(_ID_ROLE) if item is not None else ""
+
+    def _on_current(self, item, _previous) -> None:
+        self.constraintSelected.emit(self._refs.get(item.data(_ID_ROLE), []) if item else [])
+
+    def _on_remove(self) -> None:
+        cid = self.selected_id()
+        if cid:
+            self.removeRequested.emit([cid])
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self._on_remove()
+        else:
+            super().keyPressEvent(event)

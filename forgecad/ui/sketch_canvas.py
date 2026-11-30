@@ -17,6 +17,12 @@ Tools
 
 Snapping: points snap to existing end points and centres first (orange
 marker), otherwise to a 1 mm grid. Hold Ctrl to place freely.
+
+Colours: blue geometry can still move (under-constrained), black geometry is
+fully defined by its constraints, red means the constraints conflict.
+Constraints are labelled next to the geometry (H, V, //, perpendicular,
+=, T, ...) and dimensions show their value. Points can be selected too, for
+constraints that need points.
 Middle- or right-drag pans, the wheel zooms.
 """
 from __future__ import annotations
@@ -72,15 +78,28 @@ class SketchCanvas(QWidget):
         self._pan_from: QPointF | None = None
         self._drag_point: str | None = None
         self._drag_pos: tuple[float, float] | None = None
+        self._press_pos: QPointF | None = None
+        self._analysis = None
+        self._highlight: set[str] = set()
         self.polygon_sides = 6
 
     # --- API --------------------------------------------------------------
-    def set_sketch(self, sketch: Sketch | None) -> None:
+    def set_sketch(self, sketch: Sketch | None, analysis=None) -> None:
         self._sketch = sketch
+        self._analysis = analysis
         if sketch is not None:
-            self._selected &= sketch.entity_ids()
+            self._selected &= sketch.entity_ids() | set(sketch.points)
         else:
             self._selected.clear()
+        self.update()
+
+    def set_highlight(self, ids) -> None:
+        """Emphasise geometry, e.g. the items a constraint selected in a list refers to."""
+        self._highlight = set(ids)
+        self.update()
+
+    def clear_selection(self) -> None:
+        self._selected.clear()
         self.update()
 
     def set_tool(self, tool: str) -> None:
@@ -164,6 +183,7 @@ class SketchCanvas(QWidget):
                 r = c.radius * self._scale
                 p.drawEllipse(self._to_screen(*self._xy(c.center)), r, r)
             self._paint_points(p)
+            self._paint_constraints(p)
         self._paint_preview(p)
         if self._snapped:
             p.setPen(QPen(QColor(235, 120, 0), 2))
@@ -180,11 +200,59 @@ class SketchCanvas(QWidget):
             path.lineTo(self._to_screen(*seg.point_at(i / n)))
         p.drawPath(path)
 
+    _GLYPHS = {"horizontal": "H", "vertical": "V", "parallel": "//", "perpendicular": "\u22a5",
+               "equal_length": "=", "equal_radius": "=", "tangent": "T", "concentric": "\u25ce",
+               "coincident": "\u2022", "point_on_line": "\u2022", "point_on_circle": "\u2022",
+               "fix": "F"}
+
+    def _anchor(self, ref: str) -> tuple[float, float]:
+        sk = self._sketch
+        if ref in sk.lines:
+            a, b = self._xy(sk.lines[ref].p1), self._xy(sk.lines[ref].p2)
+            return ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        if ref in sk.circles:
+            c = self._xy(sk.circles[ref].center)
+            return (c[0], c[1] + sk.circles[ref].radius)
+        if ref in sk.arcs:
+            arc = sk.arcs[ref]
+            seg = Seg(self._xy(arc.start), self._xy(arc.end), self._xy(arc.center), True)
+            return seg.point_at(0.5)
+        if ref in sk.points:
+            return self._xy(ref)
+        return (0.0, 0.0)
+
+    def _paint_constraints(self, p: QPainter) -> None:
+        sk = self._sketch
+        stack: dict[str, int] = {}
+        conflicting = set(self._analysis.conflicting) if self._analysis is not None else set()
+        for c in sk.constraints.values():
+            ref = c.refs[0] if c.refs[0] != "origin" else (c.refs[1] if len(c.refs) > 1 else c.refs[0])
+            n = stack.get(ref, 0)
+            stack[ref] = n + 1
+            at = self._to_screen(*self._anchor(ref)) + QPointF(6, -6 - 14 * n)
+            text = c.label().split(" ", 1)[1] if c.is_dimension and c.type != "angle" else None
+            if c.type == "angle":
+                text = f"{c.value:g}\u00b0"
+            elif c.is_dimension:
+                text = ("\u00d8" if c.type == "diameter" else "R " if c.type == "radius" else "") + f"{abs(c.value):g}"
+            else:
+                text = self._GLYPHS.get(c.type, "?")
+            colour = QColor(200, 30, 30) if c.id in conflicting else (
+                QColor(230, 120, 0) if c.id in self._selected or c.id in self._highlight else QColor(90, 60, 140))
+            p.setPen(colour)
+            p.drawText(at, text)
+
     def _paint_points(self, p: QPainter) -> None:
         sk = self._sketch
         centres = {c.center for c in sk.circles.values()} | {a.center for a in sk.arcs.values()}
+        origin = self._to_screen(0.0, 0.0)
+        p.setPen(QPen(QColor(60, 60, 60), 1.5))
+        p.drawEllipse(origin, 3.5, 3.5)
         for pid in sk.points:
             sp = self._to_screen(*self._xy(pid))
+            if pid in self._selected:
+                p.setPen(QPen(QColor(230, 120, 0), 2))
+                p.drawEllipse(sp, 6, 6)
             if pid in centres:
                 p.setPen(QPen(QColor(120, 120, 140), 1))
                 p.drawLine(sp - QPointF(4, 0), sp + QPointF(4, 0))
@@ -195,9 +263,32 @@ class SketchCanvas(QWidget):
                 p.drawRect(QRectF(sp.x() - 2.5, sp.y() - 2.5, 5, 5))
                 p.setBrush(Qt.BrushStyle.NoBrush)
 
+    def _entity_free(self, entity_id: str) -> bool:
+        a, sk = self._analysis, self._sketch
+        if a is None:
+            return True
+        if entity_id in sk.lines:
+            pts = [sk.lines[entity_id].p1, sk.lines[entity_id].p2]
+        elif entity_id in sk.arcs:
+            arc = sk.arcs[entity_id]
+            pts = [arc.center, arc.start, arc.end]
+        elif entity_id in sk.circles:
+            if entity_id in a.free_circles:
+                return True
+            pts = [sk.circles[entity_id].center]
+        else:
+            pts = [entity_id]
+        return any(p in a.free_points for p in pts)
+
     def _pen(self, entity_id: str) -> QPen:
         if entity_id in self._selected:
             return QPen(QColor(230, 120, 0), 2.6)
+        if entity_id in self._highlight:
+            return QPen(QColor(0, 160, 120), 2.6)
+        if self._analysis is not None and not self._analysis.solved:
+            return QPen(QColor(200, 30, 30), 1.8)
+        if not self._entity_free(entity_id):
+            return QPen(QColor(25, 25, 30), 1.8)
         return QPen(QColor(20, 70, 170), 1.8)
 
     def _paint_grid(self, p: QPainter) -> None:
@@ -299,7 +390,9 @@ class SketchCanvas(QWidget):
         if self._tool == "select":
             point = self._point_at(event.position())
             if point is not None:
+                # A press on a point selects it on release, or drags it if the mouse moves.
                 self._drag_point, self._drag_pos = point, None
+                self._press_pos = event.position()
                 return
             hit = self._pick_entity(event.position())
             if not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
@@ -360,7 +453,9 @@ class SketchCanvas(QWidget):
             self._pan_from = event.position()
         self._cursor = self._snap(event.position(), event.modifiers())
         if self._drag_point is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            self._drag_pos = self._cursor
+            moved = self._press_pos is None or (event.position() - self._press_pos).manhattanLength() > 3
+            if moved or self._drag_pos is not None:
+                self._drag_pos = self._cursor
         self.cursorMoved.emit(*self._cursor)
         self.update()
 
@@ -370,11 +465,15 @@ class SketchCanvas(QWidget):
             return
         if event.button() == Qt.MouseButton.LeftButton and self._drag_point is not None:
             point, pos = self._drag_point, self._drag_pos
-            self._drag_point, self._drag_pos = None, None
+            self._drag_point, self._drag_pos, self._press_pos = None, None, None
             if pos is not None:
                 p = self._sketch.points.get(point) if self._sketch else None
                 if p is not None and (p.x, p.y) != pos:
                     self.pointMoved.emit(point, pos[0], pos[1])
+            else:   # a click: select the point
+                if not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+                    self._selected.clear()
+                self._selected.add(point)
             self.update()
 
     def wheelEvent(self, event) -> None:

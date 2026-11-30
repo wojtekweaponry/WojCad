@@ -171,3 +171,16 @@ def test_slot_commands_extrude_and_edit(fake_kernel):
     arc_id = next(iter(s.document.find(sid).sketch.arcs))
     run(command="sketch_remove_entities", entity_ids=[arc_id])
     assert s.document.find(eid).status is FeatureStatus.FAILED
+
+
+def test_dragging_an_arc_end_keeps_the_dragged_position():
+    """Regression (found by CI): the end point of an arc used to snap back onto the old circle."""
+    sk = Sketch()
+    slot(sk)
+    end = sk.find_point(0, -5)        # end of the left arc, start of the bottom line
+    sk.move_point(end, 0, -6)
+    assert (sk.points[end].x, sk.points[end].y) == pytest.approx((0, -6))
+    for arc in sk.arcs.values():
+        c, s, e = (sk.points[arc.center], sk.points[arc.start], sk.points[arc.end])
+        assert math.hypot(e.x - c.x, e.y - c.y) == pytest.approx(math.hypot(s.x - c.x, s.y - c.y), abs=1e-8)
+    assert extract_regions(sk)

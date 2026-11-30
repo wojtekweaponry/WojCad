@@ -323,12 +323,10 @@ class Sketch:
         p.x, p.y = float(x), float(y)
         saved_r = {cid: c.radius for cid, c in self.circles.items()}
         try:
-            for arc in self.arcs.values():
-                if point_id in (arc.center, arc.start, arc.end):
-                    self._project_arc_end(arc)
-            if self.constraints:
-                # Keep the dragged point where it was put if the constraints allow it;
-                # otherwise let the solver find the nearest valid position.
+            if self.constraints or any(point_id in (a.center, a.start, a.end) for a in self.arcs.values()):
+                # Keep the dragged point where it was put if the constraints (and arcs
+                # staying round) allow it; otherwise let the solver find the nearest
+                # valid position. Other geometry moves as little as possible.
                 if not cs.solve_sketch(self, fixed_points={point_id}) and not cs.solve_sketch(self):
                     raise ProfileError("The constraints do not allow that move.")
             self._check_geometry()
@@ -338,14 +336,6 @@ class Sketch:
             for cid, r in saved_r.items():
                 self.circles[cid].radius = r
             raise
-
-    def _project_arc_end(self, arc: Arc) -> None:
-        c, s, e = self.points[arc.center], self.points[arc.start], self.points[arc.end]
-        r = math.hypot(s.x - c.x, s.y - c.y)
-        d = math.hypot(e.x - c.x, e.y - c.y)
-        if r < MIN_SIZE or d < MIN_SIZE:
-            raise ProfileError("That move would collapse an arc to zero size.")
-        e.x, e.y = c.x + (e.x - c.x) * r / d, c.y + (e.y - c.y) * r / d
 
     def _check_geometry(self) -> None:
         for ln in self.lines.values():

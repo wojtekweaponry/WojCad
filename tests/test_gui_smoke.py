@@ -118,3 +118,33 @@ def test_autosave_and_recovery_in_the_window(app, fake_kernel, tmp_path, monkeyp
     assert [f for f in os.listdir(tmp_path / "rec")] == []
     monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
     assert win.offer_recovery() is False          # nothing to recover after a clean close
+
+
+def test_constraints_through_the_window(app, fake_kernel, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    from forgecad.commands.modeling import AddRectangle, CreateSketch
+
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win._enter_sketch(sid)
+    ids = win.session.execute(AddRectangle(sid, 0.0, 0.0, 10.0, 5.0))["entity_ids"]
+    sk = win.session.document.find(sid).sketch
+    win.canvas._selected = {sk.lines[ids[0]].p1}
+    win.constrain("origin")
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (20.0, True))
+    win.canvas._selected = {ids[0]}
+    win.constrain("dimension")
+    win.canvas._selected = {ids[1]}
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (8.0, True))
+    win.constrain("dimension")
+    sk = win.session.document.find(sid).sketch
+    assert sk.analysis().state == "full"
+    assert "Fully constrained" in win.constraints._status.text()
+    assert win.constraints._list.count() == 4 + 3
+    win.canvas._selected = {ids[0], ids[2]}
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    win.constrain("parallel")                         # redundant: refused with a message
+    assert "already determined" in win.messages.toPlainText()
+    win.session.document.dirty = False
+    win.close()
