@@ -266,3 +266,50 @@ def extract_regions(sketch: Sketch) -> list[Region]:
             parent = max(containers[i], key=lambda j: depth[j])
             holes[parent].append(loops[i][0])
     return [Region(loops[i][0], tuple(h)) for i, h in holes.items()]
+
+
+def extract_path(sketch: Sketch) -> list[Seg]:
+    """The sketch's lines and arcs (not construction) as one ordered chain, for sweeps.
+    Open chains run from one free end to the other; closed chains are allowed."""
+    edges = _edges(sketch)
+    if not edges or sketch.circles.keys() - sketch.construction:
+        raise ProfileError("A sweep path must be a chain of lines and arcs (no circles).")
+    canon: dict[str, int] = {}
+    verts: list[Pt2] = []
+    for pid in sorted({p for _e, a, b, _c in edges for p in (a, b)}):
+        pt = (sketch.points[pid].x, sketch.points[pid].y)
+        for i, v in enumerate(verts):
+            if math.hypot(pt[0] - v[0], pt[1] - v[1]) <= WELD_TOL:
+                canon[pid] = i
+                break
+        else:
+            canon[pid] = len(verts)
+            verts.append(pt)
+    adjacency: dict[int, list[tuple[str, int, int, Pt2 | None]]] = {}
+    for eid, p1, p2, centre in edges:
+        a, b = canon[p1], canon[p2]
+        adjacency.setdefault(a, []).append((eid, b, a, centre))
+        adjacency.setdefault(b, []).append((eid, a, a, centre))
+    if any(len(v) > 2 for v in adjacency.values()):
+        raise ProfileError("The sweep path branches; it must be a single chain.")
+    ends = [v for v, links in adjacency.items() if len(links) == 1]
+    if len(ends) not in (0, 2):
+        raise ProfileError("The sweep path must be one connected chain.")
+    start = ends[0] if ends else next(iter(adjacency))
+    segs: list[Seg] = []
+    current, via = start, None
+    while True:
+        nxt = [l for l in adjacency[current] if l[0] != via]
+        if not nxt:
+            break
+        eid, other, arc_start, centre = nxt[0]
+        if centre is None:
+            segs.append(Seg(verts[current], verts[other]))
+        else:
+            segs.append(Seg(verts[current], verts[other], centre, ccw=(arc_start == current)))
+        via, current = eid, other
+        if current == start:
+            break
+    if len(segs) != len(edges):
+        raise ProfileError("The sweep path must be one connected chain.")
+    return segs

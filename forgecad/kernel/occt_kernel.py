@@ -43,7 +43,8 @@ from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Wr
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
-from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle, BRepOffsetAPI_MakeThickSolid, BRepOffsetAPI_ThruSections
+from OCP.BRepOffsetAPI import (BRepOffsetAPI_DraftAngle, BRepOffsetAPI_MakePipe, BRepOffsetAPI_MakeThickSolid,
+                               BRepOffsetAPI_ThruSections)
 from OCP.STEPCAFControl import STEPCAFControl_Writer
 from OCP.TCollection import TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name
@@ -519,6 +520,53 @@ class OcctKernel(GeometryKernel):
             raise KernelError("OCCT could not translate the bodies to STEP.")
         if writer.Write(path) != IFSelect_RetDone:
             raise KernelError(f"OCCT could not write the STEP file '{path}'.")
+
+    def sweep(self, profile_plane: Plane, region: Region, path_plane: Plane, path) -> Shape:
+        if not path:
+            raise KernelError("The sweep path is empty.")
+        mw = BRepBuilderAPI_MakeWire()
+        length = 0.0
+        for seg in path:
+            a, b = _pnt(path_plane.to_3d(*seg.start)), _pnt(path_plane.to_3d(*seg.end))
+            if seg.is_arc:
+                maker = GC_MakeArcOfCircle(a, _pnt(path_plane.to_3d(*seg.point_at(0.5))), b)
+                if not maker.IsDone():
+                    raise KernelError("Could not build a path arc.")
+                me = BRepBuilderAPI_MakeEdge(maker.Value())
+                length += abs(seg.sweep) * seg.radius
+            else:
+                me = BRepBuilderAPI_MakeEdge(a, b)
+                length += math.dist(seg.start, seg.end)
+            if not me.IsDone():
+                raise KernelError("Could not build a path edge.")
+            mw.Add(me.Edge())
+        if not mw.IsDone():
+            raise KernelError("The sweep path pieces do not join into one wire.")
+        pipe = BRepOffsetAPI_MakePipe(mw.Wire(), self._face(profile_plane, region))
+        pipe.Build()
+        if not pipe.IsDone():
+            raise KernelError("OCCT could not sweep the profile along the path.")
+        result = Shape(pipe.Shape())
+        problems = self.check(result)
+        if problems:
+            raise KernelError("The sweep produced invalid geometry (does the path bend tighter than "
+                              "the profile?): " + "; ".join(problems))
+        # When the profile is centred on the path start and square to it, the volume
+        # must equal area x path length (Pappus-Guldinus); check it.
+        c = profile_plane.to_3d(*region.centroid)
+        p0 = path_plane.to_3d(*path[0].start)
+        p1 = path_plane.to_3d(*path[0].point_at(1e-6))
+        tangent = [b - a for a, b in zip(p0, p1)]
+        tl = math.sqrt(sum(t * t for t in tangent))
+        n = profile_plane.normal
+        square = tl > 0 and abs(abs(sum(t * k for t, k in zip(tangent, n))) / tl - 1.0) < 1e-9
+        if square and math.dist(c, p0) < 1e-6:
+            expected = region.area * length
+            volume = self._volume(result.native)
+            if abs(volume - expected) > 1e-4 * max(expected, 1.0):
+                raise KernelError(f"Sweep volume {volume:.6f} mm^3 does not match area x path length "
+                                  f"{expected:.6f} mm^3; refusing it.")
+        return result
 
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         trsf = gp_Trsf()

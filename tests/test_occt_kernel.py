@@ -607,3 +607,19 @@ def test_named_step_export_two_bodies(occt_kernel, tmp_path):
     assert not any("names not found" in w for w in report.warnings), report.warnings
     assert report.reimported.solids == 2
     assert report.reimported.volume == pytest.approx(12000 + math.pi * 25 * 5, rel=1e-6)
+
+
+def test_sweep_pipe_along_bent_path_exact(occt_kernel):
+    s = Session(occt_kernel)
+    prof = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=prof, cx=0, cy=0, radius=3)
+    path = _run(s, command="create_sketch", plane="XZ")["feature_id"]
+    _run(s, command="sketch_add_line", sketch_id=path, x1=0, y1=0, x2=0, y2=50, auto_constrain=False)
+    _run(s, command="sketch_add_line", sketch_id=path, x1=0, y1=50, x2=30, y2=50, auto_constrain=False)
+    corner = s.document.find(path).sketch.find_point(0, 50)
+    _run(s, command="sketch_fillet_corner", sketch_id=path, point_id=corner, radius=10)
+    sw = _run(s, command="create_sweep", profile=prof, path=path)["feature_id"]
+    f = s.document.find(sw)
+    assert f.status is FeatureStatus.OK, f.message
+    length = 40 + 20 + math.pi / 2 * 10
+    assert f.signature.volume == pytest.approx(math.pi * 9 * length, rel=1e-4)

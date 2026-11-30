@@ -606,6 +606,31 @@ class CreateDraft(Command):
 
 @register_command
 @dataclass
+class CreateSweep(Command):
+    """Sweep the profile sketch along the path sketch (a chain of lines and arcs)."""
+
+    name = "create_sweep"
+    label = "Sweep"
+    profile: str = ""
+    path: str = ""
+    operation: str = "new"
+    target: str = ""
+
+    def validate(self, document) -> None:
+        _sketch(document, self.profile)
+        _sketch(document, self.path)
+        _check_target(document, self.operation, self.target)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("sweep", document.new_feature_id(), document.unique_name("Sweep"),
+                                 {"profile": self.profile, "path": self.path, "operation": self.operation,
+                                  "target": self.target if self.operation != "new" else ""})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class SetMaterial(Command):
     """Set the document material (used for mass)."""
 

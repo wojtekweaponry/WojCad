@@ -239,6 +239,10 @@ class GeometryKernel(ABC):
         """STEP export keeping each body's name (XDE)."""
 
     @abstractmethod
+    def sweep(self, profile_plane: Plane, region: Region, path_plane: Plane, path: Sequence) -> Shape:
+        """Sweep a closed profile along a chain of segments (Seg) lying in path_plane."""
+
+    @abstractmethod
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
         "mirror" {plane: XY/XZ/YZ}, all about the origin."""

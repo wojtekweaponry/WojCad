@@ -17,7 +17,8 @@ from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLin
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
                                         CreateBoolean, CreateFillet, CreateHole, CreatePattern,
-                                        CreateDraft, CreatePushPull, CreateRemoveFaces, CreateShell,
+                                        CreateDraft, CreateLoft, CreatePushPull, CreateRemoveFaces, CreateShell,
+                                        CreateSweep,
                                         SetMaterial,
                                         CreateRevolve,
                                         MoveSketchPoint,
@@ -264,6 +265,11 @@ class MainWindow(QMainWindow):
         model_menu.addAction(self.act_boolean)
         model_menu.addSeparator()
         model_menu.addActions([self.act_pushpull, self.act_remove])
+        model_menu.addSeparator()
+        self.act_loft = a("&Loft Between Sketches...", self.loft)
+        self.act_sweep = a("S&weep Along Path...", self.sweep)
+        self.act_shell = a("S&hell...", self.shell)
+        model_menu.addActions([self.act_loft, self.act_sweep, self.act_shell])
         model_menu.addSeparator()
         model_menu.addAction(a("Material...", self.choose_material))
 
@@ -798,6 +804,38 @@ class MainWindow(QMainWindow):
     def _value(self, title: str, label: str, value: float, low: float = -1e6) -> float | None:
         number, ok = QInputDialog.getDouble(self, title, label, value, low, 1e6, 4)
         return number if ok else None
+
+    def _pick_sketch(self, title: str, prompt: str, exclude: tuple = ()) -> str | None:
+        sketches = [f for f in self.session.document.features if isinstance(f, SketchFeature) and f.id not in exclude]
+        if not sketches:
+            self._say("Not enough sketches for this operation.")
+            return None
+        name, ok = QInputDialog.getItem(self, title, prompt, [f.name for f in sketches], 0, False)
+        return next(f.id for f in sketches if f.name == name) if ok else None
+
+    def loft(self) -> None:
+        first = self._pick_sketch("Loft", "First profile sketch:")
+        second = self._pick_sketch("Loft", "Second profile sketch:", (first,)) if first else None
+        if first and second:
+            self._after_create(self._run(lambda: self.session.execute(CreateLoft([first, second]))))
+
+    def sweep(self) -> None:
+        profile = self._pick_sketch("Sweep", "Profile sketch (one closed shape):")
+        path = self._pick_sketch("Sweep", "Path sketch (chain of lines/arcs):", (profile,)) if profile else None
+        if profile and path:
+            self._after_create(self._run(lambda: self.session.execute(CreateSweep(profile, path))))
+
+    def shell(self) -> None:
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        if not bodies:
+            return
+        dialog = FaceRuleDialog("Shell - faces to leave open", bodies, False, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        target, faces, _ = dialog.result()
+        thickness = self._value("Shell", "Wall thickness (mm):", 2.0, 0.001)
+        if thickness:
+            self._after_create(self._run(lambda: self.session.execute(CreateShell(target, faces, thickness))))
 
     def measure_selection(self) -> None:
         items = [sub for _fid, sub in self._picked]

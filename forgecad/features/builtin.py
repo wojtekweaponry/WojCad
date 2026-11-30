@@ -815,3 +815,48 @@ class DraftFeature(Feature):
         shape, self.face_count = ctx.kernel.draft(_body(ctx, self.target).result, self.faces,
                                                   self.angle, self.pull, self.neutral)
         return shape
+
+
+@register_feature
+class SweepFeature(Feature):
+    """Sweep the closed profile of one sketch along the line/arc chain of another."""
+
+    type_name = "sweep"
+    display_type = "Sweep"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.profile = ""
+        self.path = ""
+        self.operation = "new"
+        self.target = ""
+
+    def dependencies(self) -> list[str]:
+        return [self.profile, self.path] + ([self.target] if self.target else [])
+
+    def consumes(self) -> list[str]:
+        return [self.target] if self.target else []
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        for key in ("profile", "path"):
+            if not isinstance(merged.get(key), str) or not merged[key]:
+                raise FeatureError(f"A sweep needs a {key} sketch.")
+        if merged["profile"] == merged["path"]:
+            raise FeatureError("The profile and the path must be different sketches.")
+        operation, target = _check_operation(merged)
+        self.profile, self.path, self.operation, self.target = merged["profile"], merged["path"], operation, target
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"profile": self.profile, "path": self.path, "operation": self.operation, "target": self.target}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        from forgecad.sketch.profiles import extract_path
+        prof = _sketch_source(ctx, self.profile, "swept")
+        path = _sketch_source(ctx, self.path, "used as a path")
+        regions = extract_regions(prof.sketch)
+        if len(regions) != 1:
+            raise FeatureError(f"'{prof.name}' must contain exactly one closed profile to sweep.")
+        tool = ctx.kernel.sweep(prof.plane(), regions[0], path.plane(), extract_path(path.sketch))
+        return _apply_operation(ctx, self, tool)

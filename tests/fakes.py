@@ -225,6 +225,12 @@ class FakeKernel(GeometryKernel):
             for name, _s in parts:
                 fh.write(f"#1=PRODUCT('{name}','{name}','',(#2));\n")
 
+    def sweep(self, profile_plane, region, path_plane, path):
+        length = sum(abs(sg.sweep) * sg.radius if sg.is_arc else math.dist(sg.start, sg.end) for sg in path)
+        pts = [path_plane.to_3d(*sg.point_at(t / 8)) for sg in path for t in range(9)]
+        bbox = [min(p[i] for p in pts) for i in range(3)] + [max(p[i] for p in pts) for i in range(3)]
+        return Shape({"volume": region.area * length, "area": 0.0, "bbox": bbox, "solids": 1, "faces": 3})
+
     def measure(self, items):
         return {"items": len(items)}
 
