@@ -48,6 +48,12 @@ Source: CadQuery wiki "OCCT resources", plus notes on why each matters here.
 | CadQuery, build123d, OCP | Apache-2.0 | OCP is our binding; CadQuery/build123d show robust OCP usage. |
 | Pliable (DesignWeaver3D/Pliable) | AGPL-3.0 | Ideas only, no code. Alpha direct modeler on OCP/build123d: push/pull, drag-to-fillet, "related faces" rules (coplanar, equal radius, coaxial), defeaturing; SolveSpace sketch solver. Closest existing open-source take on Solid Edge-style direct editing. |
 | DeclaraCAD | GPL-3.0 | Ideas only, no code. |
+| cadmpeg (cadmpeg/cadmpeg) | Apache-2.0 | Rust CLI that reads native CAD files (Solid Edge .par/.psm/.asm at its "L2 geometry" level as of 2026-11-29; SolidWorks, Inventor, CATIA L3) and converts to STEP. Candidate route for legacy Solid Edge parts without Solid Edge: run as a separate tool, then import + heal. Test on real files. |
+| brepjs (andymai/brepjs) | Apache-2.0 | TypeScript OCCT library aimed at AI agents writing parts; ideas for the AI command API. |
+| vcad (muni-works/vcad) | Apache-2.0 | Mac CAD on its own Rust BRep kernel with an AI agent; ideas for AI-assisted modeling. |
+| node-occ | MIT | Node.js OCCT bindings; not needed (we use OCP). |
+| stltostp | BSD with advertising clause | STL to STEP faceted conversion; the advertising clause is awkward for a product, and OCCT can do this directly, so not needed. |
+| BREP.io (legacy) | MIT | Deprecated browser mesh CAD; successor is a separate Rust project. Not relevant. |
 | KodaCAD | GPL-3.0 | Ideas only, no code (PyQt + pythonocc CAD, similar architecture). |
 | Bitbybit (OCCT in WebAssembly) | - | Web/browser; not relevant to a local desktop app. |
 

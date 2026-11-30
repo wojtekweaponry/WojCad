@@ -78,9 +78,11 @@ Depends on viewport selection (M2) and stable face references (M4).
 ## M6 - Interchange and production use
 - STEP with names, colours and units through XDE (AP242) (M)
 - Legacy Solid Edge parts (M): `.par` is a proprietary format that OCCT
-  cannot read. The route is batch conversion to STEP by Solid Edge itself
-  (while a licence is still available) or a third-party translator, then
-  batch STEP import here. Feature history does not survive; geometry does.
+  cannot read. Routes, best first: (1) batch-export STEP from Solid Edge
+  while a licence is still available; (2) cadmpeg (Apache-2.0, open source)
+  reads Solid Edge files and converts to STEP - early support, test it on
+  real parts, call it as a separate tool, then import + heal here;
+  (3) a commercial translator. Feature history does not survive; geometry does.
 - Installer for Windows, AppImage for Linux, licence bundle (M)
 
 ## M7 - Automation
