@@ -6,9 +6,9 @@ moving the point moves both. Arcs are stored as centre, start and end points,
 running counter-clockwise from start to end; the end always lies on the
 circle through the start.
 
-The constraint list is reserved in the file format; the solver arrives in
-Milestone 3, and until then every sketch reports itself honestly as
-unconstrained.
+Constraints (see constraints.py) are solved after every change that could
+violate them. A change that the constraints cannot accommodate is rejected
+and the sketch is left exactly as it was.
 """
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from forgecad.core.errors import ProfileError
+from forgecad.sketch import constraints as cs
+from forgecad.sketch.constraints import CONSTRAINT_TYPES, ORIGIN, Constraint
 
 MIN_SIZE = 1e-6      # mm; anything smaller is treated as degenerate
 REUSE_TOL = 1e-7     # mm; new end points this close to an existing one reuse it
@@ -65,6 +67,7 @@ class Sketch:
         self.lines: dict[str, Line] = {}
         self.arcs: dict[str, Arc] = {}
         self.circles: dict[str, Circle] = {}
+        self.constraints: dict[str, Constraint] = {}
         self._next = 1
 
     # --- construction -----------------------------------------------------
@@ -105,11 +108,19 @@ class Sketch:
         self.lines[lid] = Line(lid, p1, p2)
         return lid
 
-    def add_line(self, x1: float, y1: float, x2: float, y2: float) -> str:
+    def add_line(self, x1: float, y1: float, x2: float, y2: float, auto_constrain: bool = False) -> str:
+        """Add a line. With auto_constrain, an exactly horizontal or vertical line
+        gets that constraint (as drawing on the grid implies)."""
         _finite(x1, y1, x2, y2)
         if math.hypot(x1 - x2, y1 - y2) < MIN_SIZE:
             raise ProfileError("A line must have a length greater than zero.")
-        return self.add_line_between(self.add_point(x1, y1, reuse=True), self.add_point(x2, y2, reuse=True))
+        lid = self.add_line_between(self.add_point(x1, y1, reuse=True), self.add_point(x2, y2, reuse=True))
+        if auto_constrain and (y1 == y2 or x1 == x2):
+            kind = "horizontal" if y1 == y2 else "vertical"
+            self._add_constraint_raw(kind, (lid,))
+            if cs.analyze(self).redundant:          # e.g. already fixed by other constraints
+                self.constraints.popitem()
+        return lid
 
     def add_rectangle(self, x1: float, y1: float, x2: float, y2: float) -> list[str]:
         """Axis-aligned rectangle from two opposite corners. Returns the 4 line ids."""
@@ -118,7 +129,10 @@ class Sketch:
             raise ProfileError("A rectangle needs a width and a height greater than zero.")
         xa, xb = sorted((float(x1), float(x2)))
         ya, yb = sorted((float(y1), float(y2)))
-        return self._closed_polyline([(xa, ya), (xb, ya), (xb, yb), (xa, yb)])
+        ids = self._closed_polyline([(xa, ya), (xb, ya), (xb, yb), (xa, yb)])
+        for lid, kind in zip(ids, ("horizontal", "vertical", "horizontal", "vertical")):
+            self._add_constraint_raw(kind, (lid,))
+        return ids
 
     def add_polygon(self, cx: float, cy: float, vx: float, vy: float, sides: int) -> list[str]:
         """Regular polygon from its centre and one corner. Returns the line ids."""
@@ -177,7 +191,127 @@ class Sketch:
             raise ProfileError(f"There is no circle '{circle_id}' in this sketch.")
         if radius < MIN_SIZE:
             raise ProfileError("A circle needs a radius greater than zero.")
+        dims = [c for c in self.constraints.values()
+                if c.type in ("radius", "diameter") and c.refs == (circle_id,)]
+        if dims:   # a dimensioned circle is resized by changing its dimension
+            value = radius if dims[0].type == "radius" else 2 * radius
+            self.set_constraint_value(dims[0].id, value)
+            return
+        old = self.circles[circle_id].radius
         self.circles[circle_id].radius = float(radius)
+        if self.constraints and not cs.solve_sketch(self):
+            self.circles[circle_id].radius = old
+            raise ProfileError("The constraints do not allow that size.")
+
+    # --- constraints ------------------------------------------------------
+    def constraints_list(self) -> list[Constraint]:
+        return list(self.constraints.values())
+
+    def _kind_ok(self, kind: str, ref: str) -> bool:
+        if kind == "P":
+            return ref in self.points or ref == ORIGIN
+        if kind == "L":
+            return ref in self.lines
+        if kind == "C":
+            return ref in self.circles or ref in self.arcs
+        return ref in self.lines or ref in self.circles or ref in self.arcs
+
+    def _add_constraint_raw(self, ctype: str, refs: tuple[str, ...], value: float | None = None,
+                            data: tuple[float, ...] = ()) -> str:
+        cid = self._new_id("k")
+        self.constraints[cid] = Constraint(cid, ctype, tuple(refs), value, data)
+        return cid
+
+    def add_constraint(self, ctype: str, refs, value: float | None = None) -> str:
+        """Add a constraint or dimension and solve. All-or-nothing.
+
+        A dimension added without a value keeps the current size. Redundant
+        constraints (already implied by others) and conflicting ones are rejected.
+        """
+        if ctype not in CONSTRAINT_TYPES:
+            raise ProfileError(f"Unknown constraint type '{ctype}'.")
+        kinds, takes_value, label = CONSTRAINT_TYPES[ctype]
+        refs = tuple(str(r) for r in refs)
+        if len(refs) != len(kinds) or not all(self._kind_ok(k, r) for k, r in zip(kinds, refs)):
+            raise ProfileError(f"{label} needs: " + ", ".join(
+                {"P": "a point", "L": "a line", "C": "a circle or arc",
+                 "A": "a line, circle or arc"}[k] for k in kinds) + ".")
+        if len(set(refs)) != len(refs):
+            raise ProfileError(f"{label} needs two different items.")
+        if ctype == "tangent" and refs[0] in self.lines and refs[1] in self.lines:
+            raise ProfileError("Tangent needs at least one circle or arc.")
+        data: tuple[float, ...] = ()
+        if ctype == "fix":
+            if refs[0] == ORIGIN:
+                raise ProfileError("The origin is already fixed.")
+            p = self.points[refs[0]]
+            data = (p.x, p.y)
+        elif ctype == "tangent":
+            data = cs.tangent_branch(self, refs)
+        if takes_value:
+            measured = cs.measure(self, ctype, refs)
+            value = measured if value is None else value
+            _finite(value)
+            value = self._normalise_value(ctype, float(value), measured)
+        elif value is not None:
+            raise ProfileError(f"{label} does not take a value.")
+
+        snapshot = self.to_dict()
+        cid = self._add_constraint_raw(ctype, refs, value, data)
+        try:
+            if not cs.solve_sketch(self):
+                raise ProfileError(f"{label} conflicts with the existing constraints.")
+            try:
+                self._check_geometry()
+            except ProfileError as exc:
+                raise ProfileError(f"{label} would collapse the geometry "
+                                   f"({str(exc).replace('That move would ', '')})") from None
+            if cid in cs.analyze(self).redundant:
+                raise ProfileError(f"{label} is already determined by other constraints.")
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+        return cid
+
+    @staticmethod
+    def _normalise_value(ctype: str, value: float, measured: float) -> float:
+        if ctype in ("distance", "length", "radius", "diameter"):
+            if value < MIN_SIZE:
+                raise ProfileError("A dimension must be greater than zero.")
+            return value
+        if ctype in ("horizontal_distance", "vertical_distance"):
+            # The sign records the direction; keep the current direction.
+            return math.copysign(abs(value), measured) if measured != 0 else value
+        return value   # angle in degrees, signed
+
+    def set_constraint_value(self, constraint_id: str, value: float) -> None:
+        c = self.constraints.get(constraint_id)
+        if c is None:
+            raise ProfileError(f"There is no constraint '{constraint_id}' in this sketch.")
+        if not c.is_dimension:
+            raise ProfileError(f"{c.label()} has no value to change.")
+        _finite(value)
+        snapshot = self.to_dict()
+        c.value = self._normalise_value(c.type, float(value), c.value or 0.0)
+        try:
+            if not cs.solve_sketch(self):
+                raise ProfileError(f"The sketch cannot be solved with {c.label()}.")
+            try:
+                self._check_geometry()
+            except ProfileError as exc:
+                raise ProfileError(f"{c.label()} would collapse the geometry "
+                                   f"({str(exc).replace('That move would ', '')})") from None
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+
+    def _restore(self, data: dict[str, Any]) -> None:
+        other = Sketch.from_dict(data)
+        self.points, self.lines, self.arcs = other.points, other.lines, other.arcs
+        self.circles, self.constraints, self._next = other.circles, other.constraints, other._next
+
+    def analysis(self) -> cs.Analysis:
+        return cs.analyze(self)
 
     def move_point(self, point_id: str, x: float, y: float) -> None:
         """Move a point, keeping arcs consistent. All-or-nothing."""
@@ -187,14 +321,22 @@ class Sketch:
         saved = {pid: (p.x, p.y) for pid, p in self.points.items()}
         p = self.points[point_id]
         p.x, p.y = float(x), float(y)
+        saved_r = {cid: c.radius for cid, c in self.circles.items()}
         try:
             for arc in self.arcs.values():
                 if point_id in (arc.center, arc.start, arc.end):
                     self._project_arc_end(arc)
+            if self.constraints:
+                # Keep the dragged point where it was put if the constraints allow it;
+                # otherwise let the solver find the nearest valid position.
+                if not cs.solve_sketch(self, fixed_points={point_id}) and not cs.solve_sketch(self):
+                    raise ProfileError("The constraints do not allow that move.")
             self._check_geometry()
         except ProfileError:
             for pid, (px, py) in saved.items():
                 self.points[pid].x, self.points[pid].y = px, py
+            for cid, r in saved_r.items():
+                self.circles[cid].radius = r
             raise
 
     def _project_arc_end(self, arc: Arc) -> None:
@@ -220,15 +362,20 @@ class Sketch:
                 raise ProfileError(f"That move would close arc {arc.id} onto itself.")
 
     def remove(self, entity_ids: Iterable[str]) -> int:
-        """Remove lines/arcs/circles by id and drop points nothing uses. Returns count removed."""
+        """Remove lines/arcs/circles/constraints by id, drop points nothing uses and
+        constraints that refer to removed items. Returns count removed."""
         removed = 0
         for eid in entity_ids:
-            if any(group.pop(eid, None) is not None for group in (self.lines, self.arcs, self.circles)):
+            groups = (self.lines, self.arcs, self.circles, self.constraints)
+            if any(group.pop(eid, None) is not None for group in groups):
                 removed += 1
         used = self._endpoint_ids() | {c.center for c in self.circles.values()}
         used |= {a.center for a in self.arcs.values()}
         for pid in [p for p in self.points if p not in used]:
             del self.points[pid]
+        alive = set(self.points) | set(self.lines) | set(self.arcs) | set(self.circles) | {ORIGIN}
+        for cid in [c.id for c in self.constraints.values() if not set(c.refs) <= alive]:
+            del self.constraints[cid]
         return removed
 
     # --- queries ----------------------------------------------------------
@@ -236,7 +383,7 @@ class Sketch:
         return not self.lines and not self.circles and not self.arcs
 
     def entity_ids(self) -> set[str]:
-        return set(self.lines) | set(self.arcs) | set(self.circles)
+        return set(self.lines) | set(self.arcs) | set(self.circles) | set(self.constraints)
 
     def segments(self) -> list[tuple[tuple[float, float], tuple[float, float]]]:
         out = []
@@ -258,16 +405,13 @@ class Sketch:
                 for c in self.circles.values()]
 
     def degrees_of_freedom(self) -> int:
-        """Free parameters: two per point, one radius per circle, minus one per arc
-        (an arc's end point can only slide along its circle)."""
-        return 2 * len(self.points) + len(self.circles) - len(self.arcs)
+        """Remaining degrees of freedom after constraints (-1 if over-constrained)."""
+        return cs.analyze(self).dof
 
     def constraint_status(self) -> str:
-        """Never claims more than is true: there is no solver yet."""
         if self.is_empty():
             return "Empty sketch"
-        return (f"Unconstrained - {self.degrees_of_freedom()} free degrees of freedom "
-                f"(constraints are not implemented yet)")
+        return cs.analyze(self).describe()
 
     # --- persistence ------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
@@ -277,7 +421,7 @@ class Sketch:
             "lines": [[ln.id, ln.p1, ln.p2] for ln in self.lines.values()],
             "arcs": [[a.id, a.center, a.start, a.end] for a in self.arcs.values()],
             "circles": [[c.id, c.center, c.radius] for c in self.circles.values()],
-            "constraints": [],  # reserved for Milestone 3
+            "constraints": [c.to_list() for c in self.constraints.values()],
         }
 
     @classmethod
@@ -300,10 +444,17 @@ class Sketch:
                 if center not in sk.points or radius < MIN_SIZE:
                     raise ProfileError(f"Sketch circle {cid} is invalid.")
                 sk.circles[str(cid)] = Circle(str(cid), str(center), float(radius))
+            alive = set(sk.points) | set(sk.lines) | set(sk.arcs) | set(sk.circles) | {ORIGIN}
+            for item in data.get("constraints", []):
+                c = Constraint.from_list(item)
+                if not set(c.refs) <= alive:
+                    raise ProfileError(f"Constraint {c.id} refers to missing geometry.")
+                sk.constraints[c.id] = c
             sk._next = int(data.get("next_id", 1))
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, IndexError) as exc:
             raise ProfileError(f"Sketch data is malformed: {exc}") from exc
         sk._check_geometry()
-        used = [int(i[1:]) for i in (*sk.points, *sk.lines, *sk.arcs, *sk.circles) if i[1:].isdigit()]
+        used = [int(i[1:]) for i in (*sk.points, *sk.lines, *sk.arcs, *sk.circles, *sk.constraints)
+                if i[1:].isdigit()]
         sk._next = max([sk._next, *(u + 1 for u in used)])
         return sk

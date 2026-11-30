@@ -1,6 +1,8 @@
 # Geometry kernel: OCCT 7.9 through the OCP bindings (pip wheels for Windows and Linux).
 # Pinned to one OCCT minor version on purpose: kernel upgrades can change geometry.
 cadquery-ocp>=7.9.3,<7.10
+# Numerics for the sketch constraint solver (BSD).
+numpy>=1.26
 # Qt 6 user interface (LGPL).
 PySide6>=6.8,<7
 # Tests.

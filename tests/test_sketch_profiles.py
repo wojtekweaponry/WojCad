@@ -138,7 +138,7 @@ def test_sketch_roundtrip_and_ids_stay_unique():
 def test_constraint_status_is_honest():
     sk = Sketch()
     assert sk.constraint_status() == "Empty sketch"
-    sk.add_rectangle(0, 0, 10, 10)
+    sk.add_rectangle(0, 0, 10, 10)   # comes with horizontal/vertical constraints
     sk.add_circle(5, 5, 2)
-    assert sk.degrees_of_freedom() == 4 * 2 + 2 + 1
-    assert "Unconstrained" in sk.constraint_status()
+    assert sk.degrees_of_freedom() == (4 * 2 - 4) + 3
+    assert "Under-constrained - 7" in sk.constraint_status()

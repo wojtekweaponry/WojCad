@@ -84,13 +84,14 @@ class AddLine(Command):
     y1: float = 0.0
     x2: float = 0.0
     y2: float = 0.0
+    auto_constrain: bool = True
 
     def validate(self, document) -> None:
         _sketch(document, self.sketch_id)
 
     def apply(self, document, kernel) -> dict[str, Any]:
         return {"entity_ids": [_sketch(document, self.sketch_id).sketch.add_line(
-            self.x1, self.y1, self.x2, self.y2)]}
+            self.x1, self.y1, self.x2, self.y2, bool(self.auto_constrain))]}
 
 
 @register_command
@@ -172,6 +173,47 @@ class SetCircleRadius(Command):
 
     def apply(self, document, kernel) -> dict[str, Any]:
         _sketch(document, self.sketch_id).sketch.set_circle_radius(self.circle_id, self.radius)
+        return {}
+
+
+@register_command
+@dataclass
+class AddConstraint(Command):
+    """Add a geometric constraint or a dimension. See sketch/constraints.py for types.
+    A dimension without a value keeps the current size."""
+
+    name = "sketch_add_constraint"
+    label = "Add constraint"
+    sketch_id: str = ""
+    type: str = ""
+    refs: list[str] = field(default_factory=list)
+    value: float | None = None
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        if not isinstance(self.refs, list) or not all(isinstance(r, str) for r in self.refs):
+            raise CommandError("'refs' must be a list of sketch ids.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        cid = _sketch(document, self.sketch_id).sketch.add_constraint(self.type, self.refs, self.value)
+        return {"constraint_id": cid}
+
+
+@register_command
+@dataclass
+class SetConstraintValue(Command):
+    name = "sketch_set_constraint_value"
+    label = "Change dimension"
+    sketch_id: str = ""
+    constraint_id: str = ""
+    value: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.constraint_id not in _sketch(document, self.sketch_id).sketch.constraints:
+            raise CommandError(f"There is no constraint '{self.constraint_id}' in this sketch.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        _sketch(document, self.sketch_id).sketch.set_constraint_value(self.constraint_id, self.value)
         return {}
 
 
