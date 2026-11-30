@@ -241,6 +241,18 @@ class FakeKernel(GeometryKernel):
         except (OSError, StopIteration, ValueError) as exc:
             raise KernelError(f"Not a readable IGES file: {path}") from exc
 
+    def import_stl(self, path) -> Shape:
+        from forgecad.core.errors import ExchangeError
+        from forgecad.exchange.stl import mesh_stats, read_stl
+        try:
+            st = mesh_stats(read_stl(path))
+        except (OSError, ExchangeError) as exc:
+            raise KernelError(f"Not a readable STL file: {path}") from exc
+        closed = st.open_edges == 0
+        return Shape({"volume": st.volume if closed else 0.0, "area": st.area, "bbox": list(st.bbox),
+                      "solids": 1 if closed else 0, "shells": 0 if closed else 1,
+                      "open_shells": 0 if closed else 1, "faces": st.triangles})
+
     def export_stl(self, shape, path, linear_deflection, angular_deflection) -> None:
         """Writes a real binary STL of the shape's bounding box (exact only for boxes)."""
         import struct

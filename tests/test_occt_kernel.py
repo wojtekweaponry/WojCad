@@ -423,3 +423,17 @@ def test_counterbored_and_countersunk_holes(occt_kernel):
     sink = 6.72 - 3.3
     cone = math.pi * sink / 3 * (6.72 ** 2 + 6.72 * 3.3 + 3.3 ** 2)
     assert f.signature.volume == pytest.approx(12000 - cone - math.pi * 3.3 ** 2 * (10 - sink), rel=1e-6)
+
+
+def test_stl_import_roundtrip_gives_a_solid(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    _box(s)
+    path = str(tmp_path / "box.stl")
+    assert s.export(path).ok
+    other = Session(occt_kernel)
+    result = other.execute_dict({"command": "import_file", "path": path})
+    f = other.document.find(result["feature_id"])
+    assert f.status is FeatureStatus.OK
+    assert f.signature.solids == 1
+    assert f.signature.volume == pytest.approx(12000, rel=1e-6)
+    assert f.signature.faces == 6          # coplanar triangles merged back into planar faces

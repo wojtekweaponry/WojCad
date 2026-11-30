@@ -27,6 +27,12 @@ proprietary software. Decision recorded 2026-11-29.
 | NumPy | BSD-3-Clause | Include licence. |
 | Python | PSF | Include licence. |
 
+## Optional external tools (not bundled, run as separate programs)
+
+| Tool | Licence | How ForgeCAD uses it |
+|---|---|---|
+| cadmpeg | Apache-2.0 | If the user installs it, ForgeCAD runs it to convert native CAD files (Solid Edge, SolidWorks, ...) to STEP, then imports the STEP. Not linked or shipped; if it is ever bundled, include its licence and NOTICE. |
+
 ## Copied or adapted third-party code
 
 None. Add a row here before adding any.

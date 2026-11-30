@@ -178,6 +178,11 @@ class GeometryKernel(ABC):
         """Read an IGES file; the returned shape is in millimetres."""
 
     @abstractmethod
+    def import_stl(self, path: str) -> Shape:
+        """Read an STL mesh (mm) as B-rep: triangles sewn into shells/solids, with
+        coplanar triangles merged into planar faces. Curved areas stay faceted."""
+
+    @abstractmethod
     def export_stl(self, shape: Shape, path: str, linear_deflection: float,
                    angular_deflection: float) -> None:
         """Triangulate and write a binary STL in millimetres."""

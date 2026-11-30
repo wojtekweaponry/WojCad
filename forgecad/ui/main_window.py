@@ -33,7 +33,9 @@ from forgecad.ui.viewport import NullViewport
 log = logging.getLogger(__name__)
 _DOC_FILTER = f"{APP_NAME} documents (*{FILE_EXTENSION})"
 _STEP_FILTER = "STEP files (*.step *.stp)"
-_IMPORT_FILTER = "CAD exchange files (*.step *.stp *.iges *.igs);;STEP files (*.step *.stp);;IGES files (*.iges *.igs)"
+_IMPORT_FILTER = ("CAD files (*.step *.stp *.iges *.igs *.stl *.par *.psm *.sldprt *.ipt *.catpart *.f3d *.3dm);;"
+                  "STEP files (*.step *.stp);;IGES files (*.iges *.igs);;STL meshes (*.stl);;"
+                  "Native CAD via cadmpeg (*.par *.psm *.asm *.sldprt *.ipt *.iam *.catpart *.f3d *.3dm *.sat)")
 _EXPORT_FILTERS = {"step": "STEP files (*.step *.stp)", "iges": "IGES files (*.igs *.iges)", "stl": "STL mesh (*.stl)"}
 _EXPORT_EXT = {"step": ".step", "iges": ".igs", "stl": ".stl"}
 
@@ -137,7 +139,7 @@ class MainWindow(QMainWindow):
         self.act_open = a("&Open...", self.open_document, K.Open)
         self.act_save = a("&Save", self.save_document, K.Save)
         self.act_save_as = a("Save &As...", self.save_document_as, "Ctrl+Shift+S")
-        self.act_import = a("&Import STEP / IGES...", self.import_file, "Ctrl+I")
+        self.act_import = a("&Import...", self.import_file, "Ctrl+I")
         self.act_export = a("&Export STEP...", lambda: self.export_file("step"), "Ctrl+E")
         self.act_export_iges = a("Export &IGES...", lambda: self.export_file("iges"))
         self.act_export_stl = a("Export ST&L...", lambda: self.export_file("stl"))

@@ -535,8 +535,8 @@ class ImportFile(Command):
     def validate(self, document) -> None:
         from forgecad.exchange.importer import FORMATS, HEAL_POLICIES
         if os.path.splitext(self.path)[1].lower() not in FORMATS:
-            raise CommandError(f"'{os.path.basename(self.path)}' is not a STEP (.step, .stp) "
-                               "or IGES (.iges, .igs) file.")
+            raise CommandError(f"'{os.path.basename(self.path)}' is not a supported file (STEP, IGES, "
+                               "STL, or a native CAD format through cadmpeg).")
         if self.heal not in HEAL_POLICIES:
             raise CommandError(f"Unknown repair policy '{self.heal}'. Use auto, always or never.")
         if isinstance(self.tolerance, bool) or not isinstance(self.tolerance, (int, float)) \

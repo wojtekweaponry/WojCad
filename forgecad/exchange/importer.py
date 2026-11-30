@@ -19,7 +19,10 @@ from forgecad.core.errors import ExchangeError, KernelError
 from forgecad.kernel.interface import GeometryKernel
 from forgecad.kernel.types import Shape, ShapeDiagnosis
 
-FORMATS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges"}
+from forgecad.exchange.native import NATIVE_FORMATS
+
+FORMATS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges", ".stl": "stl",
+           **{ext: "native" for ext in NATIVE_FORMATS}}
 HEAL_POLICIES = ("auto", "always", "never")
 DEFAULT_TOLERANCE = 0.01   # mm; gaps up to this size are closed when sewing
 
@@ -63,13 +66,31 @@ def import_geometry(kernel: GeometryKernel, path: str, heal: str = "auto",
     name = os.path.basename(path)
     fmt = FORMATS.get(os.path.splitext(path)[1].lower())
     if fmt is None:
-        raise ExchangeError(f"'{name}' is not a STEP (.step, .stp) or IGES (.iges, .igs) file.")
+        raise ExchangeError(f"'{name}' is not a supported file (STEP, IGES, STL, or a native CAD "
+                            "format through cadmpeg).")
+    note = ""
+    converted = None
     try:
-        shape = kernel.import_step(path) if fmt == "step" else kernel.import_iges(path)
+        if fmt == "native":
+            from forgecad.exchange.native import convert_to_step
+            converted, note = convert_to_step(path)
+            shape = kernel.import_step(converted)
+        elif fmt == "stl":
+            shape = kernel.import_stl(path)
+        else:
+            shape = kernel.import_step(path) if fmt == "step" else kernel.import_iges(path)
     except KernelError as exc:
         raise ExchangeError(str(exc)) from exc
+    finally:
+        if converted and os.path.exists(converted):
+            os.unlink(converted)
 
     report = ImportReport(source=name, fmt=fmt, before=kernel.diagnose(shape))
+    if note:
+        report.notes.append(note)
+    if fmt == "stl":
+        report.notes.append("STL is a triangle mesh: flat areas become planar faces, curved areas "
+                            "stay faceted. Fine for reference and simple edits, not for exact fits.")
     wants_repair = heal == "always" or (heal == "auto" and not report.before.is_clean_solid)
     if wants_repair:
         try:

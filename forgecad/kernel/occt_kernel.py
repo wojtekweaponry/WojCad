@@ -28,7 +28,7 @@ from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.IGESControl import IGESControl_Controller, IGESControl_Reader, IGESControl_Writer
-from OCP.StlAPI import StlAPI_Writer
+from OCP.StlAPI import StlAPI_Reader, StlAPI_Writer
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
@@ -512,6 +512,39 @@ class OcctKernel(GeometryKernel):
         writer.ComputeModel()
         if not writer.Write(path):
             raise KernelError(f"OCCT could not write the IGES file '{path}'.")
+
+    def import_stl(self, path: str) -> Shape:
+        if not os.path.isfile(path):
+            raise KernelError(f"File not found: {path}")
+        reader = StlAPI_Reader()
+        mesh = TopoDS_Shape()
+        if not reader.Read(mesh, path) or mesh.IsNull():
+            raise KernelError(f"'{os.path.basename(path)}' could not be read as an STL file.")
+        sewing = BRepBuilderAPI_Sewing(1e-6)
+        sewing.Add(mesh)
+        sewing.Perform()
+        native = sewing.SewedShape()
+        builder = BRep_Builder()
+        out = TopoDS_Compound()
+        builder.MakeCompound(out)
+        explorer = TopExp_Explorer(native, ta.TopAbs_SHELL)
+        found = False
+        while explorer.More():
+            found = True
+            shell = explorer.Current()
+            if BRep_Tool.IsClosed_s(shell):
+                maker = BRepBuilderAPI_MakeSolid(TopoDS.Shell_s(shell))
+                builder.Add(out, maker.Solid() if maker.IsDone() else shell)
+            else:
+                builder.Add(out, shell)
+            explorer.Next()
+        if not found:
+            raise KernelError(f"'{os.path.basename(path)}' contains no usable triangles.")
+        fixer = ShapeFix_Shape(out)       # orients solids outward
+        fixer.Perform()
+        unify = ShapeUpgrade_UnifySameDomain(fixer.Shape(), True, True, False)
+        unify.Build()
+        return Shape(unify.Shape())
 
     def import_iges(self, path: str) -> Shape:
         IGESControl_Controller.Init_s()
