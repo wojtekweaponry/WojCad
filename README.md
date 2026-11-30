@@ -181,7 +181,7 @@ docs/ARCHITECTURE.md
 - The GUI never imports OCP outside `ui/viewport.py` and never mutates a
   document except through `Session.execute`.
 
-Choose a licence for your own code before publishing it; none is set here.
+ForgeCAD is closed-source (see LICENSE). Dependency licences and the rules for adding new ones are in docs/THIRD_PARTY.md.
 
 Batch export from the command line:
 

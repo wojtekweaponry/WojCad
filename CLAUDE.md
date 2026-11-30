@@ -34,11 +34,12 @@ References: gkv311/occt-examples and Mayo (see docs/RESOURCES.md).
 - Exports are verified by reading the written file back.
 - Never claim a feature works unless it is implemented and tested. CHANGELOG
   separates "tested" from "written, not yet executed".
-- No GPL code or dependencies (PyQt, SolveSpace's solver). LGPL/BSD/MIT/Apache only.
-  FreeCAD is LGPL-2.1-or-later: its algorithms and data may be studied and
-  adapted. Code copied or translated from it stays LGPL - keep it in clearly
-  marked files with attribution and record it in docs/THIRD_PARTY.md. Check the
-  licence of each FreeCAD module/addon individually; some differ.
+- **ForgeCAD is closed-source** (decision 2026-11-29; see LICENSE and
+  docs/THIRD_PARTY.md). No GPL/AGPL/non-commercial dependencies, and no code
+  copied or translated from GPL/AGPL projects (PyQt, SolveSpace, Pliable,
+  KodaCAD, DeclaraCAD). LGPL code (OCCT, Qt, FreeCAD parts such as planegcs)
+  only as separate, replaceable libraries or clearly separate LGPL modules.
+  Check and record every new dependency in docs/THIRD_PARTY.md first.
 - User-facing errors are plain sentences, never tracebacks; unexpected
   exceptions are logged to the user data folder.
 
