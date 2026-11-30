@@ -16,6 +16,7 @@ from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLin
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
                                         CreateBoolean, CreateFillet, CreateHole, CreatePattern,
+                                        CreatePushPull, CreateRemoveFaces,
                                         CreateRevolve,
                                         MoveSketchPoint,
                                         RemoveSketchEntities, SetCircleRadius, SetConstruction,
@@ -24,7 +25,8 @@ from forgecad.core.errors import ForgeCadError
 from forgecad.document.session import Session
 from forgecad.features.builtin import SketchFeature
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, FilletDialog, HoleDialog,
+from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, FaceRuleDialog, FilletDialog,
+                                HoleDialog,
                                 PatternDialog, PlaneDialog, PointDialog, RectangleDialog, RevolveDialog)
 from forgecad.ui.panels import ConstraintPanel, FeatureTree, PropertyEditor
 from forgecad.ui.sketch_canvas import SketchCanvas
@@ -207,12 +209,14 @@ class MainWindow(QMainWindow):
         self.act_revolved_cut = a("Revolved C&ut...", lambda: self.revolve(operation="cut"))
         self.act_boolean = a("&Boolean...", self.boolean)
         self.act_hole = a("&Hole...", self.hole)
+        self.act_pushpull = a("&Push/Pull Faces...", lambda: self.direct_edit(True))
+        self.act_remove = a("Remove Faces (holes, bosses)...", lambda: self.direct_edit(False))
         self.act_fillet = a("&Fillet...", lambda: self.fillet(False))
         self.act_chamfer = a("C&hamfer...", lambda: self.fillet(True))
         self.act_linear = a("&Linear Pattern...", lambda: self.pattern("linear"))
         self.act_circular = a("Circular P&attern...", lambda: self.pattern("circular"))
         self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
-        self._body_actions = [self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
+        self._body_actions = [self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
@@ -220,6 +224,8 @@ class MainWindow(QMainWindow):
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror])
         model_menu.addSeparator()
         model_menu.addAction(self.act_boolean)
+        model_menu.addSeparator()
+        model_menu.addActions([self.act_pushpull, self.act_remove])
 
         view_menu = mb.addMenu("&View")
         self._view_actions = []
@@ -658,6 +664,22 @@ class MainWindow(QMainWindow):
         command = CreateHole(sketch_id=target.id, **r)
         self._active_sketch = ""
         self._after_create(self._run(lambda: self.session.execute(command)))
+
+    def direct_edit(self, push_pull: bool) -> None:
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        if not bodies:
+            return
+        dialog = FaceRuleDialog("Push/pull faces" if push_pull else "Remove faces", bodies, push_pull, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        target, faces, distance = dialog.result()
+        command = CreatePushPull(target, faces, distance) if push_pull else CreateRemoveFaces(target, faces)
+        result = self._run(lambda: self.session.execute(command))
+        self._after_create(result)
+        if result:
+            f = self.session.document.find(result["feature_id"])
+            if f.status.name == "OK":
+                self._say(f"{f.name}: {f.face_count} face(s).")
 
     def fillet(self, chamfer: bool = False) -> None:
         bodies = [(f.id, f.name) for f in self.session.document.bodies()]

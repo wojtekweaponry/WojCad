@@ -200,3 +200,12 @@ def test_hole_and_plane_dialogs(app):
     p = PlaneDialog()
     p.offset.setValue(10.0)
     assert p.value() == ("XY", 10.0)
+
+
+def test_face_rule_dialog(app):
+    from forgecad.ui.dialogs import FaceRuleDialog
+    d = FaceRuleDialog("Push/pull", [("f2", "Extrude1")], True)
+    assert d.result() == ("f2", {"select": "plane", "normal": "Z", "value": 10.0}, 5.0)
+    d.rule.setCurrentIndex(1)
+    d.value.setValue(3.3)
+    assert d.result()[1] == {"select": "cylinder", "radius": 3.3}

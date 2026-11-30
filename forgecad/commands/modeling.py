@@ -445,6 +445,49 @@ class CreateHole(Command):
 
 @register_command
 @dataclass
+class CreatePushPull(Command):
+    """Move flat faces chosen by a face rule (see kernel.interface.FACE_SELECTORS)."""
+
+    name = "create_push_pull"
+    label = "Push/pull"
+    target: str = ""
+    faces: dict = field(default_factory=lambda: {"select": "plane", "normal": "Z"})
+    distance: float = 1.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("push_pull", document.new_feature_id(), document.unique_name("Push/pull"),
+                                 {"target": self.target, "faces": self.faces, "distance": self.distance})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateRemoveFaces(Command):
+    """Delete faces chosen by a face rule, e.g. every hole of one radius, and heal the gap."""
+
+    name = "create_remove_faces"
+    label = "Remove faces"
+    target: str = ""
+    faces: dict = field(default_factory=lambda: {"select": "cylinder"})
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("remove_faces", document.new_feature_id(), document.unique_name("Remove"),
+                                 {"target": self.target, "faces": self.faces})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class SetConstruction(Command):
     """Mark sketch geometry as construction (reference only, not part of profiles) or back."""
 

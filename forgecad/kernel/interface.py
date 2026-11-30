@@ -62,6 +62,57 @@ def edge_matches(edges: dict, kind: str, direction, bbox) -> bool:
     return abs(bbox[axis] - value) < tol and abs(bbox[axis + 3] - value) < tol
 
 
+FACE_SELECTORS = """Face selectors (plain data; the "related faces" idea as rules):
+  {"select": "plane", "normal": "Z", "value": 10}   flat faces facing +/-Z lying at Z = 10
+                                                     (all coplanar faces at once)
+  {"select": "plane", "normal": "Z"}                 every flat face facing +/-Z
+  {"select": "cylinder", "radius": 3.3}              cylindrical faces of that radius
+                                                     (every hole/boss of that size)
+  {"select": "cylinder"}                             every cylindrical face
+  {"select": "cylinder", "axis": "Z"}                cylinders whose axis is parallel to Z
+Optional "within": [xmin, ymin, zmin, xmax, ymax, zmax] narrows any rule."""
+
+
+def check_face_selector(faces: dict) -> None:
+    if not isinstance(faces, dict) or faces.get("select") not in ("plane", "cylinder"):
+        raise KernelError("Choose faces with a rule: plane or cylinder.")
+    if faces["select"] == "plane" and faces.get("normal") not in ("X", "Y", "Z"):
+        raise KernelError("The plane face rule needs a normal: X, Y or Z.")
+    for key in ("value", "radius"):
+        v = faces.get(key)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
+            raise KernelError(f"'{key}' must be a number.")
+    if faces.get("axis") not in (None, "X", "Y", "Z"):
+        raise KernelError("The axis must be X, Y or Z.")
+    within = faces.get("within")
+    if within is not None and (not isinstance(within, (list, tuple)) or len(within) != 6):
+        raise KernelError("'within' must be [xmin, ymin, zmin, xmax, ymax, zmax].")
+
+
+def face_matches(faces: dict, kind: str, direction, radius: float, bbox) -> bool:
+    """kind "plane" (direction = unit normal) | "cylinder" (direction = unit axis,
+    radius) | "other"; bbox of the face."""
+    tol = 1e-6
+    within = faces.get("within")
+    if within is not None and not all(within[i] - tol <= bbox[i] and bbox[i + 3] <= within[i + 3] + tol
+                                      for i in range(3)):
+        return False
+    if faces["select"] != kind:
+        return False
+    if kind == "plane":
+        axis = "XYZ".index(faces["normal"])
+        if abs(abs(direction[axis]) - 1.0) > 1e-9:
+            return False
+        value = faces.get("value")
+        return value is None or (abs(bbox[axis] - value) < tol and abs(bbox[axis + 3] - value) < tol)
+    if faces.get("radius") is not None and abs(radius - float(faces["radius"])) > 1e-6:
+        return False
+    if faces.get("axis") is not None:
+        axis = "XYZ".index(faces["axis"])
+        return abs(abs(direction[axis]) - 1.0) < 1e-9
+    return True
+
+
 def check_revolve_input(regions: Sequence[Region], axis_point: Pt2, axis_dir: Pt2, angle_deg: float) -> None:
     """Shared validation: profile present, sensible angle, all on one side of the axis."""
     if not regions:
@@ -123,6 +174,16 @@ class GeometryKernel(ABC):
     def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False) -> tuple[Shape, int]:
         """Round (or chamfer, with `radius` as the chamfer distance) the edges chosen
         by `edges` (see EDGE_SELECTORS). Returns the shape and the number of edges."""
+
+    @abstractmethod
+    def push_pull(self, shape: Shape, faces: dict, distance: float) -> tuple[Shape, int]:
+        """Move the selected flat faces along their outward normals by `distance`
+        (positive adds material, negative removes it). Returns (shape, face count)."""
+
+    @abstractmethod
+    def remove_faces(self, shape: Shape, faces: dict) -> tuple[Shape, int]:
+        """Remove the selected faces and heal the gap (deletes holes, bosses,
+        fillets...). Returns (shape, face count)."""
 
     @abstractmethod
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:

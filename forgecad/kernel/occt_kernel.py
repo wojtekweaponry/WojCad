@@ -21,15 +21,15 @@ from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
 from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
 from OCP.ShapeFix import ShapeFix_Shape
 from OCP.TopExp import TopExp_Explorer
-from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
-from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.IGESControl import IGESControl_Controller, IGESControl_Reader, IGESControl_Writer
 from OCP.StlAPI import StlAPI_Reader, StlAPI_Writer
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Defeaturing, BRepAlgoAPI_Fuse
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.BRepTools import BRepTools
@@ -44,7 +44,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape
 
 from forgecad.core.errors import KernelError
-from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_revolve_input, edge_matches,
+from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_face_selector, face_matches, check_revolve_input, edge_matches,
                                        revolve_volume)
 from forgecad.kernel.types import (CircleLoop, PathLoop, Plane, PolyLoop, Pt2, Region, Seg, Shape,
                                    ShapeDiagnosis, ShapeSignature)
@@ -279,6 +279,69 @@ class OcctKernel(GeometryKernel):
             raise KernelError(f"The {what} produced invalid geometry: " + "; ".join(problems))
         if self._count(result.native, ta.TopAbs_SOLID) != self._count(shape.native, ta.TopAbs_SOLID):
             raise KernelError(f"The {what} changed the number of solids; refusing the result.")
+        return result, len(chosen)
+
+    def _select_faces(self, shape: Shape, faces: dict):
+        check_face_selector(faces)
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE, found)
+        chosen = []
+        for i in range(1, found.Extent() + 1):
+            face = TopoDS.Face_s(found.FindKey(i))
+            surf = BRepAdaptor_Surface(face)
+            stype = surf.GetType()
+            kind, direction, radius = "other", (0.0, 0.0, 0.0), 0.0
+            if stype == GeomAbs_Plane:
+                d = surf.Plane().Axis().Direction()
+                sign = -1.0 if face.Orientation() == ta.TopAbs_REVERSED else 1.0
+                kind, direction = "plane", (sign * d.X(), sign * d.Y(), sign * d.Z())
+            elif stype == GeomAbs_Cylinder:
+                cyl = surf.Cylinder()
+                d = cyl.Axis().Direction()
+                kind, direction, radius = "cylinder", (d.X(), d.Y(), d.Z()), cyl.Radius()
+            box = Bnd_Box()
+            BRepBndLib.Add_s(face, box)
+            box.SetGap(0.0)
+            if face_matches(faces, kind, direction, radius, tuple(float(v) for v in box.Get())):
+                chosen.append((face, direction))
+        if not chosen:
+            raise KernelError("No faces match the face selection.")
+        return chosen
+
+    def push_pull(self, shape: Shape, faces: dict, distance: float) -> tuple[Shape, int]:
+        if not distance or not math.isfinite(distance):
+            raise KernelError("The push/pull distance must be a non-zero number.")
+        chosen = self._select_faces(shape, faces)
+        if any(f[1] == (0.0, 0.0, 0.0) for f in chosen):
+            raise KernelError("Push/pull works on flat faces only (for now).")
+        tools = []
+        for face, n in chosen:
+            vec = gp_Vec(n[0] * distance, n[1] * distance, n[2] * distance)
+            prism = BRepPrimAPI_MakePrism(face, vec)
+            prism.Build()
+            if not prism.IsDone():
+                raise KernelError("OCCT could not extrude a selected face.")
+            tools.append(Shape(prism.Shape()))
+        op = "union" if distance > 0 else "subtract"
+        return self.boolean(op, shape, tools), len(chosen)
+
+    def remove_faces(self, shape: Shape, faces: dict) -> tuple[Shape, int]:
+        chosen = self._select_faces(shape, faces)
+        algo = BRepAlgoAPI_Defeaturing()
+        algo.SetShape(shape.native)
+        for face, _n in chosen:
+            algo.AddFaceToRemove(face)
+        algo.SetRunParallel(False)
+        algo.Build()
+        if not algo.IsDone():
+            raise KernelError("These faces could not be removed (the surrounding faces cannot close "
+                              "the gap). Try a smaller selection.")
+        result = Shape(algo.Shape())
+        problems = self.check(result)
+        if problems:
+            raise KernelError("Removing the faces produced invalid geometry: " + "; ".join(problems))
+        if self._count(result.native, ta.TopAbs_SOLID) != self._count(shape.native, ta.TopAbs_SOLID):
+            raise KernelError("Removing the faces changed the number of solids; refusing the result.")
         return result, len(chosen)
 
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:

@@ -328,3 +328,44 @@ class HoleDialog(_FormDialog):
         if out["kind"] == "countersink":
             out.update(countersink_diameter=self.cs_d.value(), countersink_angle=self.cs_a.value())
         return out
+
+
+class FaceRuleDialog(_FormDialog):
+    """Pick a body and a face rule (until faces can be clicked in the 3D view)."""
+
+    def __init__(self, title: str, bodies, with_distance: bool, parent=None):
+        super().__init__(title, parent)
+        self.target = QComboBox()
+        for body_id, name in bodies:
+            self.target.addItem(name, body_id)
+        self._form.addRow("Body", self.target)
+        self.rule = QComboBox()
+        for value, label in (("plane", "Flat faces facing an axis"), ("cylinder", "Cylindrical faces (holes, bosses)")):
+            self.rule.addItem(label, value)
+        self._form.addRow("Faces", self.rule)
+        self.axis = QComboBox()
+        self.axis.addItems(["Z", "X", "Y"])
+        self._form.addRow("Axis", self.axis)
+        self.use_value = QCheckBox("Only faces at coordinate / of radius:")
+        self.use_value.setChecked(True)
+        self._form.addRow(self.use_value)
+        self.value = self._spin("Coordinate / radius", 10.0)
+        self.distance = self._spin("Distance (+ adds, - removes)", 5.0) if with_distance else None
+        self.rule.currentIndexChanged.connect(self._sync)
+        self.use_value.toggled.connect(self._sync)
+        self._sync()
+        self._finish()
+
+    def _sync(self) -> None:
+        self.value.setEnabled(self.use_value.isChecked())
+
+    def result(self) -> tuple[str, dict, float | None]:
+        rule = self.rule.currentData()
+        faces: dict = {"select": rule}
+        if rule == "plane":
+            faces["normal"] = self.axis.currentText()
+            if self.use_value.isChecked():
+                faces["value"] = self.value.value()
+        elif self.use_value.isChecked():
+            faces["radius"] = self.value.value()
+        return self.target.currentData(), faces, (self.distance.value() if self.distance else None)

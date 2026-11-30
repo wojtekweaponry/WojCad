@@ -135,6 +135,35 @@ class FakeKernel(GeometryKernel):
         n["faces"] += count
         return Shape(n), count
 
+    def push_pull(self, shape, faces, distance):
+        """Stand-in: supports only the top or bottom face of a box ({"plane", "Z", value})."""
+        from forgecad.kernel.interface import check_face_selector
+        check_face_selector(faces)
+        n = dict(shape.native)
+        x0, y0, z0, x1, y1, z1 = n["bbox"]
+        if faces["select"] != "plane" or faces.get("normal") != "Z" or faces.get("value") not in (z0, z1):
+            raise KernelError("No faces match the face selection.")
+        if not distance:
+            raise KernelError("The push/pull distance must be a non-zero number.")
+        top = faces["value"] == z1
+        n["bbox"] = [x0, y0, z0 - (0 if top else distance), x1, y1, z1 + (distance if top else 0)]
+        n["volume"] += (x1 - x0) * (y1 - y0) * distance
+        if n["volume"] <= 0:
+            raise KernelError("The subtract leaves no material.")
+        return Shape(n), 1
+
+    def remove_faces(self, shape, faces):
+        """Stand-in: "removes" faces by restoring a recorded pre-hole volume if present."""
+        from forgecad.kernel.interface import check_face_selector
+        check_face_selector(faces)
+        n = dict(shape.native)
+        if faces["select"] != "cylinder" or n["faces"] <= 6:
+            raise KernelError("No faces match the face selection.")
+        x0, y0, z0, x1, y1, z1 = n["bbox"]
+        n["volume"] = (x1 - x0) * (y1 - y0) * (z1 - z0)
+        n["faces"] = 6
+        return Shape(n), 1
+
     def transform(self, shape, kind, params):
         n = dict(shape.native)
         x0, y0, z0, x1, y1, z1 = n["bbox"]

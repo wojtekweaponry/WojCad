@@ -437,3 +437,46 @@ def test_stl_import_roundtrip_gives_a_solid(occt_kernel, tmp_path):
     assert f.signature.solids == 1
     assert f.signature.volume == pytest.approx(12000, rel=1e-6)
     assert f.signature.faces == 6          # coplanar triangles merged back into planar faces
+
+
+# --- direct editing on the real kernel -----------------------------------------
+def test_push_pull_top_face_up_and_down(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    pid = _run(s, command="create_push_pull", target=base,
+               faces={"select": "plane", "normal": "Z", "value": 10}, distance=5)["feature_id"]
+    f = s.document.find(pid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.face_count == 1 and f.signature.volume == pytest.approx(18000, rel=1e-9)
+    assert f.signature.faces == 6 and f.signature.bbox[5] == pytest.approx(15, abs=1e-6)
+    _run(s, command="set_feature_params", feature_id=pid, params={"distance": -4})
+    f = s.document.find(pid)
+    assert f.signature.volume == pytest.approx(7200, rel=1e-9) and f.signature.bbox[5] == pytest.approx(6, abs=1e-6)
+
+
+def test_push_pull_side_face_with_hole_in_top(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sid = _run(s, command="create_sketch")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=20, cy=15, radius=5)
+    cut = _run(s, command="create_extrude", sketch_id=sid, distance=10, operation="cut", target=base)["feature_id"]
+    pid = _run(s, command="create_push_pull", target=cut,
+               faces={"select": "plane", "normal": "X", "value": 40}, distance=10)["feature_id"]
+    f = s.document.find(pid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(PLATE_VOLUME + 30 * 10 * 10, rel=1e-9)
+
+
+def test_remove_every_hole_of_one_size(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sid = _run(s, command="create_sketch")["feature_id"]
+    for x in (10, 30):
+        _run(s, command="sketch_add_circle", sketch_id=sid, cx=x, cy=15, radius=3)
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=20, cy=15, radius=2)
+    cut = _run(s, command="create_extrude", sketch_id=sid, distance=10, operation="cut", target=base)["feature_id"]
+    rid = _run(s, command="create_remove_faces", target=cut, faces={"select": "cylinder", "radius": 3})["feature_id"]
+    f = s.document.find(rid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.face_count == 2                                  # both R3 holes, the R2 hole stays
+    assert f.signature.volume == pytest.approx(12000 - math.pi * 4 * 10, rel=1e-7)

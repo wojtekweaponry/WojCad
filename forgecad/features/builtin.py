@@ -566,3 +566,88 @@ class HoleFeature(Feature):
             tools.append(ctx.kernel.revolve(section, [Region(PolyLoop(tuple(pts)))], (0.0, 0.0), (0.0, 1.0), 360.0))
         self.count = len(tools)
         return ctx.kernel.boolean("subtract", body.result, tools)
+
+
+def _check_faces(faces) -> dict:
+    from forgecad.core.errors import KernelError
+    from forgecad.kernel.interface import check_face_selector
+    try:
+        check_face_selector(faces)
+    except KernelError as exc:
+        raise FeatureError(str(exc)) from None
+    return dict(faces)
+
+
+@register_feature
+class PushPullFeature(Feature):
+    """Direct edit: move flat faces of a body along their normals (+ adds, - removes)."""
+
+    type_name = "push_pull"
+    display_type = "Push/pull"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.faces: dict = {"select": "plane", "normal": "Z"}
+        self.distance = 1.0
+        self.face_count = 0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("distance", "Distance (mm, + adds, - removes)", "length")]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Push/pull needs a target body.")
+        distance = require_number(merged, "distance")
+        if abs(distance) < 1e-9:
+            raise FeatureError("The push/pull distance cannot be zero.")
+        self.target, self.faces, self.distance = merged["target"], _check_faces(merged.get("faces")), distance
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "faces": dict(self.faces), "distance": self.distance}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.face_count = ctx.kernel.push_pull(_body(ctx, self.target).result, self.faces, self.distance)
+        return shape
+
+
+@register_feature
+class RemoveFacesFeature(Feature):
+    """Direct edit: delete faces (holes, bosses, fillets...) and heal the gap."""
+
+    type_name = "remove_faces"
+    display_type = "Remove faces"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.faces: dict = {"select": "cylinder"}
+        self.face_count = 0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Remove faces needs a target body.")
+        self.target, self.faces = merged["target"], _check_faces(merged.get("faces"))
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "faces": dict(self.faces)}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.face_count = ctx.kernel.remove_faces(_body(ctx, self.target).result, self.faces)
+        return shape
