@@ -37,8 +37,19 @@ Source: CadQuery wiki "OCCT resources", plus notes on why each matters here.
 - http://www.creativecadtechnology.com/OCC/
 - https://www.youtube.com/playlist?list=PL_WFkJrQIY2iVVchOPhl77xl432jeNYfQ
 
-## Other OCCT-based software (ideas only; check licences)
+## Other OCCT-based software (licences checked 2026-11-29)
 
-Bindings: pythonocc-core, PyOCCT, OCP (used here).
-Applications: FreeCAD (LGPL), SALOME, TiGL, NaroCAD, insightcae, ESP
-(https://acdl.mit.edu/ESP), declaracad, kodacad, CadQuery / build123d (Apache-2.0).
+| Project | Licence | Use here |
+|---|---|---|
+| Mayo (fougue/mayo) | BSD-2-Clause | Code may be adapted with attribution. C++/Qt viewer: selection, highlighting, XDE import/export. |
+| FreeCAD | LGPL-2.1+ | Algorithms/data may be adapted (stays LGPL, marked files). See ROADMAP. |
+| ESP / EGADS (acdl.mit.edu/ESP) | LGPL-2.1 | MIT aerospace parametric CAD on OCCT. Idea: attributes that propagate through Booleans, relevant to stable face/edge names. |
+| SALOME / SHAPER | LGPL | Parametric modeller with OCAF-based naming; reference for topological naming. |
+| CadQuery, build123d, OCP | Apache-2.0 | OCP is our binding; CadQuery/build123d show robust OCP usage. |
+| DeclaraCAD | GPL-3.0 | Ideas only, no code. |
+| KodaCAD | GPL-3.0 | Ideas only, no code (PyQt + pythonocc CAD, similar architecture). |
+| Bitbybit (OCCT in WebAssembly) | - | Web/browser; not relevant to a local desktop app. |
+
+Independent checking: Open Cascade's free CAD Assistant viewer/converter
+(https://www.opencascade.com/products/cad-assistant/) is a good second
+opinion on exported STEP/IGES files.
