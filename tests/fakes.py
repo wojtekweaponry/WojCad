@@ -164,6 +164,39 @@ class FakeKernel(GeometryKernel):
         n["faces"] = 6
         return Shape(n), 1
 
+    def shell(self, shape, faces, thickness):
+        """Stand-in: box shelled with its top face open."""
+        from forgecad.kernel.interface import check_face_selector
+        check_face_selector(faces)
+        n = dict(shape.native)
+        x0, y0, z0, x1, y1, z1 = n["bbox"]
+        if 2 * thickness >= min(x1 - x0, y1 - y0) or thickness >= z1 - z0:
+            raise KernelError("Shell too thick for the geometry.")
+        n["volume"] -= (x1 - x0 - 2 * thickness) * (y1 - y0 - 2 * thickness) * (z1 - z0 - thickness)
+        return Shape(n), 1
+
+    def loft(self, sections, ruled):
+        """Stand-in: prismatoid volume between the first and last profile."""
+        if len(sections) < 2:
+            raise KernelError("A loft needs at least two profiles.")
+        (p1, l1), (p2, l2) = sections[0], sections[-1]
+        h = abs(sum((b - a) * n for a, b, n in zip(p1.origin, p2.origin, p1.normal)))
+        if h < 1e-9:
+            raise KernelError("Loft profiles lie in the same plane.")
+        a1, a2 = l1.area, l2.area
+        corners = []
+        for plane, loop in (sections[0], sections[-1]):
+            corners += [plane.to_3d(u, v) for u, v in _extent(loop)]
+        bbox = [min(c[i] for c in corners) for i in range(3)] + [max(c[i] for c in corners) for i in range(3)]
+        return Shape({"volume": h / 3 * (a1 + a2 + math.sqrt(a1 * a2)), "area": 0.0, "bbox": bbox,
+                      "solids": 1, "faces": 6})
+
+    def subshapes(self, shape, kind):
+        return []
+
+    def selector_for(self, sub):
+        raise KernelError("Picking is not available in the test kernel.")
+
     def transform(self, shape, kind, params):
         n = dict(shape.native)
         x0, y0, z0, x1, y1, z1 = n["bbox"]

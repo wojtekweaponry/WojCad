@@ -651,3 +651,95 @@ class RemoveFacesFeature(Feature):
     def compute(self, ctx: ComputeContext) -> Shape | None:
         shape, self.face_count = ctx.kernel.remove_faces(_body(ctx, self.target).result, self.faces)
         return shape
+
+
+@register_feature
+class ShellFeature(Feature):
+    """Hollow a body to a wall thickness, leaving the faces chosen by a face rule open."""
+
+    type_name = "shell"
+    display_type = "Shell"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.faces: dict = {"select": "plane", "normal": "Z"}
+        self.thickness = 2.0
+        self.face_count = 0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("thickness", "Wall thickness (mm)", "length", 1e-3)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("A shell needs a target body.")
+        thickness = require_number(merged, "thickness")
+        if thickness <= 0:
+            raise FeatureError("The wall thickness must be greater than zero.")
+        self.target, self.faces, self.thickness = merged["target"], _check_faces(merged.get("faces")), thickness
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "faces": dict(self.faces), "thickness": self.thickness}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.face_count = ctx.kernel.shell(_body(ctx, self.target).result, self.faces, self.thickness)
+        return shape
+
+
+@register_feature
+class LoftFeature(Feature):
+    """Solid through the closed profiles of two or more sketches, in order."""
+
+    type_name = "loft"
+    display_type = "Loft"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.sketches: list[str] = []
+        self.ruled = False
+        self.operation = "new"
+        self.target = ""
+
+    def dependencies(self) -> list[str]:
+        return list(self.sketches) + ([self.target] if self.target else [])
+
+    def consumes(self) -> list[str]:
+        return [self.target] if self.target else []
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("ruled", "Straight (ruled) sides", "bool")]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        sketches = merged.get("sketches")
+        if not isinstance(sketches, list) or len(sketches) < 2 or not all(isinstance(x, str) and x for x in sketches):
+            raise FeatureError("A loft needs at least two sketches.")
+        if len(set(sketches)) != len(sketches):
+            raise FeatureError("Each sketch can be used only once in a loft.")
+        operation, target = _check_operation(merged)
+        self.sketches, self.ruled = list(sketches), require_bool(merged, "ruled")
+        self.operation, self.target = operation, target
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"sketches": list(self.sketches), "ruled": self.ruled, "operation": self.operation,
+                "target": self.target}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        sections = []
+        for sid in self.sketches:
+            src = _sketch_source(ctx, sid, "lofted")
+            regions = extract_regions(src.sketch)
+            if len(regions) != 1 or regions[0].holes:
+                raise FeatureError(f"'{src.name}' must contain exactly one closed shape without holes for a loft.")
+            sections.append((src.plane(), regions[0].outer))
+        tool = ctx.kernel.loft(sections, self.ruled)
+        return _apply_operation(ctx, self, tool)

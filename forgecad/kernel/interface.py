@@ -76,8 +76,12 @@ Optional "within": [xmin, ymin, zmin, xmax, ymax, zmax] narrows any rule."""
 def check_face_selector(faces: dict) -> None:
     if not isinstance(faces, dict) or faces.get("select") not in ("plane", "cylinder"):
         raise KernelError("Choose faces with a rule: plane or cylinder.")
-    if faces["select"] == "plane" and faces.get("normal") not in ("X", "Y", "Z"):
-        raise KernelError("The plane face rule needs a normal: X, Y or Z.")
+    if faces["select"] == "plane":
+        n = faces.get("normal")
+        vec_ok = (isinstance(n, (list, tuple)) and len(n) == 3 and all(isinstance(v, (int, float)) for v in n)
+                  and math.hypot(*n) > 1e-9)
+        if n not in ("X", "Y", "Z") and not vec_ok:
+            raise KernelError("The plane face rule needs a normal: X, Y, Z or [x, y, z].")
     for key in ("value", "radius"):
         v = faces.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
@@ -100,11 +104,16 @@ def face_matches(faces: dict, kind: str, direction, radius: float, bbox) -> bool
     if faces["select"] != kind:
         return False
     if kind == "plane":
-        axis = "XYZ".index(faces["normal"])
-        if abs(abs(direction[axis]) - 1.0) > 1e-9:
-            return False
-        value = faces.get("value")
-        return value is None or (abs(bbox[axis] - value) < tol and abs(bbox[axis + 3] - value) < tol)
+        n = faces["normal"]
+        if isinstance(n, str):
+            axis = "XYZ".index(n)
+            if abs(abs(direction[axis]) - 1.0) > 1e-9:
+                return False
+            value = faces.get("value")
+            return value is None or (abs(bbox[axis] - value) < tol and abs(bbox[axis + 3] - value) < tol)
+        length = math.hypot(*n)
+        dot = sum(a * b for a, b in zip(direction, n)) / length
+        return abs(abs(dot) - 1.0) < 1e-9
     if faces.get("radius") is not None and abs(radius - float(faces["radius"])) > 1e-6:
         return False
     if faces.get("axis") is not None:
@@ -184,6 +193,23 @@ class GeometryKernel(ABC):
     def remove_faces(self, shape: Shape, faces: dict) -> tuple[Shape, int]:
         """Remove the selected faces and heal the gap (deletes holes, bosses,
         fillets...). Returns (shape, face count)."""
+
+    @abstractmethod
+    def shell(self, shape: Shape, faces: dict, thickness: float) -> tuple[Shape, int]:
+        """Hollow a solid inward to wall `thickness`, leaving the selected faces open."""
+
+    @abstractmethod
+    def loft(self, sections: Sequence[tuple[Plane, "Loop"]], ruled: bool) -> Shape:
+        """Solid through closed profiles in order (at least two)."""
+
+    @abstractmethod
+    def subshapes(self, shape: Shape, kind: str) -> list[Shape]:
+        """The faces ("face") or edges ("edge") of a shape, in a stable order."""
+
+    @abstractmethod
+    def selector_for(self, sub: Shape) -> tuple[str, dict]:
+        """Turn one picked face or edge into ("face"|"edge", exact selector). The
+        selector picks exactly that item and can be widened (drop "within")."""
 
     @abstractmethod
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:

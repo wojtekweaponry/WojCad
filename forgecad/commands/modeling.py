@@ -488,6 +488,74 @@ class CreateRemoveFaces(Command):
 
 @register_command
 @dataclass
+class CreateShell(Command):
+    """Hollow a body; `faces` (face rule) are left open, e.g. the top face."""
+
+    name = "create_shell"
+    label = "Shell"
+    target: str = ""
+    faces: dict = field(default_factory=lambda: {"select": "plane", "normal": "Z"})
+    thickness: float = 2.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("shell", document.new_feature_id(), document.unique_name("Shell"),
+                                 {"target": self.target, "faces": self.faces, "thickness": self.thickness})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateLoft(Command):
+    """Loft through the profiles of two or more sketches (in order)."""
+
+    name = "create_loft"
+    label = "Loft"
+    sketches: list[str] = field(default_factory=list)
+    ruled: bool = False
+    operation: str = "new"
+    target: str = ""
+
+    def validate(self, document) -> None:
+        if not isinstance(self.sketches, list) or len(self.sketches) < 2:
+            raise CommandError("Choose at least two sketches to loft.")
+        for sid in self.sketches:
+            _sketch(document, sid)
+        _check_target(document, self.operation, self.target)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("loft", document.new_feature_id(), document.unique_name("Loft"),
+                                 {"sketches": list(self.sketches), "ruled": bool(self.ruled),
+                                  "operation": self.operation, "target": self.target if self.operation != "new" else ""})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class SetMaterial(Command):
+    """Set the document material (used for mass)."""
+
+    name = "set_material"
+    label = "Set material"
+    material: str = "Aluminium 6061"
+
+    def validate(self, document) -> None:
+        from forgecad.core.materials import MATERIALS
+        if self.material not in MATERIALS:
+            raise CommandError(f"Unknown material '{self.material}'. Choose one of: {', '.join(MATERIALS)}.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        document.properties["material"] = self.material
+        return {}
+
+
+@register_command
+@dataclass
 class SetConstruction(Command):
     """Mark sketch geometry as construction (reference only, not part of profiles) or back."""
 

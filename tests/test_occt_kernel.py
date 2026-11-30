@@ -480,3 +480,73 @@ def test_remove_every_hole_of_one_size(occt_kernel):
     assert f.status is FeatureStatus.OK, f.message
     assert f.face_count == 2                                  # both R3 holes, the R2 hole stays
     assert f.signature.volume == pytest.approx(12000 - math.pi * 4 * 10, rel=1e-7)
+
+
+# --- shell, loft, picking -> rules on the real kernel ---------------------------
+def test_shell_open_top_exact(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sh = _run(s, command="create_shell", target=base, thickness=2.0,
+              faces={"select": "plane", "normal": "Z", "value": 10})["feature_id"]
+    f = s.document.find(sh)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - 36 * 26 * 8, rel=1e-7)
+
+
+def test_loft_square_frustum_exact(occt_kernel):
+    s = Session(occt_kernel)
+    a = _run(s, command="create_sketch")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=a, x1=-10, y1=-10, x2=10, y2=10)
+    b = _run(s, command="create_sketch", offset=10)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=b, x1=-5, y1=-5, x2=5, y2=5)
+    lid = _run(s, command="create_loft", sketches=[a, b], ruled=True)["feature_id"]
+    f = s.document.find(lid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(10 / 3 * (400 + 100 + 200), rel=1e-7)
+    assert f.signature.solids == 1
+
+
+def test_loft_circle_to_square(occt_kernel):
+    s = Session(occt_kernel)
+    a = _run(s, command="create_sketch")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=a, cx=0, cy=0, radius=10)
+    b = _run(s, command="create_sketch", offset=20)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=b, x1=-6, y1=-6, x2=6, y2=6)
+    lid = _run(s, command="create_loft", sketches=[a, b])["feature_id"]
+    f = s.document.find(lid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert 144 * 20 < f.signature.volume < math.pi * 100 * 20
+
+
+def test_picked_face_and_edge_become_exact_rules(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sid = _run(s, command="create_sketch")["feature_id"]
+    for x in (10, 30):
+        _run(s, command="sketch_add_circle", sketch_id=sid, cx=x, cy=15, radius=3)
+    cut = _run(s, command="create_extrude", sketch_id=sid, distance=10, operation="cut", target=base)["feature_id"]
+    body = s.document.find(cut).result
+    faces = occt_kernel.subshapes(body, "face")
+    edges = occt_kernel.subshapes(body, "edge")
+    kinds = {}
+    for face in faces:
+        try:
+            kind, rule = occt_kernel.selector_for(face)
+        except KernelError:
+            continue
+        kinds.setdefault(rule["select"], []).append(rule)
+    # Every picked face maps to a rule that selects exactly one face.
+    for rules in kinds.values():
+        for rule in rules:
+            assert len(occt_kernel._select_faces(body, rule)) == 1
+    top = next(r for r in kinds["plane"] if r.get("normal") == "Z" and abs(r.get("value", 0) - 10) < 1e-6)
+    pp = _run(s, command="create_push_pull", target=cut, faces=top, distance=3)["feature_id"]
+    assert s.document.find(pp).signature.volume == pytest.approx(
+        12000 - 2 * math.pi * 9 * 10 + (1200 - 2 * math.pi * 9) * 3, rel=1e-7)
+    hole = kinds["cylinder"][0]
+    widened = {k: v for k, v in hole.items() if k != "within"}       # "same radius" related rule
+    assert len(occt_kernel._select_faces(body, widened)) == 2
+    kind, edge_rule = occt_kernel.selector_for(next(e for e in edges))
+    assert kind == "edge"
+    shape, count = occt_kernel.fillet(body, edge_rule, 0.5)
+    assert count >= 1 and occt_kernel.check(shape) == []

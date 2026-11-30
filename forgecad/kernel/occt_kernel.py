@@ -41,7 +41,8 @@ from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
-from OCP.TopTools import TopTools_IndexedMapOfShape
+from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
+from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid, BRepOffsetAPI_ThruSections
 
 from forgecad.core.errors import KernelError
 from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_face_selector, face_matches, check_revolve_input, edge_matches,
@@ -343,6 +344,79 @@ class OcctKernel(GeometryKernel):
         if self._count(result.native, ta.TopAbs_SOLID) != self._count(shape.native, ta.TopAbs_SOLID):
             raise KernelError("Removing the faces changed the number of solids; refusing the result.")
         return result, len(chosen)
+
+    def shell(self, shape: Shape, faces: dict, thickness: float) -> tuple[Shape, int]:
+        if not thickness > 0:
+            raise KernelError("The wall thickness must be greater than zero.")
+        chosen = self._select_faces(shape, faces)
+        removed = TopTools_ListOfShape()
+        for face, _n in chosen:
+            removed.Append(face)
+        maker = BRepOffsetAPI_MakeThickSolid()
+        try:
+            maker.MakeThickSolidByJoin(shape.native, removed, -float(thickness), 1e-3)
+            maker.Build()
+        except Exception as exc:
+            raise KernelError(f"OCCT could not shell the body with {thickness:g} mm walls ({exc}).") from None
+        if not maker.IsDone():
+            raise KernelError(f"OCCT could not shell the body with {thickness:g} mm walls "
+                              "(too thick for the geometry?).")
+        result = Shape(maker.Shape())
+        problems = self.check(result)
+        if problems:
+            raise KernelError("The shell produced invalid geometry: " + "; ".join(problems))
+        before, after = self._volume(shape.native), self._volume(result.native)
+        if not 0 < after < before:
+            raise KernelError("The shell result has an impossible volume; refusing it.")
+        return result, len(chosen)
+
+    def loft(self, sections, ruled: bool) -> Shape:
+        if len(sections) < 2:
+            raise KernelError("A loft needs at least two profiles.")
+        maker = BRepOffsetAPI_ThruSections(True, bool(ruled), 1e-6)
+        for plane, loop in sections:
+            maker.AddWire(self._wire(plane, loop, reverse=False))
+        try:
+            maker.Build()
+        except Exception as exc:
+            raise KernelError(f"OCCT could not loft these profiles ({exc}).") from None
+        if not maker.IsDone():
+            raise KernelError("OCCT could not loft these profiles.")
+        result = Shape(maker.Shape())
+        problems = self.check(result)
+        if problems:
+            raise KernelError("The loft produced invalid geometry: " + "; ".join(problems))
+        return result
+
+    def subshapes(self, shape: Shape, kind: str) -> list[Shape]:
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
+        return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
+
+    def selector_for(self, sub: Shape) -> tuple[str, dict]:
+        native = sub.native
+        box = Bnd_Box()
+        BRepBndLib.Add_s(native, box)
+        box.SetGap(0.0)
+        b = [float(v) for v in box.Get()]
+        within = [b[0] - 1e-4, b[1] - 1e-4, b[2] - 1e-4, b[3] + 1e-4, b[4] + 1e-4, b[5] + 1e-4]
+        if native.ShapeType() == ta.TopAbs_FACE:
+            face = TopoDS.Face_s(native)
+            surf = BRepAdaptor_Surface(face)
+            if surf.GetType() == GeomAbs_Plane:
+                d = surf.Plane().Axis().Direction()
+                vec = [d.X(), d.Y(), d.Z()]
+                for i, axis in enumerate("XYZ"):
+                    if abs(abs(vec[i]) - 1.0) < 1e-9:
+                        return "face", {"select": "plane", "normal": axis, "value": round((b[i] + b[i + 3]) / 2, 9),
+                                        "within": within}
+                return "face", {"select": "plane", "normal": vec, "within": within}
+            if surf.GetType() == GeomAbs_Cylinder:
+                return "face", {"select": "cylinder", "radius": surf.Cylinder().Radius(), "within": within}
+            raise KernelError("That kind of face cannot be selected for editing yet (flat and cylindrical only).")
+        if native.ShapeType() == ta.TopAbs_EDGE:
+            return "edge", {"select": "all", "within": within}
+        raise KernelError("Pick a face or an edge.")
 
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         trsf = gp_Trsf()
