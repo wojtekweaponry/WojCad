@@ -26,7 +26,13 @@ Remaining:
 - Feature rename and reorder; rollback bar (S)
 - Three-point and tangent arcs, trim/extend (S)
 
-## M3 - Sketch constraints
+## M3 - Sketch constraints (core done in 0.3.0)
+Done: solver, DOF analysis, conflict/redundancy rejection, constraint UI.
+Remaining: symmetric and midpoint constraints, dimension placement/dragging
+on the sketch, auto-constraints while drawing beyond H/V (Solid Edge
+IntelliSketch-style), planegcs as an alternative solver if needed.
+
+### Original plan
 - Solver: horizontal, vertical, coincident, parallel, perpendicular, tangent,
   equal length/radius, distance, radius, angle (L)
 - Degrees-of-freedom analysis from the Jacobian rank; under-, fully- and
@@ -35,6 +41,12 @@ Remaining:
 - Decision needed first: write the solver (Newton / Levenberg-Marquardt on
   NumPy) or bind FreeCAD's planegcs (LGPL, C++). SolveSpace's solver is GPL
   and would force the whole application to be GPL, so it is excluded.
+
+## M4/M5 status after 0.3.0
+Done: pocket/cut, Booleans, revolve, revolved cut, hole (metric), fillet and
+chamfer by edge rule, linear/circular pattern, mirror, offset sketch planes.
+Next: viewport picking -> sketch on face, fillet picked edges; then stable
+face/edge references (topological naming).
 
 ## M4 - Solid features I
 - Sketch on a planar model face (M)

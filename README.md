@@ -4,19 +4,14 @@ A locally running, parametric 3D mechanical CAD application built on Open CASCAD
 Technology (OCCT), Python and Qt. No cloud, no subscription; your files stay on
 your machine.
 
-**Status: version 0.2.0 (Milestone 1 plus the first Milestone 2 items).** See `CHANGELOG.md` for what
+**Status: version 0.3.0.** Sketching with constraints, extrude/cut, revolve, Booleans, fillets, chamfers, patterns, holes, verified STEP/IGES/STL exchange. See `CHANGELOG.md` for what
 exists, `ROADMAP.md` for what comes next, and `docs/ARCHITECTURE.md` for how it
 is put together.
 
-> **Verification status of this release.** The kernel-independent layers
-> (sketch and profiles, feature engine, commands/undo, file format, export
-> verification, import policy, recovery, incremental recompute) are covered
-> by 116 automated tests that pass.
-> The OCCT kernel adapter and the Qt user interface were written against the
-> documented OCP 7.9 / PySide6 APIs but **had not been executed** when this
-> release was packaged, because the build environment had neither library.
-> Their tests are included and run on your machine in under a minute - please
-> run the three commands in "Verifying Milestone 1" before relying on anything.
+> **Verification status.** Every commit is tested on GitHub's Windows and
+> Linux machines with the real OCCT kernel and Qt: 224 tests, nothing skipped,
+> plus an end-to-end check. Only the interactive 3D viewport (drawing on a real
+> screen, mouse navigation) is not covered by CI; check it by hand.
 
 ## Requirements
 
@@ -124,46 +119,34 @@ Linux). This is the least-proven part of the release - see Known limitations.
 
 ## What it does
 
-- 3D viewport: orbit, pan, zoom, orthographic/perspective, seven standard
-  views, fit, grid, axis triad.
-- Sketches on the XY, XZ and YZ planes: lines (chained), rectangles,
-  circles, arcs, regular polygons. Snapping to existing points and a 1 mm
-  grid, numeric entry, dragging points, typed coordinates and diameters.
-  Closed-profile detection with holes and islands; open, branching,
-  self-crossing, touching or overlapping profiles are rejected with a
-  specific message.
-- Extrude (distance, reverse, symmetric) into a new body, as an editable
-  parametric feature.
-- Model tree with history, dependencies, bodies, and failed / blocked /
-  suppressed states. Property editor. Suppress and delete.
-- Every edit is a validated, logged, undoable command (100 undo levels).
-  Only changed features are recomputed.
-- Native `.fcad` format (JSON) holding the full parametric history; atomic
-  save; on open the model is rebuilt and compared with the geometry measured
-  at save time. Autosave and crash recovery.
-- Export to STEP (AP214), IGES and STL, each read back and compared before it
-  is reported as successful; batch export of whole folders.
-- Import of STEP and IGES with diagnosis and automatic repair of loose faces,
-  gaps and invalid geometry, as non-parametric bodies stored in the document.
+- 3D viewport: orbit, pan, zoom, orthographic/perspective, standard views,
+  fit, grid, axis triad.
+- Sketches on XY/XZ/YZ or planes offset from them: lines, rectangles,
+  circles, arcs, polygons, construction geometry; snapping; dragging.
+- Constraints and dimensions with a solver and honest status (free, fully
+  constrained, conflicting); redundant or conflicting constraints refused.
+- Extrude as new body, add, or cut (pocket); revolve and revolved cut;
+  Boolean union/subtract/intersect; fillet and chamfer (edges chosen by rule
+  for now); linear/circular pattern and mirror; standard metric holes
+  (clearance, tapped, counterbore, countersink).
+- Model tree with history, dependencies, bodies and failed/blocked/suppressed
+  states; property editor; every edit a validated, logged, undoable command;
+  only changed features recomputed.
+- Native `.fcad` with full history, atomic save, rebuild-and-compare on open,
+  autosave and crash recovery.
+- STEP, IGES and STL export, each read back and verified; batch export;
+  STEP/IGES import with diagnosis and repair.
 
-## Known limitations (0.2.0)
+## Known limitations (0.3.0)
 
-- The OCCT adapter and the GUI are unexecuted as shipped (see the note at the
-  top). The riskiest piece is embedding the OCCT viewer in a PySide6 widget
-  (`forgecad/ui/viewport.py`).
-- No constraint solver: sketches are always reported as unconstrained, and
-  there are no driving dimensions.
-- Arcs are drawn centre-start-end only (no three-point or tangent arcs).
-  Intersection checks on very large arcs are approximate (see
-  `sketch/profiles.py`); the kernel's validity check is the backstop.
-- Sketches on standard planes only, not on model faces. The sketch is edited
-  in a separate 2D view, not in place in 3D.
-- Every extrude creates a separate body. No cut, no booleans, no fillets.
-- No selection of faces, edges or vertices in the viewport.
-- One document per window. If several crashed sessions left recovery files,
-  one is offered per start-up.
-- The user interface works in millimetres only. A document's unit can be set
-  to inch through the API and is honoured by STEP and IGES export.
+- Interactive 3D viewport not yet verified on a real screen.
+- No face/edge/vertex picking in the 3D view: fillets use edge rules, sketches
+  go on standard or offset planes rather than on a clicked face.
+- References between features are by body, not by individual face or edge,
+  so there is no topological-naming problem yet - and no face-based features.
+- Sketch editing happens in a separate 2D view, not in place in 3D.
+- One document per window; millimetres in the UI (inch honoured in export).
+- Hole sizes metric only; check table values against your fastener supplier.
 - STEP export carries geometry only (no names or colours yet).
 - Linux needs X11 or XWayland for the viewport.
 

@@ -5,27 +5,23 @@ OCCT through the OCP bindings (`cadquery-ocp`), and PySide6. Read
 `docs/ARCHITECTURE.md` before changing structure, and `ROADMAP.md` for what
 comes next.
 
-## First thing on a new machine
+## Verification status
 
-The OCCT adapter (`forgecad/kernel/occt_kernel.py`) and the Qt UI
-(`forgecad/ui/`) were written without OCCT or Qt available, so their tests had
-never run before the first Windows session. Until the items below are
-confirmed, treat that code as unverified:
+CI (`.github/workflows/tests.yml`) runs every test on Windows and Linux with
+real OCCT and Qt and publishes logs to the `ci-results-Windows` /
+`ci-results-Linux` branches (fetch them with git to read failures). The one
+thing CI cannot check is the interactive 3D viewport (`ui/viewport.py`):
+rendering, mouse navigation, standard views. Check that by hand on a real
+screen and record the result in CHANGELOG.md.
 
-1. `python -m venv .venv`, activate, `pip install -r requirements.txt`
-2. `python -m pytest -q` - **no test may be skipped**; a skip means a library
-   did not import. Fix failures in the code, not by loosening tests.
-3. `python scripts/verify_milestone1.py out` - all steps PASS.
-4. `python -m forgecad` - work through "Verifying" in README.md by hand,
-   especially the 3D viewport (`ui/viewport.py`, the least-proven module).
-5. Record results in CHANGELOG.md, moving items from "written, not yet
-   executed" to "tested", and commit.
+On a new machine: `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1`
+(or create .venv, `pip install -r requirements.txt`, `python -m pytest -q`;
+no test may be skipped), then `python -m forgecad` and work through
+"Verifying" in README.md.
 
-Likely trouble spots if something fails: OCP enum spellings
-(`Graphic3d_Camera` projection), `StlAPI_Writer.ASCIIMode`, the
-`IGESControl_Writer` constructor, `GC_MakeArcOfCircle(...).Value()`,
-`BRep_Tool.IsClosed_s`, `TopoDS.Shell_s`, and the native window handle
-passed to `WNT_Window`.
+If the viewport fails, likely spots: the native window handle passed to
+`WNT_Window`, `Graphic3d_Camera` projection enum spelling, grid API.
+References: gkv311/occt-examples and Mayo (see docs/RESOURCES.md).
 
 ## Rules
 

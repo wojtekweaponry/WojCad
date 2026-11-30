@@ -1,8 +1,52 @@
 # Changelog
 
-Entries list only what is implemented. Each release separates what passed
-automated tests from what is written but has not yet been executed (code that
-needs OCCT or Qt, which were not available when it was written).
+Entries list only what is implemented and how it was tested.
+
+Since 0.3.0 every commit runs the full suite on GitHub Actions on Windows and
+Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
+Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
+screen (rendering, mouse navigation), which must be checked by hand.
+
+## 0.3.0 - 2026-11-29
+
+All items below pass on CI (Windows and Linux, real OCCT 7.9 and Qt 6),
+224 tests, nothing skipped. Real-kernel tests check exact volumes.
+
+### Added
+- **Sketch constraint solver**: coincident, horizontal, vertical, parallel,
+  perpendicular, equal length/radius, tangent, concentric, point on
+  line/circle, fix, and dimensions (distance, length, horizontal/vertical
+  distance, radius, diameter, angle). Degrees-of-freedom analysis with
+  per-point status; redundant and conflicting constraints are rejected and
+  the sketch left unchanged. Dragging respects constraints. Rectangles and
+  exactly horizontal/vertical lines get constraints automatically.
+- **Constraint UI**: Constrain menu (H, V, T, D), point selection, colour by
+  status (blue free, black defined, red conflict), constraint glyphs and
+  dimension values on the sketch, Constraints panel with edit/delete.
+- **Cut (pocket) and add** modes for extrude; **revolve** and **revolved cut**
+  (verified by Pappus' theorem); **Boolean** union/subtract/intersect, each
+  step verified by inclusion-exclusion against an independent intersection.
+- **Fillet and chamfer** with edge selectors (all, parallel to an axis, at a
+  coordinate, circular, within a box) until viewport edge picking exists.
+- **Linear pattern, circular pattern, mirror** of bodies.
+- **Hole**: simple, counterbore, countersink at sketch circle centres; metric
+  M2-M24 clearance (close/normal/loose) and tap drill sizes; blind or through.
+- **Sketch plane offsets** (sketch on a plane parallel to XY/XZ/YZ).
+- **Construction geometry** (K), ignored by profiles, usable as revolve axis.
+- CI on Windows and Linux publishing results to `ci-results-*` branches;
+  `scripts/setup_windows.ps1` one-command setup with desktop shortcut.
+
+### Fixed (found by CI)
+- Dragging the end point of an arc snapped it back onto the old circle.
+- Booleans called a method OCP does not expose; all Booleans failed (and were
+  reported as failed features, never wrong solids).
+- Fusing overlapping pattern copies in one OCCT call lost material (1500
+  instead of 2000 mm^3); tools are now applied one at a time and verified.
+- Through-all counterbored holes were 1 mm too shallow.
+
+### Verification update for earlier releases
+Everything listed below as "written, not yet executed" for 0.1.0 and 0.2.0
+now passes on CI, except interactive viewport rendering.
 
 ## 0.2.0 - 2026-11-29
 
