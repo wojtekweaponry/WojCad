@@ -20,6 +20,48 @@ from forgecad.core.errors import KernelError
 from forgecad.kernel.types import Plane, Pt2, Region, Shape, ShapeDiagnosis, ShapeSignature
 
 
+EDGE_SELECTORS = """Edge selectors (plain data, also used by commands):
+  {"select": "all"}                          every edge
+  {"select": "parallel", "axis": "Z"}        straight edges parallel to X, Y or Z
+  {"select": "at", "axis": "Z", "value": 10} edges lying entirely at Z = 10 (or X / Y)
+  {"select": "circular"}                     circles and circular arcs (e.g. hole rims)
+Selectors can be narrowed with "within": [xmin, ymin, zmin, xmax, ymax, zmax]."""
+
+
+def check_edge_selector(edges: dict) -> None:
+    if not isinstance(edges, dict) or edges.get("select") not in ("all", "parallel", "at", "circular"):
+        raise KernelError("Choose edges with a selector: all, parallel, at or circular.")
+    if edges["select"] in ("parallel", "at") and edges.get("axis") not in ("X", "Y", "Z"):
+        raise KernelError("The edge selector needs an axis: X, Y or Z.")
+    if edges["select"] == "at":
+        value = edges.get("value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise KernelError("The 'at' edge selector needs a numeric value.")
+    within = edges.get("within")
+    if within is not None and (not isinstance(within, (list, tuple)) or len(within) != 6):
+        raise KernelError("'within' must be [xmin, ymin, zmin, xmax, ymax, zmax].")
+
+
+def edge_matches(edges: dict, kind: str, direction, bbox) -> bool:
+    """Shared selector logic. kind: "line" | "circle" | "other"; direction: unit vector
+    for lines; bbox: (xmin, ymin, zmin, xmax, ymax, zmax) of the edge."""
+    tol = 1e-6
+    within = edges.get("within")
+    if within is not None and not all(within[i] - tol <= bbox[i] and bbox[i + 3] <= within[i + 3] + tol
+                                      for i in range(3)):
+        return False
+    select = edges["select"]
+    if select == "all":
+        return True
+    if select == "circular":
+        return kind == "circle"
+    axis = "XYZ".index(edges["axis"])
+    if select == "parallel":
+        return kind == "line" and abs(abs(direction[axis]) - 1.0) < 1e-9
+    value = float(edges["value"])
+    return abs(bbox[axis] - value) < tol and abs(bbox[axis + 3] - value) < tol
+
+
 def check_revolve_input(regions: Sequence[Region], axis_point: Pt2, axis_dir: Pt2, angle_deg: float) -> None:
     """Shared validation: profile present, sensible angle, all on one side of the axis."""
     if not regions:
@@ -76,6 +118,16 @@ class GeometryKernel(ABC):
     @abstractmethod
     def boolean(self, operation: str, target: Shape, tools: Sequence[Shape]) -> Shape:
         """operation: "union" | "subtract" | "intersect". Must verify the result."""
+
+    @abstractmethod
+    def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False) -> tuple[Shape, int]:
+        """Round (or chamfer, with `radius` as the chamfer distance) the edges chosen
+        by `edges` (see EDGE_SELECTORS). Returns the shape and the number of edges."""
+
+    @abstractmethod
+    def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
+        """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
+        "mirror" {plane: XY/XZ/YZ}, all about the origin."""
 
     @abstractmethod
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],

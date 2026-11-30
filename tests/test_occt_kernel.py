@@ -331,3 +331,59 @@ def test_disjoint_intersect_is_reported_not_returned(occt_kernel):
     bid = _run(s, command="create_boolean", operation="intersect", target=a, tools=[b])["feature_id"]
     f = s.document.find(bid)
     assert f.status is FeatureStatus.FAILED and "no material" in f.message
+
+
+# --- fillet, chamfer, patterns on the real kernel ----------------------------
+def test_fillet_vertical_edges_exact_volume(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    fid = _run(s, command="create_fillet", target=base, size=2.0,
+               edges={"select": "parallel", "axis": "Z"})["feature_id"]
+    f = s.document.find(fid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.edge_count == 4
+    assert f.signature.volume == pytest.approx(12000 - 4 * (4 - math.pi) * 10, rel=1e-6)
+    assert f.signature.faces == 10
+
+
+def test_chamfer_top_edges_and_oversize_fillet(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    cid = _run(s, command="create_fillet", target=base, size=1.0, chamfer=True,
+               edges={"select": "at", "axis": "Z", "value": 10})["feature_id"]
+    f = s.document.find(cid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.edge_count == 4 and f.signature.faces == 10
+    assert 12000 - 0.5 * 140 < f.signature.volume < 12000
+    _run(s, command="set_feature_params", feature_id=cid, params={"size": 20.0})
+    assert s.document.find(cid).status is FeatureStatus.FAILED     # reported, never a wrong solid
+
+
+def test_fillet_hole_rim(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sid = _run(s, command="create_sketch")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=20, cy=15, radius=5)
+    cut = _run(s, command="create_extrude", sketch_id=sid, distance=10, operation="cut", target=base)["feature_id"]
+    fid = _run(s, command="create_fillet", target=cut, size=1.0,
+               edges={"select": "circular", "within": [0, 0, 9.9, 40, 30, 10.1]})["feature_id"]
+    f = s.document.find(fid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.edge_count >= 1 and f.signature.volume < PLATE_VOLUME
+
+
+@pytest.mark.parametrize("kind, options, volume, solids", [
+    ("linear", {"dx": 20, "dy": 0, "dz": 0, "count": 3}, 3000, 3),     # separate copies
+    ("linear", {"dx": 5, "dy": 0, "dz": 0, "count": 3}, 2000, 1),      # overlapping copies merge
+    ("mirror", {"plane": "YZ"}, 2000, 2),
+    ("circular", {"axis": "Z", "count": 4, "angle": 360}, 4000, 4),
+])
+def test_patterns_real(occt_kernel, kind, options, volume, solids):
+    s = Session(occt_kernel)
+    base = _box(s, x0=5 if kind == "mirror" else (10 if kind == "circular" else 0),
+                y0=-5 if kind == "circular" else 0, w=10, h=10, d=10)
+    pid = _run(s, command="create_pattern", target=base, kind=kind, options=options)["feature_id"]
+    f = s.document.find(pid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(volume, rel=1e-9)
+    assert f.signature.solids == solids

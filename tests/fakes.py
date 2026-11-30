@@ -120,6 +120,43 @@ class FakeKernel(GeometryKernel):
         smallest = min([target, *tools], key=lambda t: t.native["volume"]).native
         return Shape(dict(smallest))
 
+    def fillet(self, shape, edges, radius, chamfer=False):
+        """Stand-in: removes a nominal volume per selected 'edge'; real numbers come from OCCT tests."""
+        from forgecad.kernel.interface import check_edge_selector
+        check_edge_selector(edges)
+        if radius <= 0:
+            raise KernelError("The size must be greater than zero.")
+        n = dict(shape.native)
+        x0, y0, z0, x1, y1, z1 = n["bbox"]
+        if 2 * radius >= min(x1 - x0, y1 - y0, z1 - z0):
+            raise KernelError("Fillet too large for the geometry.")
+        count = 4
+        n["volume"] -= count * radius * radius * 0.1
+        n["faces"] += count
+        return Shape(n), count
+
+    def transform(self, shape, kind, params):
+        n = dict(shape.native)
+        x0, y0, z0, x1, y1, z1 = n["bbox"]
+        corners = [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+        if kind == "translate":
+            moved = [(x + params["dx"], y + params["dy"], z + params["dz"]) for x, y, z in corners]
+        elif kind == "mirror":
+            i = {"YZ": 0, "XZ": 1, "XY": 2}[params["plane"]]
+            moved = [tuple(-v if j == i else v for j, v in enumerate(c)) for c in corners]
+        elif kind == "rotate":
+            a = math.radians(params["angle"])
+            i, j = {"X": (1, 2), "Y": (2, 0), "Z": (0, 1)}[params["axis"]]
+            moved = []
+            for c in corners:
+                c = list(c)
+                c[i], c[j] = c[i] * math.cos(a) - c[j] * math.sin(a), c[i] * math.sin(a) + c[j] * math.cos(a)
+                moved.append(tuple(c))
+        else:
+            raise KernelError(f"Unknown transform '{kind}'.")
+        n["bbox"] = [min(c[k] for c in moved) for k in range(3)] + [max(c[k] for c in moved) for k in range(3)]
+        return Shape(n)
+
     def wireframe(self, plane, segments, circles, arcs=()):
         if not segments and not circles and not arcs:
             return None

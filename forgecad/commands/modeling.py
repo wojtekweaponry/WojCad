@@ -336,6 +336,55 @@ class CreateBoolean(Command):
 
 @register_command
 @dataclass
+class CreateFillet(Command):
+    """Fillet (or chamfer) edges of a body. `edges` is an edge selector, e.g.
+    {"select": "parallel", "axis": "Z"}; see forgecad.kernel.interface.EDGE_SELECTORS."""
+
+    name = "create_fillet"
+    label = "Fillet"
+    target: str = ""
+    size: float = 1.0
+    chamfer: bool = False
+    edges: dict = field(default_factory=lambda: {"select": "all"})
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("fillet", document.new_feature_id(),
+                                 document.unique_name("Chamfer" if self.chamfer else "Fillet"),
+                                 {"target": self.target, "size": self.size, "chamfer": bool(self.chamfer),
+                                  "edges": self.edges})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreatePattern(Command):
+    """Linear/circular pattern or mirror of a body, merged with it. See PatternFeature for options."""
+
+    name = "create_pattern"
+    label = "Pattern"
+    target: str = ""
+    kind: str = "linear"
+    options: dict = field(default_factory=dict)
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        base = {"linear": "Linear pattern", "circular": "Circular pattern", "mirror": "Mirror"}.get(self.kind, "Pattern")
+        feature = create_feature("pattern", document.new_feature_id(), document.unique_name(base),
+                                 {"target": self.target, "kind": self.kind, "options": self.options})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class SetConstruction(Command):
     """Mark sketch geometry as construction (reference only, not part of profiles) or back."""
 

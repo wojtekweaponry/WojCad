@@ -170,3 +170,82 @@ class PointDialog(_FormDialog):
 
     def value(self) -> tuple[float, float]:
         return self.x.value(), self.y.value()
+
+
+class FilletDialog(_FormDialog):
+    """Size plus a rule for which edges: all, parallel to an axis, at a height, or circular."""
+
+    def __init__(self, bodies, chamfer: bool = False, parent=None):
+        super().__init__("Chamfer" if chamfer else "Fillet", parent)
+        self.target = QComboBox()
+        for body_id, name in bodies:
+            self.target.addItem(name, body_id)
+        self._form.addRow("Body", self.target)
+        self.size = self._spin("Distance" if chamfer else "Radius", 1.0, 0.0001)
+        self.rule = QComboBox()
+        for value, label in (("all", "All edges"), ("parallel", "Straight edges parallel to an axis"),
+                             ("at", "Edges lying at a coordinate"), ("circular", "Circular edges (hole rims)")):
+            self.rule.addItem(label, value)
+        self._form.addRow("Edges", self.rule)
+        self.axis = QComboBox()
+        self.axis.addItems(["Z", "X", "Y"])
+        self._form.addRow("Axis", self.axis)
+        self.value = self._spin("Coordinate", 0.0)
+        self.rule.currentIndexChanged.connect(self._sync)
+        self._sync()
+        self._finish()
+
+    def _sync(self) -> None:
+        rule = self.rule.currentData()
+        self.axis.setEnabled(rule in ("parallel", "at"))
+        self.value.setEnabled(rule == "at")
+
+    def result(self) -> tuple[str, float, dict]:
+        rule = self.rule.currentData()
+        edges: dict = {"select": rule}
+        if rule in ("parallel", "at"):
+            edges["axis"] = self.axis.currentText()
+        if rule == "at":
+            edges["value"] = self.value.value()
+        return self.target.currentData(), self.size.value(), edges
+
+
+class PatternDialog(_FormDialog):
+    def __init__(self, bodies, kind: str, parent=None):
+        from PySide6.QtWidgets import QSpinBox
+        super().__init__({"linear": "Linear pattern", "circular": "Circular pattern", "mirror": "Mirror"}[kind], parent)
+        self.kind = kind
+        self.target = QComboBox()
+        for body_id, name in bodies:
+            self.target.addItem(name, body_id)
+        self._form.addRow("Body", self.target)
+        if kind in ("linear", "circular"):
+            self.count = QSpinBox()
+            self.count.setRange(2, 1000)
+            self.count.setValue(3 if kind == "linear" else 6)
+            self._form.addRow("Count (incl. original)", self.count)
+        if kind == "linear":
+            self.dx, self.dy, self.dz = self._spin("Spacing X", 20.0), self._spin("Spacing Y", 0.0), self._spin("Spacing Z", 0.0)
+        elif kind == "circular":
+            self.axis = QComboBox()
+            self.axis.addItems(["Z", "X", "Y"])
+            self._form.addRow("Axis (through origin)", self.axis)
+            self.angle = QDoubleSpinBox()
+            self.angle.setRange(0.0001, 360.0)
+            self.angle.setValue(360.0)
+            self.angle.setSuffix(" \u00b0")
+            self._form.addRow("Total angle", self.angle)
+        else:
+            self.plane = QComboBox()
+            self.plane.addItems(["YZ", "XZ", "XY"])
+            self._form.addRow("Mirror plane", self.plane)
+        self._finish()
+
+    def result(self) -> tuple[str, dict]:
+        if self.kind == "linear":
+            options = {"dx": self.dx.value(), "dy": self.dy.value(), "dz": self.dz.value(), "count": self.count.value()}
+        elif self.kind == "circular":
+            options = {"axis": self.axis.currentText(), "count": self.count.value(), "angle": self.angle.value()}
+        else:
+            options = {"plane": self.plane.currentText()}
+        return self.target.currentData(), options

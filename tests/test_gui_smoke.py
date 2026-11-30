@@ -176,3 +176,14 @@ def test_cut_revolve_boolean_dialogs(app, fake_kernel, monkeypatch):
     assert b.value() == ("union", "f1", ["f2"])
     win.session.document.dirty = False
     win.close()
+
+
+def test_fillet_and_pattern_dialogs(app, fake_kernel):
+    from forgecad.ui.dialogs import FilletDialog, PatternDialog
+    d = FilletDialog([("f2", "Extrude1")], False)
+    d.rule.setCurrentIndex(d.rule.findData("at"))
+    d.value.setValue(10.0)
+    assert d.result() == ("f2", 1.0, {"select": "at", "axis": "Z", "value": 10.0})
+    for kind in ("linear", "circular", "mirror"):
+        target, options = PatternDialog([("f2", "Extrude1")], kind).result()
+        assert target == "f2" and options

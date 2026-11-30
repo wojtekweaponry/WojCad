@@ -15,15 +15,16 @@ from forgecad.app_info import APP_NAME, FILE_EXTENSION
 from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLine, AddPolygon,
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
-                                        CreateBoolean, CreateRevolve, MoveSketchPoint,
+                                        CreateBoolean, CreateFillet, CreatePattern, CreateRevolve,
+                                        MoveSketchPoint,
                                         RemoveSketchEntities, SetCircleRadius, SetConstruction,
                                         SetFeatureParams, SetSuppressed)
 from forgecad.core.errors import ForgeCadError
 from forgecad.document.session import Session
 from forgecad.features.builtin import SketchFeature
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, PlaneDialog, PointDialog,
-                                RectangleDialog, RevolveDialog)
+from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, FilletDialog, PatternDialog,
+                                PlaneDialog, PointDialog, RectangleDialog, RevolveDialog)
 from forgecad.ui.panels import ConstraintPanel, FeatureTree, PropertyEditor
 from forgecad.ui.sketch_canvas import SketchCanvas
 from forgecad.ui.viewport import NullViewport
@@ -202,7 +203,17 @@ class MainWindow(QMainWindow):
         self.act_revolve = a("&Revolve...", self.revolve, "Shift+R")
         self.act_revolved_cut = a("Revolved C&ut...", lambda: self.revolve(operation="cut"))
         self.act_boolean = a("&Boolean...", self.boolean)
+        self.act_fillet = a("&Fillet...", lambda: self.fillet(False))
+        self.act_chamfer = a("C&hamfer...", lambda: self.fillet(True))
+        self.act_linear = a("&Linear Pattern...", lambda: self.pattern("linear"))
+        self.act_circular = a("Circular P&attern...", lambda: self.pattern("circular"))
+        self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
+        self._body_actions = [self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut])
+        model_menu.addSeparator()
+        model_menu.addActions([self.act_fillet, self.act_chamfer])
+        model_menu.addSeparator()
+        model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror])
         model_menu.addSeparator()
         model_menu.addAction(self.act_boolean)
 
@@ -359,6 +370,8 @@ class MainWindow(QMainWindow):
         self.act_cut.setEnabled(has_sketch and has_body)
         self.act_revolved_cut.setEnabled(has_sketch and has_body)
         self.act_boolean.setEnabled(len(doc.bodies()) >= 2)
+        for act in self._body_actions:
+            act.setEnabled(has_body)
         for act in self._export_actions:
             act.setEnabled(bool(doc.valid_bodies()))
         self._sync_tool_actions(self.canvas.tool())
@@ -625,6 +638,31 @@ class MainWindow(QMainWindow):
             return
         op, target, tools = dialog.value()
         self._after_create(self._run(lambda: self.session.execute(CreateBoolean(op, target, tools))))
+
+    def fillet(self, chamfer: bool = False) -> None:
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        if not bodies:
+            return
+        dialog = FilletDialog(bodies, chamfer, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        target, size, edges = dialog.result()
+        result = self._run(lambda: self.session.execute(CreateFillet(target, size, chamfer, edges)))
+        self._after_create(result)
+        if result:
+            feature = self.session.document.find(result["feature_id"])
+            if feature.status.name == "OK":
+                self._say(f"{feature.name}: {feature.edge_count} edge(s).")
+
+    def pattern(self, kind: str) -> None:
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        if not bodies:
+            return
+        dialog = PatternDialog(bodies, kind, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        target, options = dialog.result()
+        self._after_create(self._run(lambda: self.session.execute(CreatePattern(target, kind, options))))
 
     def toggle_construction(self) -> None:
         feature = self.session.document.find(self._active_sketch)

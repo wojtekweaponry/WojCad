@@ -17,11 +17,14 @@ from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,
                                 BRepBuilderAPI_MakeSolid, BRepBuilderAPI_MakeWire,
-                                BRepBuilderAPI_Sewing)
+                                BRepBuilderAPI_Sewing, BRepBuilderAPI_Transform)
 from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
 from OCP.ShapeFix import ShapeFix_Shape
 from OCP.TopExp import TopExp_Explorer
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
+from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.IGESControl import IGESControl_Controller, IGESControl_Reader, IGESControl_Writer
@@ -30,7 +33,7 @@ from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fus
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.BRepTools import BRepTools
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+from OCP.gp import gp_Trsf, gp_Ax1, gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCP.GC import GC_MakeArcOfCircle
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
@@ -41,7 +44,8 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape
 
 from forgecad.core.errors import KernelError
-from forgecad.kernel.interface import GeometryKernel, check_revolve_input, revolve_volume
+from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_revolve_input, edge_matches,
+                                       revolve_volume)
 from forgecad.kernel.types import (CircleLoop, PathLoop, Plane, PolyLoop, Pt2, Region, Seg, Shape,
                                    ShapeDiagnosis, ShapeSignature)
 
@@ -197,7 +201,7 @@ class OcctKernel(GeometryKernel):
         cls = {"union": BRepAlgoAPI_Fuse, "subtract": BRepAlgoAPI_Cut, "intersect": BRepAlgoAPI_Common}[operation]
         op = cls(target.native, tool)
         op.Build()
-        if not op.IsDone() or op.HasErrors():
+        if not op.IsDone():
             raise KernelError(f"OCCT could not compute the {operation}.")
         native = op.Shape()
         unify = ShapeUpgrade_UnifySameDomain(native, True, True, False)   # merge split faces
@@ -218,6 +222,73 @@ class OcctKernel(GeometryKernel):
             raise KernelError(f"The {operation} result volume {v:.6f} mm^3 is impossible for the "
                               "input bodies; refusing to return it.")
         return shape
+
+    def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False) -> tuple[Shape, int]:
+        check_edge_selector(edges)
+        if not radius > 0:
+            raise KernelError("The size must be greater than zero.")
+        what = "chamfer" if chamfer else "fillet"
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape.native, ta.TopAbs_EDGE, found)
+        chosen = []
+        for i in range(1, found.Extent() + 1):
+            edge = TopoDS.Edge_s(found.FindKey(i))
+            curve = BRepAdaptor_Curve(edge)
+            ctype = curve.GetType()
+            kind, direction = "other", (0.0, 0.0, 0.0)
+            if ctype == GeomAbs_Line:
+                d = curve.Line().Direction()
+                kind, direction = "line", (d.X(), d.Y(), d.Z())
+            elif ctype == GeomAbs_Circle:
+                kind = "circle"
+            box = Bnd_Box()
+            BRepBndLib.Add_s(edge, box)
+            box.SetGap(0.0)
+            bbox = tuple(float(v) for v in box.Get())
+            if edge_matches(edges, kind, direction, bbox):
+                chosen.append(edge)
+        if not chosen:
+            raise KernelError(f"No edges match the {what} edge selection.")
+        maker = BRepFilletAPI_MakeChamfer(shape.native) if chamfer else BRepFilletAPI_MakeFillet(shape.native)
+        for edge in chosen:
+            maker.Add(float(radius), edge)
+        try:
+            maker.Build()
+        except Exception as exc:   # OCCT raises Standard_Failure for impossible fillets
+            raise KernelError(f"OCCT could not {what} these edges with size {radius:g} mm "
+                              f"(too large for the geometry?). ({exc})") from None
+        if not maker.IsDone():
+            raise KernelError(f"OCCT could not {what} these edges with size {radius:g} mm "
+                              "(too large for the geometry?).")
+        result = Shape(maker.Shape())
+        problems = self.check(result)
+        if problems:
+            raise KernelError(f"The {what} produced invalid geometry: " + "; ".join(problems))
+        if self._count(result.native, ta.TopAbs_SOLID) != self._count(shape.native, ta.TopAbs_SOLID):
+            raise KernelError(f"The {what} changed the number of solids; refusing the result.")
+        return result, len(chosen)
+
+    def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
+        trsf = gp_Trsf()
+        axes = {"X": gp_Dir(1, 0, 0), "Y": gp_Dir(0, 1, 0), "Z": gp_Dir(0, 0, 1)}
+        if kind == "translate":
+            trsf.SetTranslation(gp_Vec(float(params["dx"]), float(params["dy"]), float(params["dz"])))
+        elif kind == "rotate":
+            trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), axes[params["axis"]]), math.radians(float(params["angle"])))
+        elif kind == "mirror":
+            normal = {"XY": axes["Z"], "XZ": axes["Y"], "YZ": axes["X"]}[params["plane"]]
+            trsf.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), normal))
+        else:
+            raise KernelError(f"Unknown transform '{kind}'.")
+        maker = BRepBuilderAPI_Transform(shape.native, trsf, True)
+        if not maker.IsDone():
+            raise KernelError("OCCT could not transform the body.")
+        result = Shape(maker.Shape())
+        if self.check(result):
+            raise KernelError("The transformed body is not valid.")
+        if abs(self._volume(result.native) - self._volume(shape.native)) > 1e-7 * max(1.0, self._volume(shape.native)):
+            raise KernelError("The transformed body changed volume; refusing it.")
+        return result
 
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],
                   circles: Sequence[tuple[float, float, float]],

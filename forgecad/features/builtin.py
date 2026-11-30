@@ -275,3 +275,136 @@ class ImportedBodyFeature(Feature):
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         return ctx.kernel.deserialize(self.brep)
+
+
+def _body(ctx: ComputeContext, body_id: str) -> Feature:
+    body = ctx.feature(body_id)
+    if not body.produces_body or body.result is None:
+        raise FeatureError(f"'{body.name}' is not a body.")
+    return body
+
+
+@register_feature
+class FilletFeature(Feature):
+    """Fillet or chamfer edges of a body, chosen by an edge selector (see kernel.interface)."""
+
+    type_name = "fillet"
+    display_type = "Fillet"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.size = 1.0
+        self.chamfer = False
+        self.edges: dict = {"select": "all"}
+        self.edge_count = 0
+
+    @property
+    def display_kind(self) -> str:
+        return "Chamfer" if self.chamfer else "Fillet"
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("size", "Radius / distance (mm)", "length", 1e-6)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        from forgecad.core.errors import KernelError
+        from forgecad.kernel.interface import check_edge_selector
+        merged = {**self.params_to_dict(), **params}
+        target = merged.get("target")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("A fillet needs a target body.")
+        size = require_number(merged, "size")
+        if size <= 0:
+            raise FeatureError("The fillet radius or chamfer distance must be greater than zero.")
+        chamfer = require_bool(merged, "chamfer")
+        edges = merged.get("edges")
+        try:
+            check_edge_selector(edges)
+        except KernelError as exc:
+            raise FeatureError(str(exc)) from None
+        self.target, self.size, self.chamfer, self.edges = target, size, chamfer, dict(edges)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "size": self.size, "chamfer": self.chamfer, "edges": dict(self.edges)}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.edge_count = ctx.kernel.fillet(_body(ctx, self.target).result, self.edges,
+                                                   self.size, self.chamfer)
+        return shape
+
+
+@register_feature
+class PatternFeature(Feature):
+    """Linear pattern, circular pattern or mirror of a body, merged with the original.
+
+    kind "linear":   dx, dy, dz spacing between copies, count (total, including the original)
+    kind "circular": axis X/Y/Z through the origin, count, angle (total sweep, 360 = full circle)
+    kind "mirror":   plane XY/XZ/YZ through the origin
+    """
+
+    type_name = "pattern"
+    display_type = "Pattern"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.kind = "linear"
+        self.options: dict = {"dx": 10.0, "dy": 0.0, "dz": 0.0, "count": 2}
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        target, kind, options = merged.get("target"), merged.get("kind"), merged.get("options")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("A pattern needs a target body.")
+        if kind not in ("linear", "circular", "mirror") or not isinstance(options, dict):
+            raise FeatureError("The pattern kind must be linear, circular or mirror.")
+        o = dict(options)
+        if kind in ("linear", "circular"):
+            count = o.get("count")
+            if isinstance(count, bool) or not isinstance(count, int) or not 2 <= count <= 1000:
+                raise FeatureError("A pattern needs a count between 2 and 1000 (including the original).")
+        if kind == "linear":
+            for k in ("dx", "dy", "dz"):
+                o[k] = require_number(o, k)
+            if abs(o["dx"]) + abs(o["dy"]) + abs(o["dz"]) < 1e-9:
+                raise FeatureError("The pattern spacing cannot be zero.")
+        elif kind == "circular":
+            if o.get("axis") not in ("X", "Y", "Z"):
+                raise FeatureError("A circular pattern needs an axis: X, Y or Z.")
+            o["angle"] = require_number({**{"angle": 360.0}, **o}, "angle")
+            if not 0 < abs(o["angle"]) <= 360:
+                raise FeatureError("The circular pattern angle must be more than 0 and at most 360.")
+        elif o.get("plane") not in ("XY", "XZ", "YZ"):
+            raise FeatureError("A mirror needs a plane: XY, XZ or YZ.")
+        self.target, self.kind, self.options = target, kind, o
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "kind": self.kind, "options": dict(self.options)}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        base = _body(ctx, self.target).result
+        k, o = ctx.kernel, self.options
+        if self.kind == "mirror":
+            copies = [k.transform(base, "mirror", {"plane": o["plane"]})]
+        elif self.kind == "linear":
+            copies = [k.transform(base, "translate", {"dx": o["dx"] * i, "dy": o["dy"] * i, "dz": o["dz"] * i})
+                      for i in range(1, o["count"])]
+        else:
+            n, angle = o["count"], o["angle"]
+            step = angle / n if abs(abs(angle) - 360.0) < 1e-9 else angle / (n - 1)
+            copies = [k.transform(base, "rotate", {"axis": o["axis"], "angle": step * i}) for i in range(1, n)]
+        return k.boolean("union", base, copies)
