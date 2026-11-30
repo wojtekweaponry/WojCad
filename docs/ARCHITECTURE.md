@@ -1,0 +1,115 @@
+# ForgeCAD architecture
+
+## Layers
+
+```
+ ui/            Qt widgets. Reads the document, sends commands.
+   |                         (viewport.py alone also reads kernel shapes to draw them)
+ document/session.py   Session = document + kernel + command bus. The application API.
+   |
+ commands/      Command objects, CommandBus: validate -> apply -> recompute -> log -> undo
+   |
+ features/      Feature types + registry, recompute engine
+ sketch/        2D model, closed-region extraction
+ document/      Document (ordered feature history), .fcad persistence
+ exchange/      Verified STEP export
+   |
+ kernel/interface.py   abstract GeometryKernel  +  kernel/types.py (plain value types)
+   |
+ kernel/occt_kernel.py   the only modeling code that imports OCP
+```
+
+Dependencies point downward only. The ten modules requested in the brief map
+as: kernel interface (`kernel/`), document and persistence (`document/`),
+feature engine (`features/`), sketch system (`sketch/`), constraint system
+(reserved inside `sketch/`, M3), viewport (`ui/viewport.py`), selection and
+interaction (`ui/sketch_canvas.py` today, viewport selection in M2), import /
+export (`exchange/`), user interface (`ui/`), testing and diagnostics
+(`tests/`, `scripts/`, logging).
+
+## Decisions
+
+**OCP rather than pythonocc-core.** Both wrap OCCT 7.9. OCP installs with
+plain `pip` on Windows and Linux; pythonocc-core is distributed through conda.
+OCP is Apache-2.0, pythonocc LGPL-3.0. Only `occt_kernel.py` and `viewport.py`
+would change if this were reversed.
+
+**PySide6 rather than PyQt.** Same Qt, but PySide6 is LGPL; PyQt is GPL or
+paid, which conflicts with owning the product outright.
+
+**The kernel is behind an interface.** Shapes travel through the upper layers
+as opaque `Shape` handles. This keeps the GUI and the document format free of
+OCCT types, and lets the upper layers be tested with an analytic stand-in
+(`tests/fakes.py`) on machines without OCCT.
+
+**The kernel refuses to return geometry it cannot vouch for.** `extrude`
+compares the built face's area and the solid's volume with the values computed
+analytically from the sketch, and runs `BRepCheck_Analyzer`. A mismatch raises;
+it never returns a wrong solid.
+
+**Internal units are always millimetres.** The document's unit affects
+exchange (and, from M2, display and entry). There is no unit conversion inside
+the modeling path, so there is no place for a unit bug to hide there.
+
+**Sketch profiles are resolved in pure Python.** Loop finding, intersection
+tests and hole nesting happen before the kernel is involved, so errors are
+reported in sketch terms ("line l4 ends at (40, 0) without connecting") rather
+than as a kernel failure.
+
+**Every change is a command.** Commands are plain data with a registered
+name. The bus validates, applies, recomputes, logs and records undo. On any
+failure during apply the document is restored. This is also the AI and
+scripting interface: `Session.execute_dict({"command": "create_extrude",
+"sketch_id": "f1", "distance": 40})`. Unknown commands and unknown arguments
+are rejected.
+
+**Undo is snapshot-based.** The parametric document is small structured data,
+so undo stores the document state before each command instead of requiring a
+hand-written inverse per command. Cost: a full recompute per undo, addressed
+by incremental recompute in M2.
+
+**Failures are states, not exceptions.** A feature that cannot be computed is
+marked Failed with a message, keeps its last good shape flagged as stale, and
+blocks its dependents. Stale shapes are displayed but never exported.
+
+**The native format stores intent plus evidence.** `.fcad` holds the history
+(what the user asked for) and a signature of each result (volume, area,
+bounding box, topology counts). Opening rebuilds from the history and compares
+with the signatures, which catches geometry drift after a kernel upgrade.
+Imported bodies have no history, so their BREP is embedded.
+
+**Export is verified by reimport.** A STEP file is read back and compared
+before the export is reported as successful.
+
+## Adding a feature type
+
+1. Subclass `Feature` in `features/`, set `type_name`, implement
+   `dependencies`, `set_params` (validating), `params_to_dict`, `compute`,
+   and `param_specs` for the property editor. Decorate with `@register_feature`.
+2. Add any kernel operation it needs to `GeometryKernel` and `OcctKernel`,
+   with cross-checks, plus the stand-in in `tests/fakes.py`.
+3. Add a `Command` that creates it.
+4. Add tests at both levels. Add a menu action.
+
+The engine, file format, undo, model tree and property editor need no changes.
+
+## Native file format (schema 1)
+
+```json
+{
+  "format": "forgecad-document", "schema_version": 1, "app_version": "0.1.0",
+  "document": {
+    "name": "plate", "units": "mm", "properties": {"author": "", "description": ""},
+    "next_feature_id": 3,
+    "features": [
+      {"id": "f1", "type": "sketch", "name": "Sketch1", "suppressed": false,
+       "params": {"plane": "XY", "sketch": {"points": [["p1", 0, 0]], "lines": [["l5", "p1", "p2"]],
+                  "circles": [["c9", "p10", 5.0]], "constraints": [], "next_id": 11}}},
+      {"id": "f2", "type": "extrude", "name": "Extrude1", "suppressed": false,
+       "params": {"sketch": "f1", "distance": 10.0, "reversed": false, "symmetric": false}}
+    ]
+  },
+  "verification": {"f2": {"volume": 11214.6, "area": 3957.08, "bbox": [0,0,0,40,30,10],
+                          "solids": 1, "faces": 7, "edges": 15, "vertices": 10}}
+}
+```

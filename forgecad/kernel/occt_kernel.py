@@ -1,0 +1,250 @@
+"""GeometryKernel implemented with Open CASCADE Technology via the OCP bindings.
+
+This is the only modeling module that imports OCP. (The 3D viewport is the
+only other place OCP is imported, for display.)
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+from importlib import metadata
+from typing import Sequence
+
+import OCP.TopAbs as ta
+from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,
+                                BRepBuilderAPI_MakeWire)
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepGProp import BRepGProp
+from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+from OCP.BRepTools import BRepTools
+from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+from OCP.GProp import GProp_GProps
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.Interface import Interface_Static
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.TopExp import TopExp
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+from OCP.TopTools import TopTools_IndexedMapOfShape
+
+from forgecad.core.errors import KernelError
+from forgecad.kernel.interface import GeometryKernel
+from forgecad.kernel.types import CircleLoop, Plane, PolyLoop, Pt2, Region, Shape, ShapeSignature
+
+# OCCT's integer codes for the "write.step.unit" parameter.
+_STEP_UNIT_CODE = {"inch": 1, "mm": 2}
+
+# A built shape may differ from its analytic expectation by at most this
+# relative amount before the kernel refuses to return it.
+_REL_CHECK = 1e-6
+
+
+def _pnt(p) -> gp_Pnt:
+    return gp_Pnt(float(p[0]), float(p[1]), float(p[2]))
+
+
+def _dir(v) -> gp_Dir:
+    return gp_Dir(float(v[0]), float(v[1]), float(v[2]))
+
+
+class OcctKernel(GeometryKernel):
+    name = "OCCT"
+
+    def version(self) -> str:
+        try:
+            return "OCP " + metadata.version("cadquery-ocp")
+        except metadata.PackageNotFoundError:
+            return "OCP (version unknown)"
+
+    # --- construction -----------------------------------------------------
+    def _wire(self, plane: Plane, loop, *, reverse: bool):
+        """Build a wire. Outer wires run CCW about the normal, holes CW."""
+        mw = BRepBuilderAPI_MakeWire()
+        if isinstance(loop, CircleLoop):
+            n = plane.normal
+            axis_dir = (-n[0], -n[1], -n[2]) if reverse else n
+            ax = gp_Ax2(_pnt(plane.to_3d(loop.cx, loop.cy)), _dir(axis_dir), _dir(plane.x_dir))
+            me = BRepBuilderAPI_MakeEdge(gp_Circ(ax, float(loop.r)))
+            if not me.IsDone():
+                raise KernelError("Could not build a circle edge.")
+            mw.Add(me.Edge())
+        elif isinstance(loop, PolyLoop):
+            pts = list(reversed(loop.points)) if reverse else list(loop.points)
+            for i, a in enumerate(pts):
+                b = pts[(i + 1) % len(pts)]
+                me = BRepBuilderAPI_MakeEdge(_pnt(plane.to_3d(*a)), _pnt(plane.to_3d(*b)))
+                if not me.IsDone():
+                    raise KernelError("Could not build a line edge (zero length?).")
+                mw.Add(me.Edge())
+        else:  # pragma: no cover - guarded by the type system
+            raise KernelError(f"Unsupported loop type {type(loop).__name__}.")
+        if not mw.IsDone():
+            raise KernelError("Could not join profile edges into a closed wire.")
+        return mw.Wire()
+
+    def _face(self, plane: Plane, region: Region):
+        pln = gp_Pln(gp_Ax3(_pnt(plane.origin), _dir(plane.normal), _dir(plane.x_dir)))
+        mf = BRepBuilderAPI_MakeFace(pln, self._wire(plane, region.outer, reverse=False), True)
+        for hole in region.holes:
+            mf.Add(self._wire(plane, hole, reverse=True))
+        if not mf.IsDone():
+            raise KernelError("Could not build a planar face from the profile.")
+        face = mf.Face()
+        if not BRepCheck_Analyzer(face).IsValid():
+            raise KernelError("The profile produced an invalid face.")
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, props)
+        if abs(props.Mass() - region.area) > _REL_CHECK * max(region.area, 1.0):
+            raise KernelError(
+                f"Profile face area {props.Mass():.6f} mm^2 does not match the sketch "
+                f"({region.area:.6f} mm^2); refusing to build a solid from it.")
+        return face
+
+    def extrude(self, plane: Plane, regions: Sequence[Region], start: float, length: float) -> Shape:
+        if not regions:
+            raise KernelError("Nothing to extrude: the profile has no closed regions.")
+        if not length > 0.0:
+            raise KernelError("Extrusion length must be greater than zero.")
+        base = plane.offset(start)
+        n = plane.normal
+        vec = gp_Vec(n[0] * length, n[1] * length, n[2] * length)
+        solids = []
+        expected_volume = 0.0
+        for region in regions:
+            prism = BRepPrimAPI_MakePrism(self._face(base, region), vec)
+            prism.Build()
+            if not prism.IsDone():
+                raise KernelError("OCCT could not sweep the profile into a solid.")
+            solids.append(prism.Shape())
+            expected_volume += region.area * length
+        native = solids[0] if len(solids) == 1 else self._compound_native(solids)
+        shape = Shape(native)
+        problems = self.check(shape)
+        if problems:
+            raise KernelError("Extrusion produced invalid geometry: " + "; ".join(problems))
+        volume = self._volume(native)
+        if abs(volume - expected_volume) > _REL_CHECK * max(expected_volume, 1.0):
+            raise KernelError(
+                f"Extrusion volume {volume:.6f} mm^3 does not match the expected "
+                f"{expected_volume:.6f} mm^3; refusing to return the solid.")
+        return shape
+
+    def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],
+                  circles: Sequence[tuple[float, float, float]]) -> Shape | None:
+        edges = []
+        for a, b in segments:
+            me = BRepBuilderAPI_MakeEdge(_pnt(plane.to_3d(*a)), _pnt(plane.to_3d(*b)))
+            if me.IsDone():
+                edges.append(me.Edge())
+        for cx, cy, r in circles:
+            ax = gp_Ax2(_pnt(plane.to_3d(cx, cy)), _dir(plane.normal), _dir(plane.x_dir))
+            me = BRepBuilderAPI_MakeEdge(gp_Circ(ax, float(r)))
+            if me.IsDone():
+                edges.append(me.Edge())
+        return Shape(self._compound_native(edges)) if edges else None
+
+    @staticmethod
+    def _compound_native(natives):
+        builder = BRep_Builder()
+        comp = TopoDS_Compound()
+        builder.MakeCompound(comp)
+        for s in natives:
+            builder.Add(comp, s)
+        return comp
+
+    def compound(self, shapes: Sequence[Shape]) -> Shape:
+        if not shapes:
+            raise KernelError("Cannot make a compound of nothing.")
+        if len(shapes) == 1:
+            return shapes[0]
+        return Shape(self._compound_native([s.native for s in shapes]))
+
+    # --- interrogation ----------------------------------------------------
+    @staticmethod
+    def _volume(native) -> float:
+        props = GProp_GProps()
+        BRepGProp.VolumeProperties_s(native, props)
+        return props.Mass()
+
+    @staticmethod
+    def _count(native, kind) -> int:
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(native, kind, found)
+        return found.Extent()
+
+    def check(self, shape: Shape) -> list[str]:
+        native = shape.native
+        if native is None or native.IsNull():
+            return ["the shape is empty"]
+        problems = []
+        if not BRepCheck_Analyzer(native).IsValid():
+            problems.append("OCCT shape check (BRepCheck_Analyzer) reports invalid topology or geometry")
+        if self._count(native, ta.TopAbs_SOLID) > 0 and self._volume(native) <= 0.0:
+            problems.append("a solid has zero or negative volume")
+        return problems
+
+    def signature(self, shape: Shape) -> ShapeSignature:
+        native = shape.native
+        surf = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(native, surf)
+        box = Bnd_Box()
+        BRepBndLib.AddOptimal_s(native, box, False, False)
+        bbox = tuple(float(v) for v in box.Get()) if not box.IsVoid() else (0.0,) * 6
+        return ShapeSignature(
+            volume=float(self._volume(native)), area=float(surf.Mass()), bbox=bbox,
+            solids=self._count(native, ta.TopAbs_SOLID), faces=self._count(native, ta.TopAbs_FACE),
+            edges=self._count(native, ta.TopAbs_EDGE), vertices=self._count(native, ta.TopAbs_VERTEX))
+
+    # --- persistence and exchange ----------------------------------------
+    def serialize(self, shape: Shape) -> str:
+        fd, tmp = tempfile.mkstemp(suffix=".brep")
+        os.close(fd)
+        try:
+            if not BRepTools.Write_s(shape.native, tmp):
+                raise KernelError("Could not serialize the shape to BREP.")
+            with open(tmp, "r", encoding="ascii") as fh:
+                return fh.read()
+        finally:
+            os.unlink(tmp)
+
+    def deserialize(self, data: str) -> Shape:
+        fd, tmp = tempfile.mkstemp(suffix=".brep")
+        try:
+            with os.fdopen(fd, "w", encoding="ascii", newline="\n") as fh:
+                fh.write(data)
+            native = TopoDS_Shape()
+            if not BRepTools.Read_s(native, tmp, BRep_Builder()) or native.IsNull():
+                raise KernelError("Stored BREP geometry could not be read back.")
+            return Shape(native)
+        finally:
+            os.unlink(tmp)
+
+    def export_step(self, shape: Shape, path: str, unit: str) -> None:
+        if unit not in _STEP_UNIT_CODE:
+            raise KernelError(f"STEP export does not support the unit '{unit}'.")
+        writer = STEPControl_Writer()  # constructing it registers the STEP parameters
+        # These parameters are process-global in OCCT, so set them on every export.
+        if not Interface_Static.SetIVal_s("write.step.unit", _STEP_UNIT_CODE[unit]):
+            raise KernelError("Could not set the STEP output unit.")
+        Interface_Static.SetCVal_s("write.step.schema", "AP214IS")
+        if writer.Transfer(shape.native, STEPControl_AsIs) != IFSelect_RetDone:
+            raise KernelError("OCCT could not translate the shape to STEP.")
+        if writer.Write(path) != IFSelect_RetDone:
+            raise KernelError(f"OCCT could not write the STEP file '{path}'.")
+
+    def import_step(self, path: str) -> Shape:
+        if not os.path.isfile(path):
+            raise KernelError(f"File not found: {path}")
+        reader = STEPControl_Reader()
+        Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")  # always read into mm
+        if reader.ReadFile(path) != IFSelect_RetDone:
+            raise KernelError(f"'{os.path.basename(path)}' could not be read as a STEP file.")
+        reader.TransferRoots()
+        if reader.NbShapes() < 1:
+            raise KernelError(f"'{os.path.basename(path)}' contains no geometry.")
+        native = reader.OneShape()
+        if native.IsNull():
+            raise KernelError(f"'{os.path.basename(path)}' contains no geometry.")
+        return Shape(native)

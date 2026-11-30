@@ -1,0 +1,422 @@
+"""Main window. A thin client of Session: every edit goes through a command."""
+from __future__ import annotations
+
+import logging
+import os
+from typing import Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtWidgets import (QDialog, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
+                               QMessageBox, QPlainTextEdit, QStackedWidget, QToolBar)
+
+from forgecad.app_info import APP_NAME, FILE_EXTENSION
+from forgecad.commands.modeling import (AddCircle, AddRectangle, CreateExtrude, CreateSketch,
+                                        DeleteFeature, ImportStep, RemoveSketchEntities,
+                                        SetFeatureParams, SetSuppressed)
+from forgecad.core.errors import ForgeCadError
+from forgecad.document.session import Session
+from forgecad.features.builtin import SketchFeature
+from forgecad.kernel.interface import GeometryKernel
+from forgecad.ui.dialogs import CircleDialog, ExtrudeDialog, PlaneDialog, RectangleDialog
+from forgecad.ui.panels import FeatureTree, PropertyEditor
+from forgecad.ui.sketch_canvas import SketchCanvas
+from forgecad.ui.viewport import NullViewport
+
+log = logging.getLogger(__name__)
+_DOC_FILTER = f"{APP_NAME} documents (*{FILE_EXTENSION})"
+_STEP_FILTER = "STEP files (*.step *.stp)"
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, kernel: GeometryKernel, use_3d_viewport: bool = True):
+        super().__init__()
+        self.kernel = kernel
+        self.session: Session = Session(kernel)
+        self._active_sketch = ""
+        self.resize(1280, 800)
+
+        if use_3d_viewport:
+            from forgecad.ui.viewport import OcctViewport
+            self.viewport = OcctViewport()
+        else:
+            self.viewport = NullViewport()
+        self.viewport.initFailed.connect(self._on_viewport_failed)
+        self.canvas = SketchCanvas()
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.viewport)
+        self.stack.addWidget(self.canvas)
+        self.setCentralWidget(self.stack)
+
+        self.tree = FeatureTree()
+        self.props = PropertyEditor()
+        self.messages = QPlainTextEdit()
+        self.messages.setReadOnly(True)
+        self.messages.setMaximumBlockCount(2000)
+        self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self._dock("Properties", self.props, Qt.DockWidgetArea.RightDockWidgetArea)
+        self._dock("Messages", self.messages, Qt.DockWidgetArea.BottomDockWidgetArea)
+        self._units_label = QLabel()
+        self._cursor_label = QLabel()
+        self.statusBar().addPermanentWidget(self._cursor_label)
+        self.statusBar().addPermanentWidget(self._units_label)
+
+        self._build_actions()
+        self.tree.featureSelected.connect(self._on_tree_selection)
+        self.tree.featureActivated.connect(self._on_tree_activated)
+        self.tree.menuRequested.connect(self._on_tree_menu)
+        self.props.paramsEdited.connect(
+            lambda fid, params: self._run(lambda: self.session.execute(SetFeatureParams(fid, params))))
+        self.canvas.rectangleDrawn.connect(self._on_rectangle_drawn)
+        self.canvas.circleDrawn.connect(self._on_circle_drawn)
+        self.canvas.deleteRequested.connect(self._on_sketch_delete)
+        self.canvas.cursorMoved.connect(lambda x, y: self._cursor_label.setText(f"X {x:.3f}  Y {y:.3f} mm"))
+        self.canvas.toolChanged.connect(self._sync_tool_actions)
+
+        self._set_session(self.session)
+        self._say(f"{APP_NAME} ready. Geometry kernel: {kernel.name} ({kernel.version()}).")
+
+    # --- construction helpers --------------------------------------------
+    def _dock(self, title: str, widget, area) -> None:
+        dock = QDockWidget(title, self)
+        dock.setObjectName(title)
+        dock.setWidget(widget)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        self.addDockWidget(area, dock)
+
+    def _action(self, text: str, slot: Callable, shortcut=None, checkable: bool = False) -> QAction:
+        action = QAction(text, self)
+        if shortcut is not None:
+            action.setShortcut(QKeySequence(shortcut))
+        action.setCheckable(checkable)
+        action.triggered.connect(lambda _checked=False: slot())
+        return action
+
+    def _build_actions(self) -> None:
+        mb = self.menuBar()
+        a = self._action
+        K = QKeySequence.StandardKey
+
+        file_menu = mb.addMenu("&File")
+        self.act_new = a("&New", self.new_document, K.New)
+        self.act_open = a("&Open...", self.open_document, K.Open)
+        self.act_save = a("&Save", self.save_document, K.Save)
+        self.act_save_as = a("Save &As...", self.save_document_as, "Ctrl+Shift+S")
+        self.act_import = a("&Import STEP...", self.import_step, "Ctrl+I")
+        self.act_export = a("&Export STEP...", self.export_step, "Ctrl+E")
+        file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
+        file_menu.addSeparator()
+        file_menu.addActions([self.act_import, self.act_export])
+        file_menu.addSeparator()
+        file_menu.addAction(a("E&xit", self.close, K.Quit))
+
+        edit_menu = mb.addMenu("&Edit")
+        self.act_undo = a("&Undo", lambda: self._run(self.session.undo), K.Undo)
+        self.act_redo = a("&Redo", lambda: self._run(self.session.redo), "Ctrl+Y")
+        edit_menu.addActions([self.act_undo, self.act_redo])
+
+        sketch_menu = mb.addMenu("&Sketch")
+        self.act_new_sketch = a("&New Sketch...", self.new_sketch, "S")
+        self.act_select = a("Se&lect", lambda: self.canvas.set_tool("select"), None, True)
+        self.act_rect = a("&Rectangle", lambda: self.canvas.set_tool("rectangle"), "R", True)
+        self.act_circle = a("&Circle", lambda: self.canvas.set_tool("circle"), "C", True)
+        self.act_rect_size = a("Rectangle by Size...", self.rectangle_by_size)
+        self.act_circle_size = a("Circle by Size...", self.circle_by_size)
+        self.act_finish = a("&Finish Sketch", self.finish_sketch, "Ctrl+Return")
+        tools = QActionGroup(self)
+        for act in (self.act_select, self.act_rect, self.act_circle):
+            tools.addAction(act)
+        self._sketch_actions = [self.act_select, self.act_rect, self.act_circle,
+                                self.act_rect_size, self.act_circle_size, self.act_finish]
+        sketch_menu.addAction(self.act_new_sketch)
+        sketch_menu.addSeparator()
+        sketch_menu.addActions(self._sketch_actions)
+
+        model_menu = mb.addMenu("&Model")
+        self.act_extrude = a("&Extrude...", self.extrude, "E")
+        model_menu.addAction(self.act_extrude)
+
+        view_menu = mb.addMenu("&View")
+        self._view_actions = []
+        for key, name in (("1", "front"), ("Ctrl+1", "back"), ("3", "right"), ("Ctrl+3", "left"),
+                          ("7", "top"), ("Ctrl+7", "bottom"), ("0", "iso")):
+            act = a(name.capitalize() if name != "iso" else "Isometric",
+                    lambda n=name: self.viewport.set_view(n), key)
+            self._view_actions.append(act)
+        view_menu.addActions(self._view_actions)
+        view_menu.addSeparator()
+        self.act_fit = a("&Fit Model to Screen", self.viewport.fit, "F")
+        self.act_persp = a("&Perspective Projection", lambda: self.viewport.set_orthographic(
+            not self.act_persp.isChecked()), "P", True)
+        self.act_grid = a("Show &Grid", lambda: self.viewport.set_grid(self.act_grid.isChecked()), "G", True)
+        self.act_grid.setChecked(True)
+        view_menu.addActions([self.act_fit, self.act_persp, self.act_grid])
+
+        bar = QToolBar("Main")
+        bar.setObjectName("Main")
+        bar.setMovable(False)
+        self.addToolBar(bar)
+        bar.addActions([self.act_new, self.act_open, self.act_save])
+        bar.addSeparator()
+        bar.addActions([self.act_undo, self.act_redo])
+        bar.addSeparator()
+        bar.addAction(self.act_new_sketch)
+        bar.addActions([self.act_select, self.act_rect, self.act_circle, self.act_finish])
+        bar.addSeparator()
+        bar.addAction(self.act_extrude)
+        bar.addSeparator()
+        bar.addAction(self.act_fit)
+
+    # --- plumbing ---------------------------------------------------------
+    def _say(self, text: str) -> None:
+        self.messages.appendPlainText(text)
+        self.statusBar().showMessage(text, 15000)
+
+    def _run(self, operation: Callable):
+        """Run a user operation; turn errors into messages, never tracebacks."""
+        try:
+            return operation()
+        except ForgeCadError as exc:
+            self._say(f"Not done: {exc}")
+            QMessageBox.warning(self, APP_NAME, str(exc))
+        except Exception:
+            log.exception("Unexpected error in a user operation")
+            self._say("An unexpected internal error occurred. Details were written to the log.")
+            QMessageBox.critical(self, APP_NAME,
+                                 "An unexpected internal error occurred. Your document was not changed "
+                                 "by this operation. Details were written to the log file.")
+        return None
+
+    def _set_session(self, session: Session) -> None:
+        self.session = session
+        self._active_sketch = ""
+        self._last_summary = ""
+        session.subscribe(self._refresh)
+        self.stack.setCurrentWidget(self.viewport)
+        self.canvas.set_sketch(None)
+        self._refresh()
+        self.viewport.fit()
+        for warning in session.load_warnings:
+            self._say("Warning: " + warning)
+
+    def _refresh(self) -> None:
+        doc = self.session.document
+        self.setWindowTitle(f"{doc.name}{'*' if doc.dirty else ''} - {APP_NAME}")
+        self._units_label.setText(f"Units: {doc.units}")
+        if self._active_sketch and not isinstance(doc.find(self._active_sketch), SketchFeature):
+            self._active_sketch = ""   # e.g. the sketch was undone away
+        in_sketch = bool(self._active_sketch)
+        self.stack.setCurrentWidget(self.canvas if in_sketch else self.viewport)
+        self.canvas.set_sketch(doc.find(self._active_sketch).sketch if in_sketch else None)
+        self.tree.populate(doc)
+        self.props.show_feature(doc.find(self.tree.selected_id()))
+        self.viewport.show_document(doc)
+
+        bus = self.session.bus
+        self.act_undo.setEnabled(bus.can_undo())
+        self.act_redo.setEnabled(bus.can_redo())
+        self.act_undo.setText(f"&Undo {bus.undo_label()}".rstrip())
+        self.act_redo.setText(f"&Redo {bus.redo_label()}".rstrip())
+        for act in self._sketch_actions:
+            act.setEnabled(in_sketch)
+        for act in (*self._view_actions, self.act_fit, self.act_persp, self.act_grid):
+            act.setEnabled(not in_sketch)
+        self.act_extrude.setEnabled(any(isinstance(f, SketchFeature) for f in doc.features))
+        self.act_export.setEnabled(bool(doc.valid_bodies()))
+        self._sync_tool_actions(self.canvas.tool())
+
+        summary = self.session.report.summary()
+        if summary != self._last_summary:
+            self._last_summary = summary
+            self._say(summary)
+
+    def _sync_tool_actions(self, tool: str) -> None:
+        {"select": self.act_select, "rectangle": self.act_rect, "circle": self.act_circle}[tool].setChecked(True)
+
+    def _on_viewport_failed(self, message: str) -> None:
+        self._say(message)
+        QMessageBox.warning(self, APP_NAME, message)
+
+    # --- tree -------------------------------------------------------------
+    def _on_tree_selection(self, feature_id: str) -> None:
+        self.props.show_feature(self.session.document.find(feature_id) if feature_id else None)
+
+    def _on_tree_activated(self, feature_id: str) -> None:
+        if isinstance(self.session.document.find(feature_id), SketchFeature):
+            self._enter_sketch(feature_id)
+
+    def _on_tree_menu(self, feature_id: str, global_pos) -> None:
+        feature = self.session.document.find(feature_id)
+        if feature is None:
+            return
+        menu = QMenu(self)
+        if isinstance(feature, SketchFeature):
+            menu.addAction("Edit Sketch", lambda: self._enter_sketch(feature_id))
+            menu.addAction("Extrude...", lambda: self.extrude(feature_id))
+        toggle = "Unsuppress" if feature.suppressed else "Suppress"
+        menu.addAction(toggle, lambda: self._run(lambda: self.session.execute(
+            SetSuppressed(feature_id, not feature.suppressed))))
+        menu.addAction("Delete", lambda: self._run(lambda: self.session.execute(DeleteFeature(feature_id))))
+        menu.exec(global_pos)
+
+    # --- sketching --------------------------------------------------------
+    def new_sketch(self) -> None:
+        dialog = PlaneDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        result = self._run(lambda: self.session.execute(CreateSketch(plane=dialog.value())))
+        if result:
+            self._enter_sketch(result["feature_id"])
+            self.canvas.set_tool("rectangle")
+
+    def _enter_sketch(self, feature_id: str) -> None:
+        self._active_sketch = feature_id
+        self.canvas.set_tool("select")
+        self._refresh()
+        self.tree.populate(self.session.document, feature_id)
+        self.props.show_feature(self.session.document.find(feature_id))
+        self.canvas.setFocus()
+        name = self.session.document.find(feature_id).name
+        self._say(f"Editing {name}. Draw with Rectangle (R) or Circle (C); Ctrl+Enter finishes.")
+
+    def finish_sketch(self) -> None:
+        if not self._active_sketch:
+            return
+        sketch = self.session.document.find(self._active_sketch)
+        self._active_sketch = ""
+        self._refresh()
+        self.viewport.fit()
+        if sketch is not None:
+            self._say(f"Finished {sketch.name}. Constraints: {sketch.sketch.constraint_status()}.")
+
+    def _on_rectangle_drawn(self, x1: float, y1: float, x2: float, y2: float) -> None:
+        self._run(lambda: self.session.execute(AddRectangle(self._active_sketch, x1, y1, x2, y2)))
+
+    def _on_circle_drawn(self, cx: float, cy: float, radius: float) -> None:
+        self._run(lambda: self.session.execute(AddCircle(self._active_sketch, cx, cy, radius)))
+
+    def _on_sketch_delete(self, entity_ids: list) -> None:
+        self._run(lambda: self.session.execute(RemoveSketchEntities(self._active_sketch, list(entity_ids))))
+
+    def rectangle_by_size(self) -> None:
+        dialog = RectangleDialog(self)
+        if self._active_sketch and dialog.exec() == QDialog.DialogCode.Accepted:
+            self._on_rectangle_drawn(*dialog.value())
+
+    def circle_by_size(self) -> None:
+        dialog = CircleDialog(self)
+        if self._active_sketch and dialog.exec() == QDialog.DialogCode.Accepted:
+            self._on_circle_drawn(*dialog.value())
+
+    # --- modeling ---------------------------------------------------------
+    def extrude(self, sketch_id: str = "") -> None:
+        doc = self.session.document
+        candidates = [sketch_id, self._active_sketch, self.tree.selected_id()]
+        candidates += [f.id for f in reversed(doc.features)]
+        target = next((doc.find(c) for c in candidates if isinstance(doc.find(c), SketchFeature)), None)
+        if target is None:
+            QMessageBox.information(self, APP_NAME, "Create a sketch first, then extrude it.")
+            return
+        dialog = ExtrudeDialog(target.name, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        distance, reverse, symmetric = dialog.value()
+        self._active_sketch = ""
+        result = self._run(lambda: self.session.execute(
+            CreateExtrude(target.id, distance, reverse, symmetric)))
+        if result:
+            self.tree.populate(doc, result["feature_id"])
+            self.props.show_feature(doc.find(result["feature_id"]))
+            self.viewport.fit()
+        else:
+            self._refresh()
+
+    # --- files ------------------------------------------------------------
+    def _confirm_discard(self) -> bool:
+        if not self.session.document.dirty:
+            return True
+        answer = QMessageBox.question(
+            self, APP_NAME, f"Save changes to '{self.session.document.name}'?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_document()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def new_document(self) -> None:
+        if self._confirm_discard():
+            self._set_session(Session(self.kernel))
+            self._say("New document.")
+
+    def open_document(self, path: str = "") -> None:
+        if not self._confirm_discard():
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Open document", "", _DOC_FILTER)
+        if not path:
+            return
+        session = self._run(lambda: Session.open(path, self.kernel))
+        if session is not None:
+            self._set_session(session)
+            self._say(f"Opened {path} and rebuilt {len(session.document.features)} feature(s).")
+
+    def save_document(self) -> bool:
+        if not self.session.document.path:
+            return self.save_document_as()
+        saved = self._run(self.session.save)
+        if saved:
+            self._say(f"Saved {saved}")
+        return bool(saved)
+
+    def save_document_as(self) -> bool:
+        suggested = self.session.document.path or self.session.document.name + FILE_EXTENSION
+        path, _ = QFileDialog.getSaveFileName(self, "Save document", suggested, _DOC_FILTER)
+        if not path:
+            return False
+        if not path.lower().endswith(FILE_EXTENSION):
+            path += FILE_EXTENSION
+        saved = self._run(lambda: self.session.save(path))
+        if saved:
+            self._say(f"Saved {saved}")
+        return bool(saved)
+
+    def export_step(self) -> None:
+        suggested = os.path.splitext(self.session.document.path or self.session.document.name)[0] + ".step"
+        path, _ = QFileDialog.getSaveFileName(self, "Export STEP", suggested, _STEP_FILTER)
+        if not path:
+            return
+        if not path.lower().endswith((".step", ".stp")):
+            path += ".step"
+        report = self._run(lambda: self.session.export_step(path))
+        if report is None:
+            return
+        self._say(report.summary())
+        if report.ok:
+            QMessageBox.information(self, APP_NAME, report.summary())
+        else:
+            QMessageBox.warning(self, APP_NAME, report.summary()
+                                + "\n\nDo not rely on this file until the problem is understood.")
+
+    def import_step(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import STEP", "", _STEP_FILTER)
+        if not path:
+            return
+        result = self._run(lambda: self.session.execute(ImportStep(path)))
+        if not result:
+            return
+        feature = self.session.document.find(result["feature_id"])
+        sig = feature.signature
+        if sig is not None:
+            b = sig.bbox
+            self._say(f"Imported {os.path.basename(path)}: valid geometry, {sig.solids} solid(s), "
+                      f"{sig.faces} face(s), volume {sig.volume:.3f} mm^3, size "
+                      f"{b[3] - b[0]:.3f} x {b[4] - b[1]:.3f} x {b[5] - b[2]:.3f} mm.")
+        self.tree.populate(self.session.document, feature.id)
+        self.props.show_feature(feature)
+        self.viewport.fit()
+
+    def closeEvent(self, event) -> None:
+        if self._confirm_discard():
+            event.accept()
+        else:
+            event.ignore()

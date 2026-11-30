@@ -1,0 +1,156 @@
+"""Feature tree and property editor. Both only read the document and emit requests."""
+from __future__ import annotations
+
+from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from forgecad.features.base import Feature, FeatureStatus
+from forgecad.features.builtin import SketchFeature
+
+_STATUS_COLOURS = {FeatureStatus.FAILED: QColor(190, 30, 30), FeatureStatus.BLOCKED: QColor(200, 110, 0),
+                   FeatureStatus.SUPPRESSED: QColor(130, 130, 130)}
+_ID_ROLE = Qt.ItemDataRole.UserRole
+
+
+class FeatureTree(QTreeWidget):
+    featureSelected = Signal(str)      # "" when nothing is selected
+    featureActivated = Signal(str)     # double-click
+    menuRequested = Signal(str, QPoint)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setHeaderLabels(["Model", "Status"])
+        self.setColumnWidth(0, 170)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._on_menu)
+        self.itemSelectionChanged.connect(lambda: self.featureSelected.emit(self.selected_id()))
+        self.itemDoubleClicked.connect(lambda item, _c: self._emit_if_feature(self.featureActivated, item))
+
+    def selected_id(self) -> str:
+        items = self.selectedItems()
+        return (items[0].data(0, _ID_ROLE) or "") if items else ""
+
+    def _emit_if_feature(self, signal, item) -> None:
+        fid = item.data(0, _ID_ROLE)
+        if fid:
+            signal.emit(fid)
+
+    def _on_menu(self, pos: QPoint) -> None:
+        item = self.itemAt(pos)
+        if item is not None and item.data(0, _ID_ROLE):
+            self.menuRequested.emit(item.data(0, _ID_ROLE), self.viewport().mapToGlobal(pos))
+
+    def populate(self, document, select_id: str | None = None) -> None:
+        keep = select_id if select_id is not None else self.selected_id()
+        self.blockSignals(True)
+        self.clear()
+        history = QTreeWidgetItem(self, ["History", ""])
+        bodies = QTreeWidgetItem(self, ["Bodies", ""])
+        to_select = None
+        for feature in document.features:
+            item = QTreeWidgetItem(history, [f"{feature.name}  ({feature.display_type})", feature.status.value])
+            item.setData(0, _ID_ROLE, feature.id)
+            item.setToolTip(0, feature.message or feature.status.value)
+            item.setToolTip(1, feature.message or feature.status.value)
+            colour = _STATUS_COLOURS.get(feature.status)
+            if colour:
+                item.setForeground(0, QBrush(colour))
+                item.setForeground(1, QBrush(colour))
+            for dep_id in feature.dependencies():
+                dep = document.find(dep_id)
+                child = QTreeWidgetItem(item, [f"uses {dep.name if dep else 'missing ' + dep_id}", ""])
+                child.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                child.setForeground(0, QBrush(QColor(110, 110, 120)))
+            if feature.id == keep:
+                to_select = item
+            if feature.produces_body and feature.result is not None:
+                state = "last valid shape" if feature.result_is_stale else "OK"
+                body = QTreeWidgetItem(bodies, [f"Body of {feature.name}", state])
+                body.setData(0, _ID_ROLE, feature.id)
+        self.expandAll()
+        if to_select is not None:
+            self.setCurrentItem(to_select)
+        self.blockSignals(False)
+
+
+class PropertyEditor(QWidget):
+    paramsEdited = Signal(str, dict)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        self._title = QLabel("Nothing selected")
+        self._title.setStyleSheet("font-weight: bold;")
+        self._form = QFormLayout()
+        self._apply = QPushButton("Apply")
+        self._apply.clicked.connect(self._on_apply)
+        self._info = QLabel("")
+        self._info.setWordWrap(True)
+        self._info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self._title)
+        layout.addLayout(self._form)
+        layout.addWidget(self._apply)
+        layout.addWidget(self._info)
+        layout.addStretch(1)
+        self._feature_id = ""
+        self._editors: dict[str, QWidget] = {}
+        self._original: dict[str, object] = {}
+        self._apply.hide()
+
+    def show_feature(self, feature: Feature | None) -> None:
+        while self._form.rowCount():
+            self._form.removeRow(0)
+        self._editors, self._original = {}, {}
+        self._feature_id = feature.id if feature else ""
+        if feature is None:
+            self._title.setText("Nothing selected")
+            self._info.setText("Select a feature in the model tree to see and edit its parameters.")
+            self._apply.hide()
+            return
+        self._title.setText(f"{feature.name} - {feature.display_type}")
+        values = feature.params_to_dict()
+        for spec in feature.param_specs():
+            if spec.kind == "length":
+                editor = QDoubleSpinBox()
+                editor.setDecimals(4)
+                editor.setRange(spec.minimum if spec.minimum is not None else -1e6, 1e6)
+                editor.setValue(float(values[spec.name]))
+                editor.setKeyboardTracking(False)
+            else:
+                editor = QCheckBox()
+                editor.setChecked(bool(values[spec.name]))
+            self._editors[spec.name] = editor
+            self._original[spec.name] = values[spec.name]
+            self._form.addRow(spec.label, editor)
+        self._apply.setVisible(bool(self._editors))
+
+        lines = [f"Status: {feature.status.value}"]
+        if feature.message:
+            lines.append(feature.message)
+        if feature.result_is_stale:
+            lines.append("The shape shown is the last valid one, not the current parameters.")
+        if isinstance(feature, SketchFeature):
+            sk = feature.sketch
+            lines += [f"Plane: {feature.plane_name}", f"{len(sk.lines)} line(s), {len(sk.circles)} circle(s)",
+                      f"Constraints: {sk.constraint_status()}"]
+        sig = feature.signature
+        if sig is not None and feature.produces_body:
+            b = sig.bbox
+            lines += [f"Volume: {sig.volume:.4f} mm³", f"Surface area: {sig.area:.4f} mm²",
+                      f"Size: {b[3] - b[0]:.4f} x {b[4] - b[1]:.4f} x {b[5] - b[2]:.4f} mm",
+                      f"{sig.solids} solid(s), {sig.faces} face(s), {sig.edges} edge(s)"]
+        self._info.setText("\n".join(lines))
+
+    def _on_apply(self) -> None:
+        changed = {}
+        for name, editor in self._editors.items():
+            if isinstance(editor, QDoubleSpinBox):
+                value = editor.value()
+                if abs(value - float(self._original[name])) > 0.5 * 10 ** -editor.decimals():
+                    changed[name] = value
+            elif editor.isChecked() != self._original[name]:
+                changed[name] = editor.isChecked()
+        if changed and self._feature_id:
+            self.paramsEdited.emit(self._feature_id, changed)

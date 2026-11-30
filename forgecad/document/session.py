@@ -1,0 +1,97 @@
+"""A Session ties one document to a kernel and a command bus.
+
+This is the application-level API. The GUI is a thin client of it, the
+headless verification script uses nothing else, and a future AI or scripting
+module will drive the same object.
+"""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import forgecad.commands  # noqa: F401  (registers commands)
+from forgecad.commands.base import Command, CommandBus
+from forgecad.core.errors import ExchangeError
+from forgecad.document.document import Document
+from forgecad.document.persistence import load_document, save_document
+from forgecad.exchange.step import ExportReport, export_step
+from forgecad.features.engine import RecomputeReport, recompute
+from forgecad.kernel.interface import GeometryKernel
+from forgecad.kernel.types import compare_signatures
+
+
+class Session:
+    def __init__(self, kernel: GeometryKernel, document: Document | None = None):
+        self.kernel = kernel
+        self.document = document or Document()
+        self.bus = CommandBus(self.document, kernel)
+        self.load_warnings: list[str] = []
+        self._listeners: list[Callable[[], None]] = []
+
+    # --- change notification ---------------------------------------------
+    def subscribe(self, callback: Callable[[], None]) -> None:
+        self._listeners.append(callback)
+
+    def _notify(self) -> None:
+        for callback in self._listeners:
+            callback()
+
+    # --- modeling ---------------------------------------------------------
+    @property
+    def report(self) -> RecomputeReport:
+        return self.bus.last_report
+
+    def execute(self, command: Command) -> dict[str, Any]:
+        try:
+            return self.bus.execute(command)
+        finally:
+            self._notify()
+
+    def execute_dict(self, data: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return self.bus.execute_dict(data)
+        finally:
+            self._notify()
+
+    def undo(self) -> None:
+        self.bus.undo()
+        self._notify()
+
+    def redo(self) -> None:
+        self.bus.redo()
+        self._notify()
+
+    # --- files ------------------------------------------------------------
+    def save(self, path: str | None = None) -> str:
+        target = path or self.document.path
+        if not target:
+            raise ExchangeError("Choose a file name to save this document.")
+        save_document(self.document, target)
+        self._notify()
+        return target
+
+    @classmethod
+    def open(cls, path: str, kernel: GeometryKernel) -> "Session":
+        """Open a document, rebuild it from its history and verify the rebuild."""
+        document, saved = load_document(path)
+        session = cls(kernel, document)
+        session.bus.last_report = recompute(document, kernel)
+        for feature in document.features:
+            expected = saved.get(feature.id)
+            if expected is None or feature.signature is None:
+                continue
+            problems, _ = compare_signatures(expected, feature.signature,
+                                             rel_tol=1e-6, len_tol=1e-4, strict_topology=True)
+            if problems:
+                session.load_warnings.append(
+                    f"'{feature.name}' rebuilt differently from when it was saved: " + " ".join(problems))
+        return session
+
+    def export_step(self, path: str, unit: str | None = None) -> ExportReport:
+        bodies = self.document.valid_bodies()
+        if not bodies:
+            raise ExchangeError("There is no valid solid body to export.")
+        stale = [f.name for f in self.document.bodies() if f not in bodies]
+        report = export_step(self.kernel, [f.result for f in bodies], path, unit or self.document.units)
+        if stale:
+            report.warnings.append("Not exported because they are failed or blocked: " + ", ".join(stale) + ".")
+        return report
