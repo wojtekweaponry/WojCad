@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, 
                                QStackedWidget, QToolBar)
 
 from forgecad.app_info import APP_NAME, FILE_EXTENSION
-from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLine, AddPolygon,
+from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLine, AddPolygon, AddSlot,
+                                        FilletCorner,
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
                                         CreateBoolean, CreateFillet, CreateHole, CreatePattern,
@@ -106,6 +107,7 @@ class MainWindow(QMainWindow):
         self.canvas.arcDrawn.connect(lambda *a: self._sketch_cmd(AddArc, *a))
         self.canvas.polygonDrawn.connect(
             lambda cx, cy, vx, vy: self._sketch_cmd(AddPolygon, cx, cy, vx, vy, self.canvas.polygon_sides))
+        self.canvas.slotDrawn.connect(lambda *a: self._sketch_cmd(AddSlot, *a))
         self.canvas.pointMoved.connect(lambda pid, x, y: self._sketch_cmd(MoveSketchPoint, pid, x, y))
         self.canvas.pointEditRequested.connect(self._edit_point)
         self.canvas.circleEditRequested.connect(self._edit_circle)
@@ -170,16 +172,20 @@ class MainWindow(QMainWindow):
         self.act_circle = a("&Circle", lambda: self.canvas.set_tool("circle"), "C", True)
         self.act_arc = a("&Arc", lambda: self.canvas.set_tool("arc"), "A", True)
         self.act_polygon = a("&Polygon...", self._choose_polygon, None, True)
+        self.act_slot = a("Sl&ot", lambda: self.canvas.set_tool("slot"), None, True)
+        self.act_fillet_corner = a("Fillet &Corner...", self.fillet_corner)
         self.act_rect_size = a("Rectangle by Size...", self.rectangle_by_size)
         self.act_circle_size = a("Circle by Size...", self.circle_by_size)
         self.act_finish = a("&Finish Sketch", self.finish_sketch, "Ctrl+Return")
         self.act_construction = a("Toggle Co&nstruction", self.toggle_construction, "K")
         tools = QActionGroup(self)
         self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
-                              "circle": self.act_circle, "arc": self.act_arc, "polygon": self.act_polygon}
+                              "circle": self.act_circle, "arc": self.act_arc, "polygon": self.act_polygon,
+                              "slot": self.act_slot}
         for act in self._tool_actions.values():
             tools.addAction(act)
         self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,
+                                self.act_fillet_corner,
                                 self.act_construction, self.act_finish]
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
@@ -221,6 +227,8 @@ class MainWindow(QMainWindow):
             a("&Tangent", lambda: self.constrain("tangent"), "T"),
             a("&Coincident / Point On", lambda: self.constrain("coincident")),
             a("C&oncentric", lambda: self.constrain("concentric")),
+            a("&Midpoint", lambda: self.constrain("midpoint")),
+            a("&Symmetric about Line", lambda: self.constrain("symmetric")),
             a("&Fix Point", lambda: self.constrain("fix")),
             a("Point to &Origin", lambda: self.constrain("origin")),
             a("&Dimension", lambda: self.constrain("dimension"), "D"),
@@ -513,6 +521,7 @@ class MainWindow(QMainWindow):
                      "equal": "two lines, or two circles/arcs", "tangent": "a line or circle/arc and a circle/arc",
                      "coincident": "two points, or a point and a line/circle", "concentric": "two circles/arcs",
                      "fix": "one or more points", "origin": "one point",
+                     "midpoint": "a point and a line", "symmetric": "two points and a line (the axis)",
                      "dimension": "a line, a circle/arc, two points, or two lines",
                      "horizontal_distance": "two points", "vertical_distance": "two points"}[kind]
             self._say(f"Select {needs} first (click points and geometry; Shift adds to the selection).")
@@ -553,6 +562,10 @@ class MainWindow(QMainWindow):
                 return [("point_on_line", [points[0], lines[0]], False)]
             if len(points) == 1 and len(rounds) == 1 and not lines:
                 return [("point_on_circle", [points[0], rounds[0]], False)]
+        if kind == "midpoint" and len(points) == 1 and len(lines) == 1 and not rounds:
+            return [("midpoint", [points[0], lines[0]], False)]
+        if kind == "symmetric" and len(points) == 2 and len(lines) == 1 and not rounds:
+            return [("symmetric", [points[0], points[1], lines[0]], False)]
         if kind == "concentric" and len(rounds) == 2 and not lines and not points:
             return [("concentric", rounds, False)]
         if kind == "fix" and points and not lines and not rounds:
@@ -575,6 +588,18 @@ class MainWindow(QMainWindow):
     def _sketch_cmd(self, command_cls, *args) -> None:
         if self._active_sketch:
             self._run(lambda: self.session.execute(command_cls(self._active_sketch, *args)))
+
+    def fillet_corner(self) -> None:
+        feature = self.session.document.find(self._active_sketch)
+        if feature is None:
+            return
+        points = [i for i in self.canvas.selected_ids() if i in feature.sketch.points]
+        if len(points) != 1:
+            self._say("Select one corner point where two lines meet, then choose Fillet Corner.")
+            return
+        radius, ok = QInputDialog.getDouble(self, "Fillet corner", "Radius (mm):", 2.0, 0.0001, 1e6, 4)
+        if ok:
+            self._sketch_cmd(FilletCorner, points[0], radius)
 
     def _choose_polygon(self) -> None:
         sides, ok = QInputDialog.getInt(self, "Polygon", "Number of sides:", self.canvas.polygon_sides, 3, 128)

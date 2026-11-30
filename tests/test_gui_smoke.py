@@ -236,3 +236,23 @@ def test_picked_faces_drive_direct_edits(app, fake_kernel, monkeypatch):
     assert sketch.plane_name == "XY" and sketch.offset == 15.0
     win.session.document.dirty = False
     win.close()
+
+
+def test_slot_tool_and_fillet_corner_in_window(app, fake_kernel, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    from forgecad.commands.modeling import AddRectangle, CreateSketch
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win._enter_sketch(sid)
+    win.canvas.set_tool("slot")
+    assert win.act_slot.isChecked()
+    win.canvas.slotDrawn.emit(0.0, 0.0, 20.0, 0.0, 6.0)
+    ids = win.session.execute(AddRectangle(sid, -20.0, -20.0, 40.0, 20.0))["entity_ids"]
+    sk = win.session.document.find(sid).sketch
+    assert len(sk.arcs) == 2
+    win.canvas._selected = {sk.lines[ids[0]].p1}
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (3.0, True))
+    win.fillet_corner()
+    assert len(win.session.document.find(sid).sketch.arcs) == 3
+    win.session.document.dirty = False
+    win.close()

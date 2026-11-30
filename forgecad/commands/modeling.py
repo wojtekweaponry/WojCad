@@ -145,6 +145,47 @@ class AddPolygon(Command):
 
 @register_command
 @dataclass
+class AddSlot(Command):
+    """Straight slot between two centre points, of the given width."""
+
+    name = "sketch_add_slot"
+    label = "Add slot"
+    sketch_id: str = ""
+    x1: float = 0.0
+    y1: float = 0.0
+    x2: float = 0.0
+    y2: float = 0.0
+    width: float = 1.0
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": _sketch(document, self.sketch_id).sketch.add_slot(
+            self.x1, self.y1, self.x2, self.y2, self.width)}
+
+
+@register_command
+@dataclass
+class FilletCorner(Command):
+    """Round a sketch corner where two lines meet."""
+
+    name = "sketch_fillet_corner"
+    label = "Fillet corner"
+    sketch_id: str = ""
+    point_id: str = ""
+    radius: float = 1.0
+
+    def validate(self, document) -> None:
+        if self.point_id not in _sketch(document, self.sketch_id).sketch.points:
+            raise CommandError(f"There is no point '{self.point_id}' in this sketch.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": [_sketch(document, self.sketch_id).sketch.fillet_corner(self.point_id, self.radius)]}
+
+
+@register_command
+@dataclass
 class MoveSketchPoint(Command):
     name = "sketch_move_point"
     label = "Move sketch point"

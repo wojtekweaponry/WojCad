@@ -38,7 +38,7 @@ from forgecad.sketch.sketch import Sketch
 
 SNAP_MM = 1.0
 PICK_PX = 7.0
-TOOLS = ("select", "line", "rectangle", "circle", "arc", "polygon")
+TOOLS = ("select", "line", "rectangle", "circle", "arc", "polygon", "slot")
 _HINTS = {
     "select": "Select: click geometry (Shift adds), Delete removes. Drag points to move; double-click to type values.",
     "line": "Line: click points; click the first point to close. Esc ends the chain.",
@@ -46,6 +46,7 @@ _HINTS = {
     "circle": "Circle: click the centre, then a point on the circle. Esc cancels.",
     "arc": "Arc: click the centre, the start, then the end (counter-clockwise). Esc cancels.",
     "polygon": "Polygon: click the centre, then a corner. Esc cancels.",
+    "slot": "Slot: click both end centres, then a point setting the width. Esc cancels.",
 }
 
 
@@ -55,6 +56,7 @@ class SketchCanvas(QWidget):
     circleDrawn = Signal(float, float, float)
     arcDrawn = Signal(float, float, float, float, float, float)
     polygonDrawn = Signal(float, float, float, float)
+    slotDrawn = Signal(float, float, float, float, float)
     pointMoved = Signal(str, float, float)
     pointEditRequested = Signal(str)
     circleEditRequested = Signal(str)
@@ -343,6 +345,9 @@ class SketchCanvas(QWidget):
                 for a, b in zip(pts, pts[1:]):
                     p.drawLine(a, b)
             label = f"{self.polygon_sides} sides, R {r:g} mm"
+        elif self._tool == "slot":
+            p.drawLine(self._to_screen(*first), self._to_screen(*(self._clicks[1] if len(self._clicks) > 1 else cur)))
+            label = "slot"
         elif self._tool == "arc":
             if len(self._clicks) == 1:
                 p.drawLine(self._to_screen(*first), self._to_screen(*cur))
@@ -428,7 +433,7 @@ class SketchCanvas(QWidget):
                 self._clicks = [pt]
             return
         clicks.append(pt)
-        needed = 3 if tool == "arc" else 2
+        needed = 3 if tool in ("arc", "slot") else 2
         if len(clicks) < needed:
             return
         self._clicks = []
@@ -441,6 +446,12 @@ class SketchCanvas(QWidget):
         elif tool == "arc":
             (cx, cy), (sx, sy) = clicks[0], clicks[1]
             self.arcDrawn.emit(cx, cy, sx, sy, pt[0], pt[1])
+        elif tool == "slot":
+            (x1, y1), (x2, y2) = clicks[0], clicks[1]
+            length = math.hypot(x2 - x1, y2 - y1)
+            if length > 0:
+                half = abs((x2 - x1) * (pt[1] - y1) - (y2 - y1) * (pt[0] - x1)) / length
+                self.slotDrawn.emit(x1, y1, x2, y2, 2 * half)
 
     def mouseDoubleClickEvent(self, event) -> None:
         if self._tool != "select" or event.button() != Qt.MouseButton.LeftButton:

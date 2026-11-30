@@ -185,6 +185,77 @@ class Sketch:
         self.circles[cid] = Circle(cid, self.add_point(cx, cy), float(radius))
         return cid
 
+    def add_slot(self, x1: float, y1: float, x2: float, y2: float, width: float) -> list[str]:
+        """Straight slot between two centre points. Returns [line, arc, line, arc]."""
+        _finite(x1, y1, x2, y2, width)
+        length = math.hypot(x2 - x1, y2 - y1)
+        if length < MIN_SIZE or width < MIN_SIZE:
+            raise ProfileError("A slot needs a length and a width greater than zero.")
+        r = width / 2
+        ux, uy = (x2 - x1) / length, (y2 - y1) / length
+        nx, ny = -uy, ux                        # left normal
+        a1 = (x1 - nx * r, y1 - ny * r)         # right side, start
+        a2 = (x2 - nx * r, y2 - ny * r)
+        b2 = (x2 + nx * r, y2 + ny * r)         # left side, end
+        b1 = (x1 + nx * r, y1 + ny * r)
+        l1 = self.add_line(*a1, *a2)
+        arc2 = self.add_arc(x2, y2, *a2, *b2)   # counter-clockwise round the far end
+        l2 = self.add_line(*b2, *b1)
+        arc1 = self.add_arc(x1, y1, *b1, *a1)
+        return [l1, arc2, l2, arc1]
+
+    def fillet_corner(self, point_id: str, radius: float) -> str:
+        """Round the corner where exactly two lines meet. Returns the new arc id."""
+        _finite(radius)
+        if radius < MIN_SIZE:
+            raise ProfileError("A corner fillet needs a radius greater than zero.")
+        lines = [ln for ln in self.lines.values() if point_id in (ln.p1, ln.p2)]
+        others = [a for a in self.arcs.values() if point_id in (a.start, a.end)]
+        if len(lines) != 2 or others:
+            raise ProfileError("Select a corner where exactly two lines meet.")
+        p = self.points[point_id]
+        dirs, lengths = [], []
+        for ln in lines:
+            far = self.points[ln.p2 if ln.p1 == point_id else ln.p1]
+            d = math.hypot(far.x - p.x, far.y - p.y)
+            dirs.append(((far.x - p.x) / d, (far.y - p.y) / d))
+            lengths.append(d)
+        cos_t = max(-1.0, min(1.0, dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1]))
+        theta = math.acos(cos_t)
+        if theta < 1e-6 or math.pi - theta < 1e-6:
+            raise ProfileError("The two lines are in line with each other; there is no corner to round.")
+        t = radius / math.tan(theta / 2)
+        if t >= min(lengths) - MIN_SIZE:
+            raise ProfileError(f"A {radius:g} mm fillet does not fit: the lines are too short.")
+        snapshot = self.to_dict()
+        try:
+            t1 = (p.x + dirs[0][0] * t, p.y + dirs[0][1] * t)
+            t2 = (p.x + dirs[1][0] * t, p.y + dirs[1][1] * t)
+            bis = (dirs[0][0] + dirs[1][0], dirs[0][1] + dirs[1][1])
+            bl = math.hypot(*bis)
+            h = radius / math.sin(theta / 2)
+            c = (p.x + bis[0] / bl * h, p.y + bis[1] / bl * h)
+            ids = []
+            for ln, tp in zip(lines, (t1, t2)):
+                pid = self.add_point(*tp)
+                if ln.p1 == point_id:
+                    ln.p1 = pid
+                else:
+                    ln.p2 = pid
+                ids.append(pid)
+            cross = (t1[0] - c[0]) * (t2[1] - c[1]) - (t1[1] - c[1]) * (t2[0] - c[0])
+            start, end = (ids[0], ids[1]) if cross > 0 else (ids[1], ids[0])
+            aid = self._new_id("a")
+            self.arcs[aid] = Arc(aid, self.add_point(*c), start, end)
+            self.remove([])                       # drops the corner point and its constraints
+            self._check_geometry()
+            if self.constraints and not cs.solve_sketch(self):
+                raise ProfileError("The constraints do not allow that fillet.")
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+        return aid
+
     # --- editing ----------------------------------------------------------
     def set_circle_radius(self, circle_id: str, radius: float) -> None:
         _finite(radius)

@@ -56,6 +56,8 @@ CONSTRAINT_TYPES: dict[str, tuple[tuple[str, ...], bool, str]] = {
     "point_on_circle": (("P", "C"), False, "Point on circle"),
     "concentric": (("C", "C"), False, "Concentric"),
     "fix": (("P",), False, "Fixed"),
+    "midpoint": (("P", "L"), False, "Midpoint"),
+    "symmetric": (("P", "P", "L"), False, "Symmetric"),
     "distance": (("P", "P"), True, "Distance"),
     "length": (("L",), True, "Length"),
     "horizontal_distance": (("P", "P"), True, "Horizontal distance"),
@@ -229,6 +231,16 @@ def _residuals(m: _Model, x: np.ndarray, c: Constraint) -> list[float]:
         p = m.point(x, r[0])
         a, b = m.line(x, r[1])
         return [_cross(_unit(_sub(b, a)), _sub(p, a))]
+    if t == "midpoint":
+        p = m.point(x, r[0])
+        a, b = m.line(x, r[1])
+        return [p[0] - (a[0] + b[0]) / 2, p[1] - (a[1] + b[1]) / 2]
+    if t == "symmetric":
+        p1, p2 = m.point(x, r[0]), m.point(x, r[1])
+        a, b = m.line(x, r[2])
+        dn = _unit(_sub(b, a))
+        mid = ((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2)
+        return [_cross(dn, _sub(mid, a)), _dot(dn, _sub(p2, p1))]
     if t == "point_on_circle":
         p = m.point(x, r[0])
         centre, rad = m.round(x, r[1])
