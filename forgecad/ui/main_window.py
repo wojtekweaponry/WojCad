@@ -15,7 +15,8 @@ from forgecad.app_info import APP_NAME, FILE_EXTENSION
 from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLine, AddPolygon,
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
-                                        CreateBoolean, CreateFillet, CreatePattern, CreateRevolve,
+                                        CreateBoolean, CreateFillet, CreateHole, CreatePattern,
+                                        CreateRevolve,
                                         MoveSketchPoint,
                                         RemoveSketchEntities, SetCircleRadius, SetConstruction,
                                         SetFeatureParams, SetSuppressed)
@@ -23,8 +24,8 @@ from forgecad.core.errors import ForgeCadError
 from forgecad.document.session import Session
 from forgecad.features.builtin import SketchFeature
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, FilletDialog, PatternDialog,
-                                PlaneDialog, PointDialog, RectangleDialog, RevolveDialog)
+from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, FilletDialog, HoleDialog,
+                                PatternDialog, PlaneDialog, PointDialog, RectangleDialog, RevolveDialog)
 from forgecad.ui.panels import ConstraintPanel, FeatureTree, PropertyEditor
 from forgecad.ui.sketch_canvas import SketchCanvas
 from forgecad.ui.viewport import NullViewport
@@ -203,15 +204,16 @@ class MainWindow(QMainWindow):
         self.act_revolve = a("&Revolve...", self.revolve, "Shift+R")
         self.act_revolved_cut = a("Revolved C&ut...", lambda: self.revolve(operation="cut"))
         self.act_boolean = a("&Boolean...", self.boolean)
+        self.act_hole = a("&Hole...", self.hole)
         self.act_fillet = a("&Fillet...", lambda: self.fillet(False))
         self.act_chamfer = a("C&hamfer...", lambda: self.fillet(True))
         self.act_linear = a("&Linear Pattern...", lambda: self.pattern("linear"))
         self.act_circular = a("Circular P&attern...", lambda: self.pattern("circular"))
         self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
-        self._body_actions = [self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
+        self._body_actions = [self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut])
         model_menu.addSeparator()
-        model_menu.addActions([self.act_fillet, self.act_chamfer])
+        model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror])
         model_menu.addSeparator()
@@ -415,7 +417,8 @@ class MainWindow(QMainWindow):
         dialog = PlaneDialog(self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        result = self._run(lambda: self.session.execute(CreateSketch(plane=dialog.value())))
+        plane, offset = dialog.value()
+        result = self._run(lambda: self.session.execute(CreateSketch(plane=plane, offset=offset)))
         if result:
             self._enter_sketch(result["feature_id"])
             self.canvas.set_tool("rectangle")
@@ -638,6 +641,21 @@ class MainWindow(QMainWindow):
             return
         op, target, tools = dialog.value()
         self._after_create(self._run(lambda: self.session.execute(CreateBoolean(op, target, tools))))
+
+    def hole(self) -> None:
+        target = self._target_sketch()
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        if target is None or not bodies:
+            QMessageBox.information(self, APP_NAME, "Holes need a body and a sketch with circles marking "
+                                    "the hole positions (e.g. a sketch on the top face's plane).")
+            return
+        dialog = HoleDialog(target.name, bodies, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        r = dialog.result()
+        command = CreateHole(sketch_id=target.id, **r)
+        self._active_sketch = ""
+        self._after_create(self._run(lambda: self.session.execute(command)))
 
     def fillet(self, chamfer: bool = False) -> None:
         bodies = [(f.id, f.name) for f in self.session.document.bodies()]

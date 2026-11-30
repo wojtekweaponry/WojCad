@@ -387,3 +387,39 @@ def test_patterns_real(occt_kernel, kind, options, volume, solids):
     assert f.status is FeatureStatus.OK, f.message
     assert f.signature.volume == pytest.approx(volume, rel=1e-9)
     assert f.signature.solids == solids
+
+
+# --- holes on the real kernel --------------------------------------------------
+def _plate_marks(s, marks=((10, 10), (30, 20))):
+    base = _box(s)
+    top = _run(s, command="create_sketch", plane="XY", offset=10)["feature_id"]
+    for x, y in marks:
+        _run(s, command="sketch_add_circle", sketch_id=top, cx=x, cy=y, radius=1)
+    return base, top
+
+
+def test_through_all_m6_clearance_holes(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s)
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, size="M6")["feature_id"]   # depth 0
+    f = s.document.find(hid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - 2 * math.pi * 3.3 ** 2 * 10, rel=1e-7)
+    assert s.export(str(tmp_path / "holes.step")).ok
+
+
+def test_counterbored_and_countersunk_holes(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((20, 15),))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="counterbore", size="M6")["feature_id"]
+    f = s.document.find(hid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - math.pi * (5.5 ** 2 * 6.4 + 3.3 ** 2 * 3.6), rel=1e-7)
+    s.undo()
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="countersink", size="M6",
+               depth=10)["feature_id"]
+    f = s.document.find(hid)
+    assert f.status is FeatureStatus.OK, f.message
+    sink = 6.72 - 3.3
+    cone = math.pi * sink / 3 * (6.72 ** 2 + 6.72 * 3.3 + 3.3 ** 2)
+    assert f.signature.volume == pytest.approx(12000 - cone - math.pi * 3.3 ** 2 * (10 - sink), rel=1e-6)

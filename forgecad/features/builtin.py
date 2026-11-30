@@ -21,10 +21,12 @@ class SketchFeature(Feature):
     def __init__(self, feature_id: str, name: str):
         super().__init__(feature_id, name)
         self.plane_name = "XY"
+        self.offset = 0.0
         self.sketch = Sketch()
 
     def plane(self) -> Plane:
-        return STANDARD_PLANES[self.plane_name]
+        """The standard plane, moved `offset` mm along its normal."""
+        return STANDARD_PLANES[self.plane_name].offset(self.offset)
 
     def dependencies(self) -> list[str]:
         return []
@@ -34,11 +36,15 @@ class SketchFeature(Feature):
         if plane not in STANDARD_PLANES:
             raise FeatureError(
                 f"Unknown sketch plane '{plane}'. Choose one of {', '.join(STANDARD_PLANES)}.")
+        offset = require_number({"offset": params.get("offset", self.offset)}, "offset")
         sketch = Sketch.from_dict(params["sketch"]) if "sketch" in params else self.sketch
-        self.plane_name, self.sketch = plane, sketch
+        self.plane_name, self.offset, self.sketch = plane, offset, sketch
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("offset", "Plane offset (mm)", "length")]
 
     def params_to_dict(self) -> dict[str, Any]:
-        return {"plane": self.plane_name, "sketch": self.sketch.to_dict()}
+        return {"plane": self.plane_name, "offset": self.offset, "sketch": self.sketch.to_dict()}
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         return ctx.kernel.wireframe(self.plane(), self.sketch.segments(), self.sketch.circle_tuples(),
@@ -408,3 +414,138 @@ class PatternFeature(Feature):
             step = angle / n if abs(abs(angle) - 360.0) < 1e-9 else angle / (n - 1)
             copies = [k.transform(base, "rotate", {"axis": o["axis"], "angle": step * i}) for i in range(1, n)]
         return k.boolean("union", base, copies)
+
+
+HOLE_KINDS = ("simple", "counterbore", "countersink")
+
+
+@register_feature
+class HoleFeature(Feature):
+    """Holes at the centres of the circles in a sketch, cut into a body.
+
+    The sketch circles only mark positions; the hole size comes from the
+    parameters. Holes start at the sketch plane and go in the direction
+    opposite to the plane normal (into a body below the sketch), or along
+    the normal when reversed. depth 0 means through everything.
+    """
+
+    type_name = "hole"
+    display_type = "Hole"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.sketch_id = ""
+        self.target = ""
+        self.kind = "simple"
+        self.diameter = 6.6
+        self.depth = 0.0
+        self.counterbore_diameter = 11.0
+        self.counterbore_depth = 6.4
+        self.countersink_diameter = 13.44
+        self.countersink_angle = 90.0
+        self.reversed = False
+        self.label = ""          # e.g. "M6 clearance (normal)"
+        self.count = 0
+
+    def dependencies(self) -> list[str]:
+        return [self.sketch_id, self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        specs = [ParamSpec("diameter", "Diameter (mm)", "length", 1e-3),
+                 ParamSpec("depth", "Depth (mm, 0 = through all)", "length", 0.0)]
+        if self.kind == "counterbore":
+            specs += [ParamSpec("counterbore_diameter", "Counterbore diameter (mm)", "length", 1e-3),
+                      ParamSpec("counterbore_depth", "Counterbore depth (mm)", "length", 1e-3)]
+        if self.kind == "countersink":
+            specs += [ParamSpec("countersink_diameter", "Countersink diameter (mm)", "length", 1e-3),
+                      ParamSpec("countersink_angle", "Countersink angle (degrees)", "angle", 1.0, 179.0)]
+        return specs + [ParamSpec("reversed", "Reverse direction", "bool")]
+
+    _NUMBERS = ("diameter", "depth", "counterbore_diameter", "counterbore_depth",
+                "countersink_diameter", "countersink_angle")
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        for key in ("sketch", "target"):
+            if not isinstance(merged.get(key), str) or not merged[key]:
+                raise FeatureError(f"A hole needs a {key if key == 'sketch' else 'target body'}.")
+        if merged.get("kind") not in HOLE_KINDS:
+            raise FeatureError("The hole type must be simple, counterbore or countersink.")
+        values = {k: require_number(merged, k) for k in self._NUMBERS}
+        if values["diameter"] <= 0 or values["depth"] < 0:
+            raise FeatureError("The hole diameter must be positive and the depth not negative.")
+        if merged["kind"] == "counterbore":
+            if values["counterbore_diameter"] <= values["diameter"] or values["counterbore_depth"] <= 0:
+                raise FeatureError("The counterbore must be wider than the hole and have a depth.")
+            if values["depth"] and values["counterbore_depth"] >= values["depth"]:
+                raise FeatureError("The counterbore must be shallower than the hole.")
+        if merged["kind"] == "countersink":
+            if values["countersink_diameter"] <= values["diameter"]:
+                raise FeatureError("The countersink must be wider than the hole.")
+            if not 1.0 <= values["countersink_angle"] <= 179.0:
+                raise FeatureError("The countersink angle must be between 1 and 179 degrees.")
+        rev = require_bool(merged, "reversed")
+        self.sketch_id, self.target, self.kind = merged["sketch"], merged["target"], merged["kind"]
+        for k, v in values.items():
+            setattr(self, k, v)
+        self.reversed, self.label = rev, str(merged.get("label", ""))
+
+    def params_to_dict(self) -> dict[str, Any]:
+        out = {"sketch": self.sketch_id, "target": self.target, "kind": self.kind,
+               "reversed": self.reversed, "label": self.label}
+        out.update({k: getattr(self, k) for k in self._NUMBERS})
+        return out
+
+    def profile(self, through_depth: float) -> list[tuple[float, float]]:
+        """Half cross-section (radius, depth) of one hole, closed along the axis."""
+        r = self.diameter / 2
+        depth = self.depth or through_depth
+        pts = [(0.0, 0.0)]
+        if self.kind == "counterbore":
+            rc = self.counterbore_diameter / 2
+            pts += [(rc, 0.0), (rc, self.counterbore_depth), (r, self.counterbore_depth)]
+        elif self.kind == "countersink":
+            import math
+            rs = self.countersink_diameter / 2
+            sink = (rs - r) / math.tan(math.radians(self.countersink_angle) / 2)
+            if sink >= depth:
+                raise FeatureError("The countersink is deeper than the hole.")
+            pts += [(rs, 0.0), (r, sink)]
+        else:
+            pts += [(r, 0.0)]
+        pts += [(r, depth), (0.0, depth)]
+        return pts
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        from forgecad.kernel.types import PolyLoop, Region
+        source = _sketch_source(ctx, self.sketch_id, "used for holes")
+        body = _body(ctx, self.target)
+        circles = [cid for cid in source.sketch.circles if cid not in source.sketch.construction]
+        if not circles:
+            raise FeatureError(f"'{source.name}' has no circles to mark hole positions.")
+        b = body.signature.bbox if body.signature else (0, 0, 0, 0, 0, 0)
+        span = ((b[3] - b[0]) ** 2 + (b[4] - b[1]) ** 2 + (b[5] - b[2]) ** 2) ** 0.5
+        plane = source.plane()
+        n = plane.normal
+        down = (n[0], n[1], n[2]) if self.reversed else (-n[0], -n[1], -n[2])
+        # Through-all holes also start a little above the sketch plane so they
+        # cleanly break the surface even if it does not lie exactly on the plane.
+        lead = 0.0 if self.depth else max(1.0, 0.01 * span)
+        pts = self.profile(2 * span + 2 * lead + 1.0)
+        tools = []
+        for cid in circles:
+            c = source.sketch.points[source.sketch.circles[cid].center]
+            origin = plane.to_3d(c.x, c.y)
+            origin = tuple(origin[i] - down[i] * lead for i in range(3))
+            # A plane through the hole axis: x along the sketch X, y along the drilling direction.
+            x = plane.x_dir
+            normal = (down[1] * x[2] - down[2] * x[1], down[2] * x[0] - down[0] * x[2], down[0] * x[1] - down[1] * x[0])
+            normal = tuple(-v for v in normal)
+            section = Plane(origin, x, normal)
+            tools.append(ctx.kernel.revolve(section, [Region(PolyLoop(tuple(pts)))], (0.0, 0.0), (0.0, 1.0), 360.0))
+        self.count = len(tools)
+        return ctx.kernel.boolean("subtract", body.result, tools)

@@ -187,3 +187,16 @@ def test_fillet_and_pattern_dialogs(app, fake_kernel):
     for kind in ("linear", "circular", "mirror"):
         target, options = PatternDialog([("f2", "Extrude1")], kind).result()
         assert target == "f2" and options
+
+
+def test_hole_and_plane_dialogs(app):
+    from forgecad.ui.dialogs import HoleDialog, PlaneDialog
+    d = HoleDialog("Sketch2", [("f2", "Extrude1")])
+    d.kind.setCurrentIndex(d.kind.findData("counterbore"))
+    r = d.result()
+    assert r["size"] == "M6" and r["diameter"] == 6.6 and r["counterbore_diameter"] == 11.0
+    d.purpose.setCurrentIndex(d.purpose.findData("tapped"))
+    assert d.result()["diameter"] == 5.0
+    p = PlaneDialog()
+    p.offset.setValue(10.0)
+    assert p.value() == ("XY", 10.0)

@@ -22,9 +22,13 @@ def _sketch(document, sketch_id: str) -> SketchFeature:
 @register_command
 @dataclass
 class CreateSketch(Command):
+    """Sketch on XY, XZ or YZ, optionally moved `offset` mm along the plane normal
+    (e.g. offset 10 on XY sketches on the top of a 10 mm plate)."""
+
     name = "create_sketch"
     label = "Create sketch"
     plane: str = "XY"
+    offset: float = 0.0
 
     def validate(self, document) -> None:
         if self.plane not in STANDARD_PLANES:
@@ -32,7 +36,7 @@ class CreateSketch(Command):
 
     def apply(self, document, kernel) -> dict[str, Any]:
         feature = create_feature("sketch", document.new_feature_id(),
-                                 document.unique_name("Sketch"), {"plane": self.plane})
+                                 document.unique_name("Sketch"), {"plane": self.plane, "offset": self.offset})
         document.add_feature(feature)
         return {"feature_id": feature.id}
 
@@ -379,6 +383,62 @@ class CreatePattern(Command):
         base = {"linear": "Linear pattern", "circular": "Circular pattern", "mirror": "Mirror"}.get(self.kind, "Pattern")
         feature = create_feature("pattern", document.new_feature_id(), document.unique_name(base),
                                  {"target": self.target, "kind": self.kind, "options": self.options})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateHole(Command):
+    """Holes at the circle centres of a sketch, cut into a body.
+
+    Give a metric `size` (e.g. "M6") with `purpose` "clearance" (and `fit`
+    close/normal/loose) or "tapped" to take diameters from the built-in table,
+    and/or give diameters explicitly (explicit values win). depth 0 = through all.
+    """
+
+    name = "create_hole"
+    label = "Hole"
+    sketch_id: str = ""
+    target: str = ""
+    kind: str = "simple"
+    size: str = ""
+    purpose: str = "clearance"
+    fit: str = "normal"
+    depth: float = 0.0
+    reversed: bool = False
+    diameter: float | None = None
+    counterbore_diameter: float | None = None
+    counterbore_depth: float | None = None
+    countersink_diameter: float | None = None
+    countersink_angle: float | None = None
+
+    def validate(self, document) -> None:
+        from forgecad.features.hole_standards import FITS, METRIC
+        _sketch(document, self.sketch_id)
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+        if self.size and self.size not in METRIC:
+            raise CommandError(f"Unknown size '{self.size}'. Available: {', '.join(METRIC)}.")
+        if self.purpose not in ("clearance", "tapped") or self.fit not in FITS:
+            raise CommandError("purpose must be clearance or tapped; fit close, normal or loose.")
+        if not self.size and self.diameter is None:
+            raise CommandError("Give a standard size (e.g. M6) or a diameter.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        from forgecad.features.hole_standards import hole_defaults
+        params: dict[str, Any] = {"sketch": self.sketch_id, "target": self.target, "kind": self.kind,
+                                  "depth": self.depth, "reversed": self.reversed}
+        if self.size:
+            d = hole_defaults(self.size, self.purpose, self.fit)
+            params.update({k: d[k] for k in ("diameter", "counterbore_diameter", "counterbore_depth",
+                                             "countersink_diameter", "countersink_angle")})
+            params["label"] = (f"{self.size} {self.purpose}" + (f" ({self.fit})" if self.purpose == "clearance" else ""))
+        for k in ("diameter", "counterbore_diameter", "counterbore_depth", "countersink_diameter",
+                  "countersink_angle"):
+            if getattr(self, k) is not None:
+                params[k] = getattr(self, k)
+        feature = create_feature("hole", document.new_feature_id(), document.unique_name("Hole"), params)
         document.add_feature(feature)
         return {"feature_id": feature.id}
 

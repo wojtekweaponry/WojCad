@@ -35,10 +35,11 @@ class PlaneDialog(_FormDialog):
         self.plane.addItem("XZ plane (front)", "XZ")
         self.plane.addItem("YZ plane (right)", "YZ")
         self._form.addRow("Sketch plane", self.plane)
+        self.offset = self._spin("Offset along normal", 0.0)
         self._finish()
 
-    def value(self) -> str:
-        return self.plane.currentData()
+    def value(self) -> tuple[str, float]:
+        return self.plane.currentData(), self.offset.value()
 
 
 class RectangleDialog(_FormDialog):
@@ -249,3 +250,81 @@ class PatternDialog(_FormDialog):
         else:
             options = {"plane": self.plane.currentText()}
         return self.target.currentData(), options
+
+
+class HoleDialog(_FormDialog):
+    """Standard metric holes at the circle centres of a sketch."""
+
+    def __init__(self, sketch_name: str, bodies, parent=None):
+        from forgecad.features.hole_standards import METRIC
+        super().__init__(f"Holes at circles of {sketch_name}", parent)
+        self.target = QComboBox()
+        for body_id, name in bodies:
+            self.target.addItem(name, body_id)
+        self._form.addRow("Body", self.target)
+        self.kind = QComboBox()
+        for value, label in (("simple", "Simple"), ("counterbore", "Counterbore"), ("countersink", "Countersink")):
+            self.kind.addItem(label, value)
+        self._form.addRow("Type", self.kind)
+        self.size = QComboBox()
+        self.size.addItem("Custom", "")
+        for size in METRIC:
+            self.size.addItem(size, size)
+        self.size.setCurrentIndex(self.size.findData("M6"))
+        self._form.addRow("Size", self.size)
+        self.purpose = QComboBox()
+        for value, label in (("clearance", "Clearance (bolt passes through)"), ("tapped", "Tap drill (thread)")):
+            self.purpose.addItem(label, value)
+        self._form.addRow("Purpose", self.purpose)
+        self.fit = QComboBox()
+        self.fit.addItems(["normal", "close", "loose"])
+        self._form.addRow("Fit", self.fit)
+        self.diameter = self._spin("Diameter", 6.6, 0.001)
+        self.cb_d = self._spin("Counterbore diameter", 11.0, 0.001)
+        self.cb_h = self._spin("Counterbore depth", 6.4, 0.001)
+        self.cs_d = self._spin("Countersink diameter", 13.44, 0.001)
+        self.cs_a = QDoubleSpinBox()
+        self.cs_a.setRange(1.0, 179.0)
+        self.cs_a.setValue(90.0)
+        self.cs_a.setSuffix(" \u00b0")
+        self._form.addRow("Countersink angle", self.cs_a)
+        self.depth = self._spin("Depth (0 = through all)", 0.0, 0.0)
+        self.reverse = QCheckBox("Reverse direction")
+        self._form.addRow(self.reverse)
+        for w in (self.size, self.purpose, self.fit):
+            w.currentIndexChanged.connect(self._fill)
+        self.kind.currentIndexChanged.connect(self._sync)
+        self._fill()
+        self._finish()
+
+    def _fill(self) -> None:
+        from forgecad.features.hole_standards import hole_defaults
+        size = self.size.currentData()
+        if size:
+            d = hole_defaults(size, self.purpose.currentData(), self.fit.currentText())
+            self.diameter.setValue(d["diameter"])
+            self.cb_d.setValue(d["counterbore_diameter"])
+            self.cb_h.setValue(d["counterbore_depth"])
+            if d["countersink_diameter"]:
+                self.cs_d.setValue(d["countersink_diameter"])
+        self._sync()
+
+    def _sync(self) -> None:
+        kind = self.kind.currentData()
+        self.fit.setEnabled(self.purpose.currentData() == "clearance")
+        for w in (self.cb_d, self.cb_h):
+            w.setEnabled(kind == "counterbore")
+        for w in (self.cs_d, self.cs_a):
+            w.setEnabled(kind == "countersink")
+
+    def result(self) -> dict:
+        size = self.size.currentData()
+        out = {"target": self.target.currentData(), "kind": self.kind.currentData(), "size": size,
+               "purpose": self.purpose.currentData(), "fit": self.fit.currentText(),
+               "depth": self.depth.value(), "reversed": self.reverse.isChecked(),
+               "diameter": self.diameter.value()}
+        if out["kind"] == "counterbore":
+            out.update(counterbore_diameter=self.cb_d.value(), counterbore_depth=self.cb_h.value())
+        if out["kind"] == "countersink":
+            out.update(countersink_diameter=self.cs_d.value(), countersink_angle=self.cs_a.value())
+        return out
