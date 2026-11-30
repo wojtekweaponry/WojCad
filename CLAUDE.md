@@ -38,7 +38,11 @@ passed to `WNT_Window`.
 - Exports are verified by reading the written file back.
 - Never claim a feature works unless it is implemented and tested. CHANGELOG
   separates "tested" from "written, not yet executed".
-- No GPL dependencies (PyQt, SolveSpace, FreeCAD source). LGPL/Apache/MIT only.
+- No GPL code or dependencies (PyQt, SolveSpace's solver). LGPL/BSD/MIT/Apache only.
+  FreeCAD is LGPL-2.1-or-later: its algorithms and data may be studied and
+  adapted. Code copied or translated from it stays LGPL - keep it in clearly
+  marked files with attribution and record it in docs/THIRD_PARTY.md. Check the
+  licence of each FreeCAD module/addon individually; some differ.
 - User-facing errors are plain sentences, never tracebacks; unexpected
   exceptions are logged to the user data folder.
 

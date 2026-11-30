@@ -195,16 +195,21 @@ class OcctKernel(GeometryKernel):
             raise KernelError(f"Unknown Boolean operation '{operation}'.")
         if not tools:
             raise KernelError("A Boolean operation needs at least one tool body.")
-        va = self._volume(target.native)
-        vt = [self._volume(t.native) for t in tools]
-        tool = tools[0].native if len(tools) == 1 else self._compound_native([t.native for t in tools])
+        # One tool at a time: OCCT requires the shapes within one argument not to
+        # overlap each other, which pattern copies often do. Each step is checked.
+        result = target
+        for tool in tools:
+            result = self._boolean_step(operation, result, tool)
+        return result
+
+    def _boolean_step(self, operation: str, target: Shape, tool: Shape) -> Shape:
+        va, vt = self._volume(target.native), self._volume(tool.native)
         cls = {"union": BRepAlgoAPI_Fuse, "subtract": BRepAlgoAPI_Cut, "intersect": BRepAlgoAPI_Common}[operation]
-        op = cls(target.native, tool)
+        op = cls(target.native, tool.native)
         op.Build()
         if not op.IsDone():
             raise KernelError(f"OCCT could not compute the {operation}.")
-        native = op.Shape()
-        unify = ShapeUpgrade_UnifySameDomain(native, True, True, False)   # merge split faces
+        unify = ShapeUpgrade_UnifySameDomain(op.Shape(), True, True, False)   # merge split faces
         unify.Build()
         native = unify.Shape()
         shape = Shape(native)
@@ -212,16 +217,24 @@ class OcctKernel(GeometryKernel):
         if problems:
             raise KernelError(f"The {operation} produced invalid geometry: " + "; ".join(problems))
         v = self._volume(native)
-        tol = 1e-6 * max(va, sum(vt), 1.0)
+        tol = 1e-6 * max(va, vt, 1.0)
         if self._count(native, ta.TopAbs_SOLID) == 0 or v <= tol:
             raise KernelError(f"The {operation} leaves no material (the bodies may not overlap).")
-        bounds = {"union": (max([va, *vt]) - tol, va + sum(vt) + tol),
-                  "subtract": (va - sum(vt) - tol, va + tol),
-                  "intersect": (0.0, min([va, *vt]) + tol)}[operation]
-        if not bounds[0] <= v <= bounds[1]:
-            raise KernelError(f"The {operation} result volume {v:.6f} mm^3 is impossible for the "
-                              "input bodies; refusing to return it.")
+        # Inclusion-exclusion: union = a + t - common, cut = a - common, with 0 <= common <= min(a, t).
+        # Verify the result against an independent intersection volume.
+        common = self._common_volume(target.native, tool.native)
+        expected = {"union": va + vt - common, "subtract": va - common, "intersect": common}[operation]
+        if abs(v - expected) > 1e-6 * max(va, vt, 1.0):
+            raise KernelError(f"The {operation} result volume {v:.6f} mm^3 disagrees with the expected "
+                              f"{expected:.6f} mm^3; refusing to return it.")
         return shape
+
+    def _common_volume(self, a, b) -> float:
+        op = BRepAlgoAPI_Common(a, b)
+        op.Build()
+        if not op.IsDone():
+            raise KernelError("OCCT could not check the Boolean result.")
+        return self._volume(op.Shape())
 
     def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False) -> tuple[Shape, int]:
         check_edge_selector(edges)

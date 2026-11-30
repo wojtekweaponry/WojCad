@@ -76,6 +76,17 @@ Depends on viewport selection (M2) and stable face references (M4).
   `Session.execute_dict`; it never touches geometry directly (M)
 - Scripting console on the same API (S)
 
+## Worth taking from FreeCAD (LGPL-2.1+)
+Study first, adapt where it saves real time; record anything copied in
+docs/THIRD_PARTY.md.
+- planegcs, the sketch solver: replace or back up ForgeCAD's own solver if it
+  struggles with large or awkward sketches (C++, needs a Python binding).
+- Topological naming (FreeCAD 1.0): how faces/edges keep stable names
+  through edits - the design input for M4's stable references.
+- Hole standards and thread tables (PartDesign Hole): metric/inch drill,
+  tap, clearance, counterbore and countersink sizes for the Hole feature.
+- TechDraw: reference for 2D drawings later.
+
 ## Later, as separate modules
 Assemblies, 2D drawings, sheet metal, surfacing, CAM.
 
@@ -108,7 +119,8 @@ Assemblies, 2D drawings, sheet metal, surfacing, CAM.
 6. **Binding and kernel drift.** OCP tracks OCCT releases and renames occur.
    Pin versions; the save-time signatures detect geometry changes on upgrade.
 7. **Licensing.** OCCT and PySide6 are LGPL: usable commercially, with
-   obligations when distributing. Keep GPL code (PyQt, SolveSpace, FreeCAD
-   source) out.
+   obligations when distributing. FreeCAD is LGPL too, so its algorithms and
+   data can be adapted (adapted code stays LGPL, kept in marked files). Keep
+   GPL code (PyQt, SolveSpace's solver) out.
 8. **Scope.** Parity with a commercial CAD system is not a realistic goal.
    A dependable prismatic-part modeler with STEP exchange is.
