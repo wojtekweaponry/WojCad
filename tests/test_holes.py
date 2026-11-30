@@ -88,3 +88,13 @@ def test_hole_needs_circles(fake_kernel):
     hid = run(s, command="create_hole", sketch_id=empty, target=base, diameter=5.0)["feature_id"]
     assert s.document.find(hid).status is FeatureStatus.FAILED
     assert "no circles" in s.document.find(hid).message
+
+
+def test_through_all_counterbore_depth_is_measured_from_the_surface(fake_kernel):
+    """Regression (found by CI): the lead-in of through-all holes made counterbores 1 mm shallow."""
+    s = Session(fake_kernel)
+    base, top = plate_with_marks(s, ((20, 15),))
+    hid = run(s, command="create_hole", sketch_id=top, target=base, kind="counterbore", size="M6")["feature_id"]
+    f = s.document.find(hid)
+    pts = f.profile(50.0, lead=1.0)
+    assert pts == [(0.0, 0.0), (5.5, 0.0), (5.5, 7.4), (3.3, 7.4), (3.3, 51.0), (0.0, 51.0)]

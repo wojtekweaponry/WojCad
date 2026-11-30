@@ -500,25 +500,42 @@ class HoleFeature(Feature):
         out.update({k: getattr(self, k) for k in self._NUMBERS})
         return out
 
-    def profile(self, through_depth: float) -> list[tuple[float, float]]:
-        """Half cross-section (radius, depth) of one hole, closed along the axis."""
+    def profile(self, through_depth: float, lead: float = 0.0) -> list[tuple[float, float]]:
+        """Half cross-section (radius, depth) of one hole, closed along the axis.
+
+        Depths are measured from the sketch plane. `lead` extends the hole above
+        the plane at its widest radius (used by through-all holes so they break
+        the surface cleanly) without changing counterbore or countersink depths.
+        """
+        import math
         r = self.diameter / 2
         depth = self.depth or through_depth
-        pts = [(0.0, 0.0)]
         if self.kind == "counterbore":
-            rc = self.counterbore_diameter / 2
-            pts += [(rc, 0.0), (rc, self.counterbore_depth), (r, self.counterbore_depth)]
+            top = self.counterbore_diameter / 2
+            body = [(top, self.counterbore_depth), (r, self.counterbore_depth)]
         elif self.kind == "countersink":
-            import math
-            rs = self.countersink_diameter / 2
-            sink = (rs - r) / math.tan(math.radians(self.countersink_angle) / 2)
+            top = self.countersink_diameter / 2
+            sink = (top - r) / math.tan(math.radians(self.countersink_angle) / 2)
             if sink >= depth:
                 raise FeatureError("The countersink is deeper than the hole.")
-            pts += [(rs, 0.0), (r, sink)]
+            body = [(r, sink)]
         else:
-            pts += [(r, 0.0)]
-        pts += [(r, depth), (0.0, depth)]
-        return pts
+            top, body = r, []
+        pts = [(0.0, -lead), (top, -lead)]
+        if lead:
+            pts.append((top, 0.0))
+        pts += body + [(r, depth), (0.0, depth)]
+        # Drop duplicates and points in the middle of a straight run.
+        out = [pts[0]]
+        for p in pts[1:]:
+            if p != out[-1]:
+                out.append(p)
+        keep = []
+        for i, p in enumerate(out):
+            a, b = out[i - 1], out[(i + 1) % len(out)]
+            if abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) > 1e-12:
+                keep.append(p)
+        return [(u, v + lead) for u, v in keep]
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         from forgecad.kernel.types import PolyLoop, Region
@@ -535,7 +552,7 @@ class HoleFeature(Feature):
         # Through-all holes also start a little above the sketch plane so they
         # cleanly break the surface even if it does not lie exactly on the plane.
         lead = 0.0 if self.depth else max(1.0, 0.01 * span)
-        pts = self.profile(2 * span + 2 * lead + 1.0)
+        pts = self.profile(2 * span + 1.0, lead)
         tools = []
         for cid in circles:
             c = source.sketch.points[source.sketch.circles[cid].center]
