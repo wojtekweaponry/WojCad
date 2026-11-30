@@ -5,21 +5,26 @@ README / CHANGELOG. Effort labels are relative: **S** days, **M** one to
 three weeks, **L** a month or more of focused work, **XL** several months and
 never fully finished.
 
-## M1 - Foundation (this release)
+## M1 - Foundation (0.1.0)
 Launch, viewport, document, sketch with rectangle and circle, extrude, native
 save/open, verified STEP export, STEP import. Exit criterion still open:
 the OCCT and GUI tests must pass on a real Windows machine.
 
 ## M2 - A workable modeler shell
-- Run and fix M1 on Windows and Linux Mint; add CI on both (S)
+Done in 0.2.0 (kernel-independent parts tested; OCCT/UI parts await Windows):
+- [x] Line, arc and polygon sketch tools; move/edit existing sketch geometry
+- [x] Autosave and crash recovery files
+- [x] STL export, batch export, IGES import/export
+- [x] STEP/IGES import diagnosis and repair (brought forward from M6)
+- [x] Incremental recompute
+
+Remaining:
+- Run and fix everything on Windows and Linux Mint; add CI on both (S) - **next**
 - Viewport selection of faces, edges, vertices with hover highlight (M)
-- Line, arc and polygon sketch tools; move/edit existing sketch geometry (M)
 - Show and edit the sketch in place in the 3D view (M)
 - Multiple documents (tabs), model properties and units dialog, inch entry (M)
-- Autosave and crash recovery files (S)
 - Feature rename and reorder; rollback bar (S)
-- STL export, batch STEP export, IGES import/export (S each; OCCT provides them)
-- Incremental recompute: only features downstream of a change (S)
+- Three-point and tangent arcs, trim/extend (S)
 
 ## M3 - Sketch constraints
 - Solver: horizontal, vertical, coincident, parallel, perpendicular, tangent,
@@ -44,13 +49,26 @@ the OCCT and GUI tests must pass on a real Windows machine.
 - Linear pattern, circular pattern, mirror (M)
 - Section view with a clip plane (S)
 
+## M5b - Direct editing (synchronous-style)
+Edit any solid, native or imported, by working on its faces. Each edit is
+recorded as a feature in the history, so it stays undoable and mixes with
+sketch-based features (like Solid Edge's synchronous + ordered modes).
+1. Push/pull and offset of planar faces; change a hole's diameter (M)
+2. Delete faces / remove features such as holes, fillets, bosses,
+   using OCCT's `BRepAlgoAPI_Defeaturing` (S)
+3. Move or rotate a face with neighbouring faces following (L; OCCT has no
+   ready-made operator, needs surface replacement and re-intersection)
+4. Live rules - keep concentric, coplanar, symmetric, tangent - and 3D
+   driving dimensions on faces (XL; needs relationship recognition and a 3D
+   constraint solver; there is no open-source equivalent of Siemens' one)
+Depends on viewport selection (M2) and stable face references (M4).
+
 ## M6 - Interchange and production use
 - STEP with names, colours and units through XDE (AP242) (M)
 - Legacy Solid Edge parts (M): `.par` is a proprietary format that OCCT
   cannot read. The route is batch conversion to STEP by Solid Edge itself
   (while a licence is still available) or a third-party translator, then
   batch STEP import here. Feature history does not survive; geometry does.
-- Import healing and diagnostics (ShapeFix, tolerance reports) (M)
 - Installer for Windows, AppImage for Linux, licence bundle (M)
 
 ## M7 - Automation

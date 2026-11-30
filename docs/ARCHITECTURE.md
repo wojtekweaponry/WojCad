@@ -78,8 +78,34 @@ bounding box, topology counts). Opening rebuilds from the history and compares
 with the signatures, which catches geometry drift after a kernel upgrade.
 Imported bodies have no history, so their BREP is embedded.
 
-**Export is verified by reimport.** A STEP file is read back and compared
-before the export is reported as successful.
+**Export is verified by reimport.** STEP and IGES files are read back with
+the kernel and compared with the model (volume, area, bounding box, solids,
+declared unit). STL files are read back by an independent pure-Python reader
+and checked for watertightness, orientation, and volume/size within the mesh
+tolerance.
+
+**Imports are diagnosed, then repaired only if needed.** Clean solids are
+imported untouched. Anything else gets a repair pass (ShapeFix, sewing within
+a tolerance, closed shells made into solids) whose result is kept only if it
+is valid and no worse. The report is stored with the imported body.
+
+**Incremental recompute.** Each feature is fingerprinted from its type,
+parameters and its dependencies' fingerprints; results are cached per session
+(LRU, 256 entries). An edit recomputes the edited feature and its dependents;
+undo/redo mostly hits the cache. Names and ids are excluded because they do
+not change geometry; failures are never cached.
+
+**Autosave and recovery.** Each window holds a locked slot in the user data
+folder (`recovery/`), written every 60 s while there are unsaved changes and
+cleared after saving or a normal close. A slot whose lock can be taken at
+start-up belongs to a dead process and is offered for recovery. The lock is
+injected: QLockFile in the app, a stand-in in tests.
+
+**Sketch topology.** Lines and arcs share end points by id; new geometry
+drawn onto an existing end point reuses it, so dragging a corner moves every
+piece attached to it. Arcs are centre/start/end, counter-clockwise; moves keep
+the end on the circle. Profiles become `PolyLoop` (lines only), `PathLoop`
+(lines and arcs, exact area including circular segments) or `CircleLoop`.
 
 ## Adding a feature type
 
@@ -97,13 +123,13 @@ The engine, file format, undo, model tree and property editor need no changes.
 
 ```json
 {
-  "format": "forgecad-document", "schema_version": 1, "app_version": "0.1.0",
+  "format": "forgecad-document", "schema_version": 1, "app_version": "0.2.0",
   "document": {
     "name": "plate", "units": "mm", "properties": {"author": "", "description": ""},
     "next_feature_id": 3,
     "features": [
       {"id": "f1", "type": "sketch", "name": "Sketch1", "suppressed": false,
-       "params": {"plane": "XY", "sketch": {"points": [["p1", 0, 0]], "lines": [["l5", "p1", "p2"]],
+       "params": {"plane": "XY", "sketch": {"points": [["p1", 0, 0]], "lines": [["l5", "p1", "p2"]], "arcs": [],
                   "circles": [["c9", "p10", 5.0]], "constraints": [], "next_id": 11}}},
       {"id": "f2", "type": "extrude", "name": "Extrude1", "suppressed": false,
        "params": {"sketch": "f1", "distance": 10.0, "reversed": false, "symmetric": false}}
