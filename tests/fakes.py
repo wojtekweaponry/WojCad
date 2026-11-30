@@ -12,7 +12,7 @@ import math
 
 from forgecad.core.errors import KernelError
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.kernel.types import CircleLoop, Shape, ShapeSignature
+from forgecad.kernel.types import CircleLoop, Shape, ShapeDiagnosis, ShapeSignature
 
 
 def _perimeter(loop) -> float:
@@ -39,6 +39,7 @@ class FakeKernel(GeometryKernel):
         self.fail_extrude = False      # make the next extrusions fail, to test failure handling
         self.corrupt_export = False    # write a wrong volume, to test export verification
         self.volume_scale = 1.0        # simulate a kernel change, to test reload verification
+        self.heal_calls = 0
         self.iges_as_surfaces = False  # IGES reads back without solids, as many readers do
         self.stl_scale = 1.0           # distort the STL, to test mesh verification
         self.stl_drop_triangle = False  # leave a hole in the STL, to test watertightness checks
@@ -89,6 +90,22 @@ class FakeKernel(GeometryKernel):
         n = shape.native
         return ShapeSignature(n["volume"], n["area"], tuple(n["bbox"]), n["solids"], n["faces"],
                               n.get("edges", 0), 0)
+
+    def diagnose(self, shape) -> ShapeDiagnosis:
+        n = shape.native
+        return ShapeDiagnosis(valid=not n.get("invalid"), solids=n["solids"], shells=n.get("shells", 0),
+                              open_shells=n.get("open_shells", 0), free_faces=n.get("free_faces", 0),
+                              faces=n["faces"], max_tolerance=n.get("tolerance", 1e-7))
+
+    def heal(self, shape, tolerance) -> Shape:
+        """Fixes shapes marked "healable"; gaps up to "gap" mm close when tolerance allows."""
+        self.heal_calls += 1
+        n = dict(shape.native)
+        if n.get("healable") and tolerance >= n.get("gap", 0.0):
+            closed = n.get("shells", 0) + (1 if n.get("free_faces") else 0)
+            n.update(invalid=False, solids=n["solids"] + closed, shells=0, open_shells=0, free_faces=0)
+            n["volume"] = n.get("healed_volume", n["volume"])
+        return Shape(n)
 
     def serialize(self, shape) -> str:
         return json.dumps(shape.native)

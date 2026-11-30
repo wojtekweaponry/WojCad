@@ -171,42 +171,42 @@ class DeleteFeature(Command):
         return {}
 
 
-_IMPORT_FORMATS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges"}
-
-
 @register_command
 @dataclass
 class ImportFile(Command):
-    """Read a STEP or IGES file and add its geometry as a non-parametric body."""
+    """Read a STEP or IGES file, diagnose and if needed repair it, and add it as a body.
+
+    heal: "auto" | "always" | "never"; tolerance: largest gap (mm) closed when sewing.
+    """
 
     name = "import_file"
     label = "Import"
     path: str = ""
-
-    def _format(self) -> str:
-        fmt = _IMPORT_FORMATS.get(os.path.splitext(self.path)[1].lower())
-        if fmt is None:
-            raise CommandError(f"'{os.path.basename(self.path)}' is not a STEP (.step, .stp) "
-                               "or IGES (.iges, .igs) file.")
-        return fmt
+    heal: str = "auto"
+    tolerance: float = 0.01
 
     def validate(self, document) -> None:
-        self._format()
+        from forgecad.exchange.importer import FORMATS, HEAL_POLICIES
+        if os.path.splitext(self.path)[1].lower() not in FORMATS:
+            raise CommandError(f"'{os.path.basename(self.path)}' is not a STEP (.step, .stp) "
+                               "or IGES (.iges, .igs) file.")
+        if self.heal not in HEAL_POLICIES:
+            raise CommandError(f"Unknown repair policy '{self.heal}'. Use auto, always or never.")
+        if isinstance(self.tolerance, bool) or not isinstance(self.tolerance, (int, float)) \
+                or not 0 < self.tolerance <= 1.0:
+            raise CommandError("The repair tolerance must be between 0 and 1 mm.")
         if not os.path.isfile(self.path):
             raise CommandError(f"File not found: {self.path}")
 
     def apply(self, document, kernel) -> dict[str, Any]:
-        fmt = self._format()
-        shape = kernel.import_step(self.path) if fmt == "step" else kernel.import_iges(self.path)
-        problems = kernel.check(shape)
-        if problems:
-            raise CommandError(f"'{os.path.basename(self.path)}' contains invalid geometry ("
-                               + "; ".join(problems) + "). It was not imported.")
+        from forgecad.exchange.importer import import_geometry
+        shape, report = import_geometry(kernel, self.path, self.heal, float(self.tolerance))
         feature = create_feature(
             "imported_body", document.new_feature_id(), document.unique_name("Import"),
-            {"source": os.path.basename(self.path), "brep": kernel.serialize(shape)})
+            {"source": os.path.basename(self.path), "brep": kernel.serialize(shape),
+             "report": report.text()})
         document.add_feature(feature)
-        return {"feature_id": feature.id}
+        return {"feature_id": feature.id, "healed": report.healed, "report": report.text()}
 
 
 @register_command

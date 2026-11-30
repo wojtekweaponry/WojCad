@@ -108,6 +108,7 @@ class ImportedBodyFeature(Feature):
         super().__init__(feature_id, name)
         self.source = ""
         self.brep = ""
+        self.report = ""
 
     def dependencies(self) -> list[str]:
         return []
@@ -117,9 +118,10 @@ class ImportedBodyFeature(Feature):
         if not isinstance(brep, str) or not brep.strip():
             raise FeatureError("An imported body has no stored geometry.")
         self.brep, self.source = brep, str(params.get("source", self.source))
+        self.report = str(params.get("report", self.report))
 
     def params_to_dict(self) -> dict[str, Any]:
-        return {"source": self.source, "brep": self.brep}
+        return {"source": self.source, "brep": self.brep, "report": self.report}
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         return ctx.kernel.deserialize(self.brep)

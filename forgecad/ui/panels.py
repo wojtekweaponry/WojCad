@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, Q
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from forgecad.features.base import Feature, FeatureStatus
-from forgecad.features.builtin import SketchFeature
+from forgecad.features.builtin import ImportedBodyFeature, SketchFeature
 
 _STATUS_COLOURS = {FeatureStatus.FAILED: QColor(190, 30, 30), FeatureStatus.BLOCKED: QColor(200, 110, 0),
                    FeatureStatus.SUPPRESSED: QColor(130, 130, 130)}
@@ -135,6 +135,8 @@ class PropertyEditor(QWidget):
             sk = feature.sketch
             lines += [f"Plane: {feature.plane_name}", f"{len(sk.lines)} line(s), {len(sk.circles)} circle(s)",
                       f"Constraints: {sk.constraint_status()}"]
+        if isinstance(feature, ImportedBodyFeature) and feature.report:
+            lines.append("Import report:\n" + feature.report)
         sig = feature.signature
         if sig is not None and feature.produces_body:
             b = sig.bbox

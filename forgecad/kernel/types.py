@@ -149,6 +149,33 @@ def compare_signatures(expected: ShapeSignature, actual: ShapeSignature, *,
     return problems, warnings
 
 
+@dataclass(frozen=True)
+class ShapeDiagnosis:
+    """Structural health of a shape, used to judge and report imported geometry."""
+
+    valid: bool
+    solids: int
+    shells: int            # shells not belonging to a solid
+    open_shells: int       # of those, how many have gaps
+    free_faces: int        # faces not belonging to any shell
+    faces: int
+    max_tolerance: float   # largest vertex/edge/face tolerance, mm
+
+    @property
+    def is_clean_solid(self) -> bool:
+        return self.valid and self.solids > 0 and self.shells == 0 and self.free_faces == 0
+
+    def describe(self) -> str:
+        parts = [("valid" if self.valid else "INVALID"), f"{self.solids} solid(s)"]
+        if self.shells:
+            parts.append(f"{self.shells} loose shell(s), {self.open_shells} with gaps")
+        if self.free_faces:
+            parts.append(f"{self.free_faces} loose face(s)")
+        parts.append(f"{self.faces} face(s)")
+        parts.append(f"max tolerance {self.max_tolerance:.2g} mm")
+        return ", ".join(parts)
+
+
 class Shape:
     """Opaque handle to a kernel shape. Only kernel code may touch `native`."""
 

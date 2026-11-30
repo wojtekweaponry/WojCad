@@ -470,10 +470,12 @@ class MainWindow(QMainWindow):
         if not result:
             return
         feature = self.session.document.find(result["feature_id"])
+        for line in result["report"].splitlines():
+            self._say(line)
         sig = feature.signature
         if sig is not None:
             b = sig.bbox
-            self._say(f"Imported {os.path.basename(path)}: valid geometry, {sig.solids} solid(s), "
+            self._say(f"Imported {os.path.basename(path)}: {sig.solids} solid(s), "
                       f"{sig.faces} face(s), volume {sig.volume:.3f} mm^3, size "
                       f"{b[3] - b[0]:.3f} x {b[4] - b[1]:.3f} x {b[5] - b[2]:.3f} mm.")
         self.tree.populate(self.session.document, feature.id)

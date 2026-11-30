@@ -180,3 +180,35 @@ def test_batch_export_with_real_kernel(occt_kernel, tmp_path):
         s.save(str(tmp_path / f"p{i}.fcad"))
     results = batch_export(find_documents(str(tmp_path)), str(tmp_path / "out"), occt_kernel, "step")
     assert len(results) == 2 and all(r.ok for r in results), summarize(results)
+
+
+def test_diagnose_and_heal_a_valid_solid(occt_kernel):
+    shape = occt_kernel.extrude(STANDARD_PLANES["XY"], [Region(RECT, (HOLE,))], 0.0, 10.0)
+    diag = occt_kernel.diagnose(shape)
+    assert diag.is_clean_solid and diag.faces == 7 and diag.max_tolerance < 1e-3
+    healed = occt_kernel.heal(shape, 0.01)
+    assert occt_kernel.check(healed) == []
+    assert occt_kernel.signature(healed).volume == pytest.approx(PLATE_VOLUME, rel=1e-9)
+
+
+def test_loose_faces_are_sewn_back_into_a_solid(occt_kernel):
+    from OCP.BRep import BRep_Builder
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS_Compound
+    from forgecad.kernel.types import Shape
+
+    box = occt_kernel.extrude(STANDARD_PLANES["XY"], [Region(RECT)], 0.0, 10.0)
+    builder, loose = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(loose)
+    explorer = TopExp_Explorer(box.native, TopAbs_FACE)
+    while explorer.More():                      # strip the solid down to six separate faces
+        builder.Add(loose, explorer.Current())
+        explorer.Next()
+    faces = Shape(loose)
+    before = occt_kernel.diagnose(faces)
+    assert before.solids == 0 and before.free_faces == 6
+    healed = occt_kernel.heal(faces, 0.01)
+    after = occt_kernel.diagnose(healed)
+    assert after.is_clean_solid, after.describe()
+    assert occt_kernel.signature(healed).volume == pytest.approx(12000.0, rel=1e-6)

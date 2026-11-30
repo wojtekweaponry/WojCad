@@ -12,10 +12,14 @@ from typing import Sequence
 
 import OCP.TopAbs as ta
 from OCP.Bnd import Bnd_Box
-from OCP.BRep import BRep_Builder
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,
-                                BRepBuilderAPI_MakeWire)
+                                BRepBuilderAPI_MakeSolid, BRepBuilderAPI_MakeWire,
+                                BRepBuilderAPI_Sewing)
+from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
+from OCP.ShapeFix import ShapeFix_Shape
+from OCP.TopExp import TopExp_Explorer
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -29,12 +33,13 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.TopExp import TopExp
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape
 
 from forgecad.core.errors import KernelError
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.kernel.types import CircleLoop, Plane, PolyLoop, Pt2, Region, Shape, ShapeSignature
+from forgecad.kernel.types import (CircleLoop, Plane, PolyLoop, Pt2, Region, Shape, ShapeDiagnosis,
+                                   ShapeSignature)
 
 # OCCT's integer codes for the "write.step.unit" parameter.
 _STEP_UNIT_CODE = {"inch": 1, "mm": 2}
@@ -199,6 +204,74 @@ class OcctKernel(GeometryKernel):
             volume=float(self._volume(native)), area=float(surf.Mass()), bbox=bbox,
             solids=self._count(native, ta.TopAbs_SOLID), faces=self._count(native, ta.TopAbs_FACE),
             edges=self._count(native, ta.TopAbs_EDGE), vertices=self._count(native, ta.TopAbs_VERTEX))
+
+    def diagnose(self, shape: Shape) -> ShapeDiagnosis:
+        native = shape.native
+        if native is None or native.IsNull():
+            return ShapeDiagnosis(False, 0, 0, 0, 0, 0, 0.0)
+        shells = open_shells = 0
+        explorer = TopExp_Explorer(native, ta.TopAbs_SHELL, ta.TopAbs_SOLID)
+        while explorer.More():
+            shells += 1
+            if not BRep_Tool.IsClosed_s(explorer.Current()):
+                open_shells += 1
+            explorer.Next()
+        free_faces = 0
+        explorer = TopExp_Explorer(native, ta.TopAbs_FACE, ta.TopAbs_SHELL)
+        while explorer.More():
+            free_faces += 1
+            explorer.Next()
+        tolerance = ShapeAnalysis_ShapeTolerance().Tolerance(native, 1)  # 1 = maximum
+        return ShapeDiagnosis(
+            valid=bool(BRepCheck_Analyzer(native).IsValid()),
+            solids=self._count(native, ta.TopAbs_SOLID), shells=shells, open_shells=open_shells,
+            free_faces=free_faces, faces=self._count(native, ta.TopAbs_FACE),
+            max_tolerance=float(tolerance))
+
+    def heal(self, shape: Shape, tolerance: float) -> Shape:
+        native = shape.native
+        fixer = ShapeFix_Shape(native)
+        fixer.SetPrecision(float(tolerance) / 10.0)
+        fixer.SetMaxTolerance(float(tolerance))
+        fixer.Perform()
+        native = fixer.Shape()
+
+        before = self.diagnose(Shape(native))
+        if before.shells or before.free_faces:
+            sewing = BRepBuilderAPI_Sewing(float(tolerance))
+            sewing.Add(native)
+            sewing.Perform()
+            sewn = sewing.SewedShape()
+            if not sewn.IsNull():
+                native = sewn
+            # Turn closed shells that are not yet solids into solids.
+            builder = BRep_Builder()
+            out = TopoDS_Compound()
+            builder.MakeCompound(out)
+            explorer = TopExp_Explorer(native, ta.TopAbs_SOLID)
+            while explorer.More():
+                builder.Add(out, explorer.Current())
+                explorer.Next()
+            explorer = TopExp_Explorer(native, ta.TopAbs_SHELL, ta.TopAbs_SOLID)
+            while explorer.More():
+                current = explorer.Current()
+                if BRep_Tool.IsClosed_s(current):
+                    maker = BRepBuilderAPI_MakeSolid(TopoDS.Shell_s(current))
+                    builder.Add(out, maker.Solid() if maker.IsDone() else current)
+                else:
+                    builder.Add(out, current)
+                explorer.Next()
+            explorer = TopExp_Explorer(native, ta.TopAbs_FACE, ta.TopAbs_SHELL)
+            while explorer.More():
+                builder.Add(out, explorer.Current())
+                explorer.Next()
+            # A second pass orients new solids outward and fixes what sewing left.
+            fixer = ShapeFix_Shape(out)
+            fixer.SetPrecision(float(tolerance) / 10.0)
+            fixer.SetMaxTolerance(float(tolerance))
+            fixer.Perform()
+            native = fixer.Shape()
+        return Shape(native)
 
     # --- persistence and exchange ----------------------------------------
     def serialize(self, shape: Shape) -> str:

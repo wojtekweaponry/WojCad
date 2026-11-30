@@ -14,7 +14,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Sequence
 
-from forgecad.kernel.types import Plane, Pt2, Region, Shape, ShapeSignature
+from forgecad.kernel.types import Plane, Pt2, Region, Shape, ShapeDiagnosis, ShapeSignature
 
 
 class GeometryKernel(ABC):
@@ -47,6 +47,14 @@ class GeometryKernel(ABC):
 
     @abstractmethod
     def signature(self, shape: Shape) -> ShapeSignature: ...
+
+    @abstractmethod
+    def diagnose(self, shape: Shape) -> ShapeDiagnosis: ...
+
+    @abstractmethod
+    def heal(self, shape: Shape, tolerance: float) -> Shape:
+        """Repair imported geometry: fix defects, sew loose faces within `tolerance`
+        (mm), and turn closed shells into solids. May return the shape unchanged."""
 
     # --- persistence and exchange ----------------------------------------
     @abstractmethod
