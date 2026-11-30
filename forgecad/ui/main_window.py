@@ -12,14 +12,15 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, 
                                QStackedWidget, QToolBar)
 
 from forgecad.app_info import APP_NAME, FILE_EXTENSION
-from forgecad.commands.modeling import (AddCircle, AddRectangle, CreateExtrude, CreateSketch,
-                                        DeleteFeature, ImportFile, RemoveSketchEntities,
+from forgecad.commands.modeling import (AddArc, AddCircle, AddLine, AddPolygon, AddRectangle,
+                                        CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
+                                        MoveSketchPoint, RemoveSketchEntities, SetCircleRadius,
                                         SetFeatureParams, SetSuppressed)
 from forgecad.core.errors import ForgeCadError
 from forgecad.document.session import Session
 from forgecad.features.builtin import SketchFeature
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.ui.dialogs import CircleDialog, ExtrudeDialog, PlaneDialog, RectangleDialog
+from forgecad.ui.dialogs import CircleDialog, ExtrudeDialog, PlaneDialog, PointDialog, RectangleDialog
 from forgecad.ui.panels import FeatureTree, PropertyEditor
 from forgecad.ui.sketch_canvas import SketchCanvas
 from forgecad.ui.viewport import NullViewport
@@ -72,6 +73,13 @@ class MainWindow(QMainWindow):
         self.props.paramsEdited.connect(
             lambda fid, params: self._run(lambda: self.session.execute(SetFeatureParams(fid, params))))
         self.canvas.rectangleDrawn.connect(self._on_rectangle_drawn)
+        self.canvas.lineDrawn.connect(lambda *a: self._sketch_cmd(AddLine, *a))
+        self.canvas.arcDrawn.connect(lambda *a: self._sketch_cmd(AddArc, *a))
+        self.canvas.polygonDrawn.connect(
+            lambda cx, cy, vx, vy: self._sketch_cmd(AddPolygon, cx, cy, vx, vy, self.canvas.polygon_sides))
+        self.canvas.pointMoved.connect(lambda pid, x, y: self._sketch_cmd(MoveSketchPoint, pid, x, y))
+        self.canvas.pointEditRequested.connect(self._edit_point)
+        self.canvas.circleEditRequested.connect(self._edit_circle)
         self.canvas.circleDrawn.connect(self._on_circle_drawn)
         self.canvas.deleteRequested.connect(self._on_sketch_delete)
         self.canvas.cursorMoved.connect(lambda x, y: self._cursor_label.setText(f"X {x:.3f}  Y {y:.3f} mm"))
@@ -128,15 +136,20 @@ class MainWindow(QMainWindow):
         sketch_menu = mb.addMenu("&Sketch")
         self.act_new_sketch = a("&New Sketch...", self.new_sketch, "S")
         self.act_select = a("Se&lect", lambda: self.canvas.set_tool("select"), None, True)
+        self.act_line = a("&Line", lambda: self.canvas.set_tool("line"), "L", True)
         self.act_rect = a("&Rectangle", lambda: self.canvas.set_tool("rectangle"), "R", True)
         self.act_circle = a("&Circle", lambda: self.canvas.set_tool("circle"), "C", True)
+        self.act_arc = a("&Arc", lambda: self.canvas.set_tool("arc"), "A", True)
+        self.act_polygon = a("&Polygon...", self._choose_polygon, None, True)
         self.act_rect_size = a("Rectangle by Size...", self.rectangle_by_size)
         self.act_circle_size = a("Circle by Size...", self.circle_by_size)
         self.act_finish = a("&Finish Sketch", self.finish_sketch, "Ctrl+Return")
         tools = QActionGroup(self)
-        for act in (self.act_select, self.act_rect, self.act_circle):
+        self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
+                              "circle": self.act_circle, "arc": self.act_arc, "polygon": self.act_polygon}
+        for act in self._tool_actions.values():
             tools.addAction(act)
-        self._sketch_actions = [self.act_select, self.act_rect, self.act_circle,
+        self._sketch_actions = [*self._tool_actions.values(),
                                 self.act_rect_size, self.act_circle_size, self.act_finish]
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
@@ -171,7 +184,7 @@ class MainWindow(QMainWindow):
         bar.addActions([self.act_undo, self.act_redo])
         bar.addSeparator()
         bar.addAction(self.act_new_sketch)
-        bar.addActions([self.act_select, self.act_rect, self.act_circle, self.act_finish])
+        bar.addActions([*self._tool_actions.values(), self.act_finish])
         bar.addSeparator()
         bar.addAction(self.act_extrude)
         bar.addSeparator()
@@ -242,7 +255,7 @@ class MainWindow(QMainWindow):
             self._say(summary)
 
     def _sync_tool_actions(self, tool: str) -> None:
-        {"select": self.act_select, "rectangle": self.act_rect, "circle": self.act_circle}[tool].setChecked(True)
+        self._tool_actions[tool].setChecked(True)
 
     def _on_viewport_failed(self, message: str) -> None:
         self._say(message)
@@ -288,7 +301,7 @@ class MainWindow(QMainWindow):
         self.props.show_feature(self.session.document.find(feature_id))
         self.canvas.setFocus()
         name = self.session.document.find(feature_id).name
-        self._say(f"Editing {name}. Draw with Rectangle (R) or Circle (C); Ctrl+Enter finishes.")
+        self._say(f"Editing {name}. Draw with Line (L), Rectangle (R), Circle (C), Arc (A) or Polygon; Ctrl+Enter finishes.")
 
     def finish_sketch(self) -> None:
         if not self._active_sketch:
@@ -299,6 +312,36 @@ class MainWindow(QMainWindow):
         self.viewport.fit()
         if sketch is not None:
             self._say(f"Finished {sketch.name}. Constraints: {sketch.sketch.constraint_status()}.")
+
+    def _sketch_cmd(self, command_cls, *args) -> None:
+        if self._active_sketch:
+            self._run(lambda: self.session.execute(command_cls(self._active_sketch, *args)))
+
+    def _choose_polygon(self) -> None:
+        sides, ok = QInputDialog.getInt(self, "Polygon", "Number of sides:", self.canvas.polygon_sides, 3, 128)
+        if ok:
+            self.canvas.polygon_sides = sides
+            self.canvas.set_tool("polygon")
+        else:
+            self._sync_tool_actions(self.canvas.tool())
+
+    def _edit_point(self, point_id: str) -> None:
+        feature = self.session.document.find(self._active_sketch)
+        if feature is None or point_id not in feature.sketch.points:
+            return
+        p = feature.sketch.points[point_id]
+        dialog = PointDialog(p.x, p.y, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._sketch_cmd(MoveSketchPoint, point_id, *dialog.value())
+
+    def _edit_circle(self, circle_id: str) -> None:
+        feature = self.session.document.find(self._active_sketch)
+        if feature is None or circle_id not in feature.sketch.circles:
+            return
+        diameter, ok = QInputDialog.getDouble(self, "Circle", "Diameter (mm):",
+                                              2 * feature.sketch.circles[circle_id].radius, 0.0001, 1e6, 4)
+        if ok:
+            self._sketch_cmd(SetCircleRadius, circle_id, diameter / 2)
 
     def _on_rectangle_drawn(self, x1: float, y1: float, x2: float, y2: float) -> None:
         self._run(lambda: self.session.execute(AddRectangle(self._active_sketch, x1, y1, x2, y2)))

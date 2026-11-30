@@ -133,7 +133,7 @@ class PropertyEditor(QWidget):
             lines.append("The shape shown is the last valid one, not the current parameters.")
         if isinstance(feature, SketchFeature):
             sk = feature.sketch
-            lines += [f"Plane: {feature.plane_name}", f"{len(sk.lines)} line(s), {len(sk.circles)} circle(s)",
+            lines += [f"Plane: {feature.plane_name}", f"{len(sk.lines)} line(s), {len(sk.arcs)} arc(s), {len(sk.circles)} circle(s)",
                       f"Constraints: {sk.constraint_status()}"]
         if isinstance(feature, ImportedBodyFeature) and feature.report:
             lines.append("Import report:\n" + feature.report)

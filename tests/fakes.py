@@ -12,23 +12,30 @@ import math
 
 from forgecad.core.errors import KernelError
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.kernel.types import CircleLoop, Shape, ShapeDiagnosis, ShapeSignature
+from forgecad.kernel.types import CircleLoop, PathLoop, Shape, ShapeDiagnosis, ShapeSignature
 
 
 def _perimeter(loop) -> float:
     if isinstance(loop, CircleLoop):
         return 2 * math.pi * loop.r
+    if isinstance(loop, PathLoop):
+        return sum(abs(s.sweep) * s.radius if s.is_arc else math.dist(s.start, s.end)
+                   for s in loop.segments)
     pts = loop.points
     return sum(math.dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)))
 
 
 def _side_faces(loop) -> int:
+    if isinstance(loop, PathLoop):
+        return len(loop.segments)
     return 1 if isinstance(loop, CircleLoop) else len(loop.points)
 
 
 def _extent(loop):
     if isinstance(loop, CircleLoop):
         return [(loop.cx - loop.r, loop.cy - loop.r), (loop.cx + loop.r, loop.cy + loop.r)]
+    if isinstance(loop, PathLoop):
+        return [s.point_at(t / 64) for s in loop.segments for t in range(65)]
     return list(loop.points)
 
 
@@ -67,11 +74,11 @@ class FakeKernel(GeometryKernel):
         return Shape({"volume": volume * self.volume_scale, "area": area, "bbox": bbox,
                       "solids": len(regions), "faces": faces})
 
-    def wireframe(self, plane, segments, circles):
-        if not segments and not circles:
+    def wireframe(self, plane, segments, circles, arcs=()):
+        if not segments and not circles and not arcs:
             return None
         return Shape({"volume": 0.0, "area": 0.0, "bbox": [0.0] * 6, "solids": 0, "faces": 0,
-                      "edges": len(segments) + len(circles)})
+                      "edges": len(segments) + len(circles) + len(arcs)})
 
     def compound(self, shapes):
         if len(shapes) == 1:

@@ -41,7 +41,8 @@ class SketchFeature(Feature):
         return {"plane": self.plane_name, "sketch": self.sketch.to_dict()}
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
-        return ctx.kernel.wireframe(self.plane(), self.sketch.segments(), self.sketch.circle_tuples())
+        return ctx.kernel.wireframe(self.plane(), self.sketch.segments(), self.sketch.circle_tuples(),
+                                    self.sketch.arc_tuples())
 
 
 @register_feature

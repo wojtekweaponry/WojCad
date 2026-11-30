@@ -212,3 +212,22 @@ def test_loose_faces_are_sewn_back_into_a_solid(occt_kernel):
     after = occt_kernel.diagnose(healed)
     assert after.is_clean_solid, after.describe()
     assert occt_kernel.signature(healed).volume == pytest.approx(12000.0, rel=1e-6)
+
+
+def test_slot_with_arcs_extrudes_exactly(occt_kernel):
+    from forgecad.sketch.profiles import extract_regions
+    from forgecad.sketch.sketch import Sketch
+    sk = Sketch()
+    sk.add_rectangle(-10, -20, 60, 20)
+    sk.add_line(0, -5, 40, -5)
+    sk.add_arc(40, 0, 40, -5, 40, 5)
+    sk.add_line(40, 5, 0, 5)
+    sk.add_arc(0, 0, 0, 5, 0, -5)
+    sk.add_polygon(100, 0, 110, 0, 6)
+    shape = occt_kernel.extrude(STANDARD_PLANES["XZ"], extract_regions(sk), 0.0, 8.0)
+    sig = occt_kernel.signature(shape)
+    assert occt_kernel.check(shape) == []
+    expected = (70 * 40 - (400 + math.pi * 25) + 3 * math.sqrt(3) / 2 * 100) * 8
+    assert sig.volume == pytest.approx(expected, rel=1e-9) and sig.solids == 2
+    wire = occt_kernel.wireframe(STANDARD_PLANES["XY"], sk.segments(), sk.circle_tuples(), sk.arc_tuples())
+    assert occt_kernel.signature(wire).edges == len(sk.lines) + len(sk.arcs)

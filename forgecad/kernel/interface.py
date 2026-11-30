@@ -34,8 +34,10 @@ class GeometryKernel(ABC):
 
     @abstractmethod
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],
-                  circles: Sequence[tuple[float, float, float]]) -> Shape | None:
-        """Display geometry for a sketch (not a solid). None if there is nothing."""
+                  circles: Sequence[tuple[float, float, float]],
+                  arcs: Sequence[tuple[Pt2, Pt2, Pt2]] = ()) -> Shape | None:
+        """Display geometry for a sketch (not a solid). None if there is nothing.
+        Arcs are (centre, start, end), counter-clockwise."""
 
     @abstractmethod
     def compound(self, shapes: Sequence[Shape]) -> Shape: ...

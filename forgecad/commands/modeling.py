@@ -76,6 +76,107 @@ class AddCircle(Command):
 
 @register_command
 @dataclass
+class AddLine(Command):
+    name = "sketch_add_line"
+    label = "Add line"
+    sketch_id: str = ""
+    x1: float = 0.0
+    y1: float = 0.0
+    x2: float = 0.0
+    y2: float = 0.0
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": [_sketch(document, self.sketch_id).sketch.add_line(
+            self.x1, self.y1, self.x2, self.y2)]}
+
+
+@register_command
+@dataclass
+class AddArc(Command):
+    """Arc about (cx, cy), counter-clockwise from (sx, sy) towards (ex, ey)."""
+
+    name = "sketch_add_arc"
+    label = "Add arc"
+    sketch_id: str = ""
+    cx: float = 0.0
+    cy: float = 0.0
+    sx: float = 0.0
+    sy: float = 0.0
+    ex: float = 0.0
+    ey: float = 0.0
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": [_sketch(document, self.sketch_id).sketch.add_arc(
+            self.cx, self.cy, self.sx, self.sy, self.ex, self.ey)]}
+
+
+@register_command
+@dataclass
+class AddPolygon(Command):
+    """Regular polygon from its centre and one corner."""
+
+    name = "sketch_add_polygon"
+    label = "Add polygon"
+    sketch_id: str = ""
+    cx: float = 0.0
+    cy: float = 0.0
+    vx: float = 0.0
+    vy: float = 0.0
+    sides: int = 6
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": _sketch(document, self.sketch_id).sketch.add_polygon(
+            self.cx, self.cy, self.vx, self.vy, self.sides)}
+
+
+@register_command
+@dataclass
+class MoveSketchPoint(Command):
+    name = "sketch_move_point"
+    label = "Move sketch point"
+    sketch_id: str = ""
+    point_id: str = ""
+    x: float = 0.0
+    y: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.point_id not in _sketch(document, self.sketch_id).sketch.points:
+            raise CommandError(f"There is no point '{self.point_id}' in this sketch.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        _sketch(document, self.sketch_id).sketch.move_point(self.point_id, self.x, self.y)
+        return {}
+
+
+@register_command
+@dataclass
+class SetCircleRadius(Command):
+    name = "sketch_set_circle_radius"
+    label = "Change circle size"
+    sketch_id: str = ""
+    circle_id: str = ""
+    radius: float = 1.0
+
+    def validate(self, document) -> None:
+        if self.circle_id not in _sketch(document, self.sketch_id).sketch.circles:
+            raise CommandError(f"There is no circle '{self.circle_id}' in this sketch.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        _sketch(document, self.sketch_id).sketch.set_circle_radius(self.circle_id, self.radius)
+        return {}
+
+
+@register_command
+@dataclass
 class RemoveSketchEntities(Command):
     name = "sketch_remove_entities"
     label = "Delete sketch geometry"
@@ -84,7 +185,7 @@ class RemoveSketchEntities(Command):
 
     def validate(self, document) -> None:
         sk = _sketch(document, self.sketch_id).sketch
-        missing = [e for e in self.entity_ids if e not in sk.lines and e not in sk.circles]
+        missing = [e for e in self.entity_ids if e not in sk.entity_ids()]
         if missing or not self.entity_ids:
             raise CommandError("Nothing to delete: " + (", ".join(missing) + " not found." if missing
                                                         else "no geometry selected."))

@@ -73,3 +73,26 @@ def test_errors_become_messages_not_exceptions(app, fake_kernel, monkeypatch):
     result = win._run(lambda: win.session.execute(CreateExtrude(sketch_id="missing", distance=5.0)))
     assert result is None and shown and "not a sketch" in shown[0]
     assert "Not done" in win.messages.toPlainText()
+
+
+def test_sketch_tools_through_the_window(app, fake_kernel):
+    from forgecad.commands.modeling import CreateSketch
+
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win._enter_sketch(sid)
+    for tool in ("line", "arc", "polygon", "rectangle", "circle", "select"):
+        win.canvas.set_tool(tool)
+        assert win._tool_actions[tool].isChecked()
+    win.canvas.lineDrawn.emit(0.0, -5.0, 40.0, -5.0)
+    win.canvas.arcDrawn.emit(40.0, 0.0, 40.0, -5.0, 40.0, 5.0)
+    win.canvas.lineDrawn.emit(40.0, 5.0, 0.0, 5.0)
+    win.canvas.arcDrawn.emit(0.0, 0.0, 0.0, 5.0, 0.0, -5.0)
+    win.canvas.polygonDrawn.emit(100.0, 0.0, 110.0, 0.0)
+    sk = win.session.document.find(sid).sketch
+    assert (len(sk.lines), len(sk.arcs)) == (2 + 6, 2)
+    corner = sk.find_point(0.0, -5.0)
+    win.canvas.pointMoved.emit(corner, 0.0, -6.0)
+    assert (sk.points[corner].x, sk.points[corner].y) == (0.0, -6.0)
+    win.session.document.dirty = False
+    win.close()

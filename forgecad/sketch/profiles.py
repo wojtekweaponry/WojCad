@@ -1,19 +1,25 @@
 """Turn a sketch into closed regions that can be swept into solids.
 
 Pure 2D computation, no kernel involved. A sketch is accepted only if every
-line belongs to exactly one closed loop and no two boundaries touch or cross.
-Nested loops alternate between material and hole (even-odd rule), so a circle
-inside a rectangle becomes a hole and a circle inside that becomes an island.
+line and arc belongs to exactly one closed loop and no two boundaries touch
+or cross. Nested loops alternate between material and hole (even-odd rule),
+so a circle inside a rectangle becomes a hole and a circle inside that becomes
+an island.
 
 Anything else raises ProfileError with a message that says what is wrong and
 where, and with the ids of the offending entities.
+
+Intersection tests on arcs use a fine polyline (chordal error 1e-5 mm, at
+most 512 pieces per arc). Very large arcs that nearly touch something can
+therefore slip past this check; the kernel's own validity check is the
+backstop and rejects the resulting solid.
 """
 from __future__ import annotations
 
 import math
 
 from forgecad.core.errors import ProfileError
-from forgecad.kernel.types import CircleLoop, Loop, PolyLoop, Pt2, Region
+from forgecad.kernel.types import CircleLoop, Loop, PathLoop, PolyLoop, Pt2, Region, Seg
 from forgecad.sketch.sketch import Sketch
 
 WELD_TOL = 1e-7   # points closer than this are the same vertex (mm)
@@ -42,17 +48,32 @@ def _seg_seg_dist(a: Pt2, b: Pt2, c: Pt2, d: Pt2) -> float:
     return min(_pt_seg_dist(a, c, d), _pt_seg_dist(b, c, d), _pt_seg_dist(c, a, b), _pt_seg_dist(d, a, b))
 
 
-def _signed_area(pts: list[Pt2]) -> float:
-    return sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
-               for i in range(len(pts))) / 2.0
+def _boxes(pts: list[Pt2]) -> list[tuple[float, float, float, float]]:
+    n = len(pts)
+    return [(min(pts[i][0], pts[(i + 1) % n][0]), min(pts[i][1], pts[(i + 1) % n][1]),
+             max(pts[i][0], pts[(i + 1) % n][0]), max(pts[i][1], pts[(i + 1) % n][1])) for i in range(n)]
 
 
-def _poly_loops(sketch: Sketch) -> list[tuple[PolyLoop, tuple[str, ...]]]:
-    """Chain lines into closed polygons. Returns (loop, line ids) pairs."""
-    # Weld coincident points so separately drawn lines that meet do connect.
+def _near(b1, b2, tol: float) -> bool:
+    return b1[0] <= b2[2] + tol and b2[0] <= b1[2] + tol and b1[1] <= b2[3] + tol and b2[1] <= b1[3] + tol
+
+
+# --- chaining lines and arcs into loops -----------------------------------
+def _edges(sketch: Sketch):
+    """(edge id, start point id, end point id, arc centre or None) for every line and arc."""
+    out = [(lid, ln.p1, ln.p2, None) for lid, ln in sketch.lines.items()]
+    for aid, arc in sketch.arcs.items():
+        c = sketch.points[arc.center]
+        out.append((aid, arc.start, arc.end, (c.x, c.y)))
+    return out
+
+
+def _path_loops(sketch: Sketch) -> list[tuple[Loop, tuple[str, ...]]]:
+    edges = _edges(sketch)
+    # Weld coincident points so separately drawn pieces that meet do connect.
     canon: dict[str, int] = {}
     verts: list[Pt2] = []
-    for pid in {p for ln in sketch.lines.values() for p in (ln.p1, ln.p2)}:
+    for pid in sorted({p for _e, a, b, _c in edges for p in (a, b)}):
         pt = (sketch.points[pid].x, sketch.points[pid].y)
         for i, v in enumerate(verts):
             if math.hypot(pt[0] - v[0], pt[1] - v[1]) <= WELD_TOL:
@@ -63,69 +84,103 @@ def _poly_loops(sketch: Sketch) -> list[tuple[PolyLoop, tuple[str, ...]]]:
             verts.append(pt)
 
     adjacency: dict[int, list[tuple[str, int]]] = {}
-    seen_pairs: dict[frozenset, str] = {}
-    for lid, ln in sketch.lines.items():
-        a, b = canon[ln.p1], canon[ln.p2]
+    info: dict[str, tuple[int, int, Pt2 | None]] = {}
+    seen_lines: dict[frozenset, str] = {}
+    for eid, p1, p2, centre in edges:
+        a, b = canon[p1], canon[p2]
         if a == b:
-            raise ProfileError(f"Line {lid} has zero length.", (lid,))
-        key = frozenset((a, b))
-        if key in seen_pairs:
-            raise ProfileError(
-                f"Lines {seen_pairs[key]} and {lid} lie on top of each other between "
-                f"{_fmt(verts[a])} and {_fmt(verts[b])}.", (seen_pairs[key], lid))
-        seen_pairs[key] = lid
-        adjacency.setdefault(a, []).append((lid, b))
-        adjacency.setdefault(b, []).append((lid, a))
+            raise ProfileError(f"{eid} starts and ends at the same point.", (eid,))
+        if centre is None:
+            key = frozenset((a, b))
+            if key in seen_lines:
+                raise ProfileError(
+                    f"Lines {seen_lines[key]} and {eid} lie on top of each other between "
+                    f"{_fmt(verts[a])} and {_fmt(verts[b])}.", (seen_lines[key], eid))
+            seen_lines[key] = eid
+        info[eid] = (a, b, centre)
+        adjacency.setdefault(a, []).append((eid, b))
+        adjacency.setdefault(b, []).append((eid, a))
 
     for v, links in adjacency.items():
-        ids = tuple(l for l, _ in links)
+        ids = tuple(e for e, _ in links)
         if len(links) == 1:
             raise ProfileError(
-                f"The profile is open: line {ids[0]} ends at {_fmt(verts[v])} without "
-                f"connecting to another line.", ids)
+                f"The profile is open: {ids[0]} ends at {_fmt(verts[v])} without connecting "
+                "to another line or arc.", ids)
         if len(links) > 2:
             raise ProfileError(
-                f"The profile branches: {len(links)} lines meet at {_fmt(verts[v])}. "
-                f"Each corner must join exactly two lines.", ids)
+                f"The profile branches: {len(links)} lines/arcs meet at {_fmt(verts[v])}. "
+                "Each corner must join exactly two.", ids)
 
-    loops: list[tuple[PolyLoop, tuple[str, ...]]] = []
+    loops: list[tuple[Loop, tuple[str, ...]]] = []
     visited: set[str] = set()
-    for start_lid, ln in sketch.lines.items():
-        if start_lid in visited:
+    for start_eid, _p1, _p2, _c in edges:
+        if start_eid in visited:
             continue
-        start = canon[ln.p1]
-        chain_pts, chain_ids = [start], []
+        start = info[start_eid][0]
+        segs: list[Seg] = []
+        ids: list[str] = []
         current, via = start, None
         while True:
-            lid, nxt = next((l, n) for l, n in adjacency[current] if l != via)
-            visited.add(lid)
-            chain_ids.append(lid)
-            via, current = lid, nxt
+            eid, nxt = next((e, n) for e, n in adjacency[current] if e != via)
+            if eid in visited and eid != via:
+                break
+            visited.add(eid)
+            a, b, centre = info[eid]
+            forward = (a == current)
+            if centre is None:
+                segs.append(Seg(verts[current], verts[nxt]))
+            else:   # arcs are stored counter-clockwise from their start point
+                segs.append(Seg(verts[current], verts[nxt], centre, ccw=forward))
+            ids.append(eid)
+            via, current = eid, nxt
             if current == start:
                 break
-            chain_pts.append(current)
-        pts = [verts[i] for i in chain_pts]
-        ids = tuple(chain_ids)
-        n = len(pts)
-        for i in range(n):
-            a, b, c = pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
-            cross = _orient(a, b, c)
-            dot = (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])
-            if abs(cross) <= TOUCH_TOL * max(math.dist(a, b), math.dist(b, c)) and dot < 0:
-                raise ProfileError(f"The profile folds back on itself at {_fmt(b)}.", ids)
-            for j in range(i + 2, n):
-                if i == 0 and j == n - 1:
-                    continue  # first and last segments are neighbours
-                if _seg_seg_dist(a, b, pts[j], pts[(j + 1) % n]) <= TOUCH_TOL:
-                    raise ProfileError(
-                        f"The profile crosses itself (lines {ids[i]} and {ids[j]}).", (ids[i], ids[j]))
-        area = _signed_area(pts)
-        if abs(area) < 1e-9:
-            raise ProfileError("A closed loop of lines encloses no area.", ids)
-        if area < 0:
-            pts.reverse()
-        loops.append((PolyLoop(tuple(pts)), ids))
+        loops.append(_finish_loop(segs, tuple(ids)))
     return loops
+
+
+def _finish_loop(segs: list[Seg], ids: tuple[str, ...]) -> tuple[Loop, tuple[str, ...]]:
+    # Polyline approximation, remembering which entity each piece came from.
+    pts: list[Pt2] = []
+    piece_ids: list[str] = []
+    for seg, eid in zip(segs, ids):
+        part = seg.polyline()
+        pts += part
+        piece_ids += [eid] * len(part)
+    n = len(pts)
+    boxes = _boxes(pts)
+    for i in range(n):
+        a, b, c = pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
+        cross = _orient(a, b, c)
+        dot = (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])
+        if abs(cross) <= TOUCH_TOL * max(math.dist(a, b), math.dist(b, c)) and dot < 0:
+            raise ProfileError(f"The profile folds back on itself at {_fmt(b)}.", ids)
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue  # first and last pieces are neighbours
+            if not _near(boxes[i], boxes[j], TOUCH_TOL):
+                continue
+            if _seg_seg_dist(a, b, pts[j], pts[(j + 1) % n]) <= TOUCH_TOL:
+                pair = tuple(dict.fromkeys((piece_ids[i], piece_ids[j])))
+                raise ProfileError(f"The profile crosses or touches itself ({' and '.join(pair)}).", pair)
+
+    if all(not s.is_arc for s in segs):
+        signed = sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(pts, pts[1:] + pts[:1])) / 2.0
+        if abs(signed) < 1e-9:
+            raise ProfileError("A closed loop encloses no area.", ids)
+        poly = [s.start for s in segs]
+        return PolyLoop(tuple(poly if signed > 0 else reversed(poly))), ids
+    loop = PathLoop(tuple(segs))
+    signed = loop.signed_area
+    if abs(signed) < 1e-9:
+        raise ProfileError("A closed loop encloses no area.", ids)
+    return (loop if signed > 0 else loop.reversed()), ids
+
+
+# --- relations between loops ---------------------------------------------
+def _poly(loop: Loop) -> list[Pt2]:
+    return list(loop.points) if isinstance(loop, PolyLoop) else loop.polyline()
 
 
 def _boundaries_touch(a: Loop, b: Loop) -> bool:
@@ -134,8 +189,7 @@ def _boundaries_touch(a: Loop, b: Loop) -> bool:
         return abs(a.r - b.r) - TOUCH_TOL <= d <= a.r + b.r + TOUCH_TOL
     if isinstance(a, CircleLoop):
         a, b = b, a
-    assert isinstance(a, PolyLoop)
-    pa = a.points
+    pa = _poly(a)
     if isinstance(b, CircleLoop):
         c = (b.cx, b.cy)
         for i, p in enumerate(pa):
@@ -145,20 +199,29 @@ def _boundaries_touch(a: Loop, b: Loop) -> bool:
             if nearest <= b.r + TOUCH_TOL and farthest >= b.r - TOUCH_TOL:
                 return True
         return False
-    pb = b.points
-    return any(_seg_seg_dist(p, pa[(i + 1) % len(pa)], q, pb[(j + 1) % len(pb)]) <= TOUCH_TOL
-               for i, p in enumerate(pa) for j, q in enumerate(pb))
+    pb = _poly(b)
+    ba, bb = _boxes(pa), _boxes(pb)
+    for i, p in enumerate(pa):
+        for j, q in enumerate(pb):
+            if _near(ba[i], bb[j], TOUCH_TOL) and \
+                    _seg_seg_dist(p, pa[(i + 1) % len(pa)], q, pb[(j + 1) % len(pb)]) <= TOUCH_TOL:
+                return True
+    return False
 
 
 def _sample(loop: Loop) -> Pt2:
-    return (loop.cx + loop.r, loop.cy) if isinstance(loop, CircleLoop) else loop.points[0]
+    if isinstance(loop, CircleLoop):
+        return (loop.cx + loop.r, loop.cy)
+    if isinstance(loop, PolyLoop):
+        return loop.points[0]
+    return loop.segments[0].start
 
 
 def _contains(loop: Loop, p: Pt2) -> bool:
     if isinstance(loop, CircleLoop):
         return math.hypot(p[0] - loop.cx, p[1] - loop.cy) < loop.r
     inside = False
-    pts = loop.points
+    pts = _poly(loop)
     for i, a in enumerate(pts):
         b = pts[(i + 1) % len(pts)]
         if (a[1] > p[1]) != (b[1] > p[1]):
@@ -172,7 +235,7 @@ def extract_regions(sketch: Sketch) -> list[Region]:
     if sketch.is_empty():
         raise ProfileError("The sketch is empty. Add a closed shape before using it.")
 
-    loops: list[tuple[Loop, tuple[str, ...]]] = list(_poly_loops(sketch))
+    loops: list[tuple[Loop, tuple[str, ...]]] = list(_path_loops(sketch))
     for cid, c in sketch.circles.items():
         centre = sketch.points[c.center]
         loops.append((CircleLoop(centre.x, centre.y, c.radius), (cid,)))

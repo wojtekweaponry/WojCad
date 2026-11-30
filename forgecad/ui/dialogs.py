@@ -79,3 +79,14 @@ class ExtrudeDialog(_FormDialog):
 
     def value(self) -> tuple[float, bool, bool]:
         return self.distance.value(), self.reverse.isChecked(), self.symmetric.isChecked()
+
+
+class PointDialog(_FormDialog):
+    def __init__(self, x: float, y: float, parent=None):
+        super().__init__("Point position", parent)
+        self.x = self._spin("X", x)
+        self.y = self._spin("Y", y)
+        self._finish()
+
+    def value(self) -> tuple[float, float]:
+        return self.x.value(), self.y.value()

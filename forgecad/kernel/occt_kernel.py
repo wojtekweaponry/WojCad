@@ -28,6 +28,7 @@ from OCP.StlAPI import StlAPI_Writer
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.BRepTools import BRepTools
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+from OCP.GC import GC_MakeArcOfCircle
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
@@ -38,8 +39,8 @@ from OCP.TopTools import TopTools_IndexedMapOfShape
 
 from forgecad.core.errors import KernelError
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.kernel.types import (CircleLoop, Plane, PolyLoop, Pt2, Region, Shape, ShapeDiagnosis,
-                                   ShapeSignature)
+from forgecad.kernel.types import (CircleLoop, PathLoop, Plane, PolyLoop, Pt2, Region, Seg, Shape,
+                                   ShapeDiagnosis, ShapeSignature)
 
 # OCCT's integer codes for the "write.step.unit" parameter.
 _STEP_UNIT_CODE = {"inch": 1, "mm": 2}
@@ -78,6 +79,21 @@ class OcctKernel(GeometryKernel):
             if not me.IsDone():
                 raise KernelError("Could not build a circle edge.")
             mw.Add(me.Edge())
+        elif isinstance(loop, PathLoop):
+            segs = [seg.reversed() for seg in reversed(loop.segments)] if reverse else list(loop.segments)
+            for seg in segs:
+                a, b = _pnt(plane.to_3d(*seg.start)), _pnt(plane.to_3d(*seg.end))
+                if seg.is_arc:
+                    mid = _pnt(plane.to_3d(*seg.point_at(0.5)))
+                    maker = GC_MakeArcOfCircle(a, mid, b)
+                    if not maker.IsDone():
+                        raise KernelError("Could not build an arc edge.")
+                    me = BRepBuilderAPI_MakeEdge(maker.Value())
+                else:
+                    me = BRepBuilderAPI_MakeEdge(a, b)
+                if not me.IsDone():
+                    raise KernelError("Could not build a profile edge (zero length?).")
+                mw.Add(me.Edge())
         elif isinstance(loop, PolyLoop):
             pts = list(reversed(loop.points)) if reverse else list(loop.points)
             for i, a in enumerate(pts):
@@ -140,8 +156,17 @@ class OcctKernel(GeometryKernel):
         return shape
 
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],
-                  circles: Sequence[tuple[float, float, float]]) -> Shape | None:
+                  circles: Sequence[tuple[float, float, float]],
+                  arcs: Sequence[tuple[Pt2, Pt2, Pt2]] = ()) -> Shape | None:
         edges = []
+        for centre, start, end in arcs:
+            mid = Seg(start, end, centre, True).point_at(0.5)
+            maker = GC_MakeArcOfCircle(_pnt(plane.to_3d(*start)), _pnt(plane.to_3d(*mid)),
+                                       _pnt(plane.to_3d(*end)))
+            if maker.IsDone():
+                me = BRepBuilderAPI_MakeEdge(maker.Value())
+                if me.IsDone():
+                    edges.append(me.Edge())
         for a, b in segments:
             me = BRepBuilderAPI_MakeEdge(_pnt(plane.to_3d(*a)), _pnt(plane.to_3d(*b)))
             if me.IsDone():

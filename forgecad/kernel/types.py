@@ -75,7 +75,97 @@ class CircleLoop:
         return math.pi * self.r * self.r
 
 
-Loop = PolyLoop | CircleLoop
+TWO_PI = 2.0 * math.pi
+
+
+@dataclass(frozen=True)
+class Seg:
+    """One boundary piece: a straight line, or a circular arc about `center`.
+
+    Arcs run from start to end counter-clockwise when `ccw` is true,
+    clockwise otherwise. A segment never describes a full circle.
+    """
+
+    start: Pt2
+    end: Pt2
+    center: Pt2 | None = None
+    ccw: bool = True
+
+    @property
+    def is_arc(self) -> bool:
+        return self.center is not None
+
+    @property
+    def radius(self) -> float:
+        assert self.center is not None
+        return math.dist(self.center, self.start)
+
+    @property
+    def sweep(self) -> float:
+        """Signed swept angle in radians (positive = counter-clockwise). 0 for lines."""
+        if self.center is None:
+            return 0.0
+        c = self.center
+        a0 = math.atan2(self.start[1] - c[1], self.start[0] - c[0])
+        a1 = math.atan2(self.end[1] - c[1], self.end[0] - c[0])
+        if self.ccw:
+            return (a1 - a0) % TWO_PI
+        return -((a0 - a1) % TWO_PI)
+
+    def point_at(self, t: float) -> Pt2:
+        """Point at parameter t in [0, 1] along the segment."""
+        if self.center is None:
+            return (self.start[0] + (self.end[0] - self.start[0]) * t,
+                    self.start[1] + (self.end[1] - self.start[1]) * t)
+        c, r = self.center, self.radius
+        a = math.atan2(self.start[1] - c[1], self.start[0] - c[0]) + self.sweep * t
+        return (c[0] + r * math.cos(a), c[1] + r * math.sin(a))
+
+    def reversed(self) -> "Seg":
+        return Seg(self.end, self.start, self.center, not self.ccw)
+
+    def polyline(self, sagitta: float = 1e-5, max_pieces: int = 512) -> list[Pt2]:
+        """Points from start up to (not including) end, chordal error <= sagitta."""
+        if self.center is None:
+            return [self.start]
+        r, sweep = self.radius, abs(self.sweep)
+        step = 2.0 * math.acos(max(-1.0, 1.0 - sagitta / r)) if sagitta < r else math.pi / 2
+        n = max(2, min(max_pieces, math.ceil(sweep / max(step, 1e-9))))
+        return [self.start] + [self.point_at(i / n) for i in range(1, n)]
+
+
+@dataclass(frozen=True)
+class PathLoop:
+    """Closed boundary of lines and arcs, counter-clockwise when used as outer loop."""
+
+    segments: tuple[Seg, ...]
+
+    @property
+    def signed_area(self) -> float:
+        s = 0.0
+        for seg in self.segments:
+            (x1, y1), (x2, y2) = seg.start, seg.end
+            s += (x1 * y2 - x2 * y1) / 2.0
+            if seg.is_arc:          # add the circular segment between chord and arc
+                theta = seg.sweep
+                s += seg.radius ** 2 / 2.0 * (theta - math.sin(theta))
+        return s
+
+    @property
+    def area(self) -> float:
+        return abs(self.signed_area)
+
+    def reversed(self) -> "PathLoop":
+        return PathLoop(tuple(seg.reversed() for seg in reversed(self.segments)))
+
+    def polyline(self) -> list[Pt2]:
+        pts: list[Pt2] = []
+        for seg in self.segments:
+            pts += seg.polyline()
+        return pts
+
+
+Loop = PolyLoop | CircleLoop | PathLoop
 
 
 @dataclass(frozen=True)
