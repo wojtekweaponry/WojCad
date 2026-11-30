@@ -107,6 +107,20 @@ piece attached to it. Arcs are centre/start/end, counter-clockwise; moves keep
 the end on the circle. Profiles become `PolyLoop` (lines only), `PathLoop`
 (lines and arcs, exact area including circular segments) or `CircleLoop`.
 
+**Picks become rules.** A face or edge clicked in the viewport is turned by
+the kernel into a geometric rule (plane normal + coordinate + bounding box, or
+cylinder radius + box) that selects exactly that item; dropping the box gives
+the "related faces" widening. Features store rules, not topology indices, so
+they replay after upstream edits without a topological-naming system. If a
+rule no longer matches, the feature fails visibly instead of picking the
+wrong face.
+
+**AI and scripting.** `forgecad.ai.catalog` exports every registered command
+as a JSON-Schema tool definition; `tools/run_commands.py` executes JSON
+command lists. Both use `Session.execute_dict`, so scripted and AI edits get
+the same validation, logging and undo as the GUI. The `forgecad.ai` package
+can be deleted without affecting anything else.
+
 ## Adding a feature type
 
 1. Subclass `Feature` in `features/`, set `type_name`, implement

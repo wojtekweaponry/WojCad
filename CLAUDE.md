@@ -51,6 +51,7 @@ python -m pytest -q tests/test_occt_kernel.py   # real-kernel tests only
 python scripts/verify_milestone1.py out     # headless end-to-end on OCCT
 python -m forgecad                          # the application
 python -m forgecad.tools.batch_export SRC OUT --format step
+python -m forgecad.tools.run_commands script.json out.fcad   # JSON command scripts
 ```
 
 ## Adding a modeling feature

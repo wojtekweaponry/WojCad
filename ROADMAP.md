@@ -42,6 +42,20 @@ IntelliSketch-style), planegcs as an alternative solver if needed.
   NumPy) or bind FreeCAD's planegcs (LGPL, C++). SolveSpace's solver is GPL
   and would force the whole application to be GPL, so it is excluded.
 
+## Status after 0.4.0
+Done since 0.3.0: viewport picking -> selection actions, sketch on face
+(X/Y/Z-facing), push/pull, remove faces, shell, draft, loft, sweep,
+extrude two-sided/through-all, slot, corner fillet, midpoint/symmetric,
+measure, materials, STL and native import, named STEP, AI command catalogue.
+Next, in order:
+1. Verify the viewport and picking on Windows; fix whatever the screen shows.
+2. Live drag handles for push/pull and fillets (type a value mid-drag).
+3. Move/rotate faces with neighbours following; live rules (coplanar,
+   concentric, symmetric) building on face rules.
+4. Sketch in place in 3D; sketch on sloped faces; projected edges.
+5. Units UI (inch), multiple documents, STEP colours.
+6. AI assistant module using forgecad.ai.catalog (optional, can be disabled).
+
 ## M4/M5 status after 0.3.0
 Done: pocket/cut, Booleans, revolve, revolved cut, hole (metric), fillet and
 chamfer by edge rule, linear/circular pattern, mirror, offset sketch planes.

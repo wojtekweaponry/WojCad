@@ -7,6 +7,42 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## 0.4.0 - 2026-11-30
+
+All items pass on CI (Windows and Linux, real OCCT 7.9 and Qt 6), 264 tests,
+nothing skipped; real-kernel tests check exact volumes where geometry allows.
+The 3D picking itself (mouse clicks in the viewport) needs a real screen and
+is not covered by CI; the actions it drives are.
+
+### Added
+- **Direct editing**: push/pull flat faces; remove faces (delete holes,
+  bosses, fillets on any solid, including imported ones); shell; draft.
+- **Face rules** ("related faces" as data): flat faces by normal/coordinate,
+  cylinders by radius/axis, optional box, and {"any": [...]} for several.
+- **Click to select in the 3D view**: hover highlight, faces/edges filter,
+  Shift to add; Selection menu acts on the picks (push/pull, remove, fillet,
+  chamfer, shell, draft, sketch on face, measure). Picks become exact rules,
+  so edits replay without topological naming. "Include related faces" widens
+  picks to the same plane or radius.
+- **Loft** between sketches (smooth or ruled) and **sweep** along a line/arc
+  path, as new body / add / cut.
+- **Extrude** second-side distance and **through all**.
+- **Sketch**: slot tool, corner fillets, midpoint and symmetric constraints.
+- **Measure** picked items (area, length, radius, distance, angle).
+- **Materials** with nominal densities; mass shown for bodies.
+- **STL import** (mesh to solid, planar faces merged) and **native CAD
+  import** (Solid Edge, SolidWorks, Inventor, CATIA, Fusion, Rhino, ...)
+  through the external open-source converter cadmpeg when installed.
+- **STEP export keeps body names** (checked in the read-back).
+- **AI interface**: JSON-Schema catalogue of all commands
+  (`forgecad.ai.catalog`) and `python -m forgecad.tools.run_commands` to build
+  parts from JSON command scripts.
+- Closed-source licence and third-party policy (LICENSE, docs/THIRD_PARTY.md);
+  clean-room direct-modeling design input (docs/design/).
+
+### Fixed
+- Test double now clips Boolean tools to the target (through-all cuts).
+
 ## 0.3.0 - 2026-11-29
 
 All items below pass on CI (Windows and Linux, real OCCT 7.9 and Qt 6),
