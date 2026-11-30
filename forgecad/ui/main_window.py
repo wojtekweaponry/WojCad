@@ -16,7 +16,7 @@ from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLin
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
                                         CreateBoolean, CreateFillet, CreateHole, CreatePattern,
-                                        CreatePushPull, CreateRemoveFaces, CreateShell,
+                                        CreatePushPull, CreateRemoveFaces, CreateShell, SetMaterial,
                                         CreateRevolve,
                                         MoveSketchPoint,
                                         RemoveSketchEntities, SetCircleRadius, SetConstruction,
@@ -201,6 +201,7 @@ class MainWindow(QMainWindow):
         self.act_sel_shell = a("&Shell, Leaving Selected Faces Open...", self.shell_selection)
         self.act_sel_sketch = a("S&ketch on Selected Face", self.sketch_on_selection, "Shift+S")
         self.act_clear_sel = a("&Clear Selection", self.viewport.clear_selection, "Esc")
+        self.act_measure = a("&Measure Selection", self.measure_selection, "M")
         select_menu.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both])
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
@@ -208,7 +209,7 @@ class MainWindow(QMainWindow):
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_sketch])
         select_menu.addSeparator()
-        select_menu.addAction(self.act_clear_sel)
+        select_menu.addActions([self.act_measure, self.act_clear_sel])
 
         constrain_menu = mb.addMenu("&Constrain")
         self._constraint_actions = [
@@ -253,6 +254,8 @@ class MainWindow(QMainWindow):
         model_menu.addAction(self.act_boolean)
         model_menu.addSeparator()
         model_menu.addActions([self.act_pushpull, self.act_remove])
+        model_menu.addSeparator()
+        model_menu.addAction(a("Material...", self.choose_material))
 
         view_menu = mb.addMenu("&View")
         self._view_actions = []
@@ -387,6 +390,8 @@ class MainWindow(QMainWindow):
         else:
             self.canvas.set_sketch(None)
             self.constraints.show_sketch(None, None)
+        from forgecad.core.materials import DEFAULT_MATERIAL
+        self.props.material = doc.properties.get("material", DEFAULT_MATERIAL)
         self.tree.populate(doc)
         self.props.show_feature(doc.find(self.tree.selected_id()))
         self.viewport.show_document(doc)
@@ -766,6 +771,33 @@ class MainWindow(QMainWindow):
     def _value(self, title: str, label: str, value: float, low: float = -1e6) -> float | None:
         number, ok = QInputDialog.getDouble(self, title, label, value, low, 1e6, 4)
         return number if ok else None
+
+    def measure_selection(self) -> None:
+        items = [sub for _fid, sub in self._picked]
+        if not items:
+            self._say("Select one or two faces or edges to measure.")
+            return
+        result = self._run(lambda: self.kernel.measure(items))
+        if result is None:
+            return
+        units = {"area": "mm\u00b2", "length": "mm", "radius": "mm", "distance": "mm", "angle_deg": "\u00b0"}
+        parts = []
+        for key, value in result.items():
+            if isinstance(value, tuple):
+                parts.append(f"{key}: ({', '.join(f'{v:.4f}' for v in value)})")
+            else:
+                unit = next((u for k, u in units.items() if key.startswith(k)), "")
+                parts.append(f"{key.replace('_', ' ')}: {value:.4f} {unit}".strip())
+        self._say("Measure - " + "; ".join(parts))
+
+    def choose_material(self) -> None:
+        from forgecad.core.materials import DEFAULT_MATERIAL, MATERIALS
+        names = list(MATERIALS)
+        current = self.session.document.properties.get("material", DEFAULT_MATERIAL)
+        name, ok = QInputDialog.getItem(self, "Material", "Material (for mass):", names,
+                                        names.index(current) if current in names else 0, False)
+        if ok:
+            self._run(lambda: self.session.execute(SetMaterial(name)))
 
     def pushpull_selection(self) -> None:
         picked = self._picked_rules("face")

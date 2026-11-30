@@ -550,3 +550,33 @@ def test_picked_face_and_edge_become_exact_rules(occt_kernel):
     assert kind == "edge"
     shape, count = occt_kernel.fillet(body, edge_rule, 0.5)
     assert count >= 1 and occt_kernel.check(shape) == []
+
+
+def test_through_all_cut_from_mid_plane(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sid = _run(s, command="create_sketch", offset=5)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=10, y1=10, x2=20, y2=20)
+    cut = _run(s, command="create_extrude", sketch_id=sid, distance=1, operation="cut",
+               target=base, through_all=True)["feature_id"]
+    f = s.document.find(cut)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - 100 * 10, rel=1e-9)
+
+
+def test_measure_faces_edges_distance(occt_kernel):
+    shape = occt_kernel.extrude(STANDARD_PLANES["XY"], [Region(RECT, (HOLE,))], 0.0, 10.0)
+    faces = occt_kernel.subshapes(shape, "face")
+    planes = []
+    for f in faces:
+        m = occt_kernel.measure([f])
+        if "radius_1" in m:
+            assert m["radius_1"] == pytest.approx(5.0)
+        else:
+            planes.append((f, m))
+    tops = [f for f, m in planes if abs(m["area_1"] - (1200 - math.pi * 25)) < 1e-6]
+    assert len(tops) == 2                                  # top and bottom faces
+    both = occt_kernel.measure(tops)
+    assert both["distance"] == pytest.approx(10.0) and both["angle_deg"] == pytest.approx(0.0, abs=1e-9)
+    edge = occt_kernel.subshapes(shape, "edge")[0]
+    assert occt_kernel.measure([edge])["length_1"] > 0

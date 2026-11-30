@@ -164,3 +164,23 @@ def test_feature_history_saves_and_reloads(fake_kernel, tmp_path):
     again = Session.open(path, fake_kernel)
     assert again.load_warnings == [] and again.report.ok
     assert [b.id for b in again.document.bodies()] == [b.id for b in s.document.bodies()]
+
+
+def test_through_all_cut_and_two_sided(fake_kernel):
+    s = Session(fake_kernel)
+    base = box(s)
+    sid = run(s, command="create_sketch", offset=5)["feature_id"]          # mid-height sketch
+    run(s, command="sketch_add_rectangle", sketch_id=sid, x1=10, y1=10, x2=20, y2=20)
+    cut = run(s, command="create_extrude", sketch_id=sid, distance=1, operation="cut",
+              target=base, through_all=True)["feature_id"]
+    f = s.document.find(cut)
+    assert f.status is FeatureStatus.OK
+    s2 = Session(fake_kernel)
+    sk = run(s2, command="create_sketch")["feature_id"]
+    run(s2, command="sketch_add_rectangle", sketch_id=sk, x1=0, y1=0, x2=10, y2=10)
+    e = run(s2, command="create_extrude", sketch_id=sk, distance=5, distance2=3)["feature_id"]
+    assert s2.document.find(e).signature.bbox[2::3] == pytest.approx((-3, 5))
+    with pytest.raises(CommandError):
+        run(s2, command="create_extrude", sketch_id=sk, distance=5, through_all=True)   # needs a target
+    with pytest.raises(CommandError):
+        run(s2, command="create_extrude", sketch_id=sk, distance=5, distance2=2, symmetric=True)

@@ -97,6 +97,8 @@ class ExtrudeFeature(Feature):
         self.distance = 10.0
         self.reversed = False
         self.symmetric = False
+        self.distance2 = 0.0          # second side, opposite direction (0 = one-sided)
+        self.through_all = False      # cut/add through the whole target body
         self.operation = "new"
         self.target = ""
 
@@ -108,8 +110,10 @@ class ExtrudeFeature(Feature):
 
     def param_specs(self) -> list[ParamSpec]:
         return [ParamSpec("distance", "Distance (mm)", "length", MIN_EXTRUDE),
+                ParamSpec("distance2", "Second side distance (mm, 0 = none)", "length", 0.0),
                 ParamSpec("reversed", "Reverse direction", "bool"),
-                ParamSpec("symmetric", "Symmetric about sketch plane", "bool")]
+                ParamSpec("symmetric", "Symmetric about sketch plane", "bool"),
+                ParamSpec("through_all", "Through all (cut / add)", "bool")]
 
     def set_params(self, params: dict[str, Any]) -> None:
         merged = {**self.params_to_dict(), **params}
@@ -120,25 +124,44 @@ class ExtrudeFeature(Feature):
         if distance < MIN_EXTRUDE:
             raise FeatureError("The extrusion distance must be greater than zero.")
         rev, sym = require_bool(merged, "reversed"), require_bool(merged, "symmetric")
+        distance2 = require_number({"distance2": merged.get("distance2", 0.0)}, "distance2")
+        through = require_bool(merged, "through_all")
+        if distance2 < 0:
+            raise FeatureError("The second side distance cannot be negative.")
+        if distance2 and sym:
+            raise FeatureError("Use either symmetric or a second side distance, not both.")
         operation, target = _check_operation(merged)
+        if through and operation == "new":
+            raise FeatureError("Through all needs a target body (add or cut).")
         self.sketch_id, self.distance, self.reversed, self.symmetric = sketch_id, distance, rev, sym
+        self.distance2, self.through_all = distance2, through
         self.operation, self.target = operation, target
 
     def params_to_dict(self) -> dict[str, Any]:
         return {"sketch": self.sketch_id, "distance": self.distance,
                 "reversed": self.reversed, "symmetric": self.symmetric,
+                "distance2": self.distance2, "through_all": self.through_all,
                 "operation": self.operation, "target": self.target}
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         source = _sketch_source(ctx, self.sketch_id, "extruded")
         regions = extract_regions(source.sketch)
-        if self.symmetric:
-            start = -self.distance / 2.0
+        distance, distance2, symmetric = self.distance, self.distance2, self.symmetric
+        if self.through_all:
+            body = _body(ctx, self.target)
+            b = body.signature.bbox if body.signature else (0.0,) * 6
+            span = ((b[3] - b[0]) ** 2 + (b[4] - b[1]) ** 2 + (b[5] - b[2]) ** 2) ** 0.5
+            # Long enough from the sketch plane to clear the body on both sides.
+            o = source.plane().origin
+            reach = span + max(abs(o[i % 3] - b[i]) for i in range(6)) + 1.0
+            distance, distance2, symmetric = reach, reach, False
+        if symmetric:
+            start, length = -distance / 2.0, distance
         elif self.reversed:
-            start = -self.distance
+            start, length = -distance, distance + distance2
         else:
-            start = 0.0
-        tool = ctx.kernel.extrude(source.plane(), regions, start, self.distance)
+            start, length = -distance2, distance + distance2
+        tool = ctx.kernel.extrude(source.plane(), regions, start, length)
         return _apply_operation(ctx, self, tool)
 
 

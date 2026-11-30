@@ -112,6 +112,18 @@ class FakeKernel(GeometryKernel):
         if operation == "union":
             merged = self.compound([target, *tools]).native
             return Shape({**merged, "solids": 1})
+        def inside(tool):
+            """Tool volume inside the target, assuming a uniform cross-section along its
+            longest overhang (exact for prisms and cylinders cutting straight through)."""
+            t = tool.native
+            tb, ab = t["bbox"], a["bbox"]
+            ov = [max(0.0, min(tb[i + 3], ab[i + 3]) - max(tb[i], ab[i])) for i in range(3)]
+            tv = [tb[i + 3] - tb[i] for i in range(3)]
+            frac = 1.0
+            for o, length in zip(ov, tv):
+                frac *= (o / length) if length > 0 else 1.0
+            return t["volume"] * frac
+        vols = [inside(t) for t in tools]
         if operation == "subtract":
             v = a["volume"] - sum(vols)
             if v <= 1e-9:
@@ -190,6 +202,9 @@ class FakeKernel(GeometryKernel):
         bbox = [min(c[i] for c in corners) for i in range(3)] + [max(c[i] for c in corners) for i in range(3)]
         return Shape({"volume": h / 3 * (a1 + a2 + math.sqrt(a1 * a2)), "area": 0.0, "bbox": bbox,
                       "solids": 1, "faces": 6})
+
+    def measure(self, items):
+        return {"items": len(items)}
 
     def subshapes(self, shape, kind):
         return []

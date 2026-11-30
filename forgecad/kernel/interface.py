@@ -225,6 +225,11 @@ class GeometryKernel(ABC):
         selector picks exactly that item and can be widened (drop "within")."""
 
     @abstractmethod
+    def measure(self, items: Sequence[Shape]) -> dict:
+        """Facts about picked items: one face (area, radius/normal), one edge (length,
+        radius), or two items (minimum distance, angle between flat faces/lines)."""
+
+    @abstractmethod
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
         "mirror" {plane: XY/XZ/YZ}, all about the origin."""

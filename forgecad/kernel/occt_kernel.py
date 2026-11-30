@@ -23,6 +23,7 @@ from OCP.ShapeFix import ShapeFix_Shape
 from OCP.TopExp import TopExp_Explorer
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
 from OCP.BRepGProp import BRepGProp
@@ -417,6 +418,45 @@ class OcctKernel(GeometryKernel):
         if native.ShapeType() == ta.TopAbs_EDGE:
             return "edge", {"select": "all", "within": within}
         raise KernelError("Pick a face or an edge.")
+
+    def measure(self, items) -> dict:
+        if not items or len(items) > 2:
+            raise KernelError("Measure one or two items.")
+        out: dict = {}
+        dirs = []
+        for n, item in enumerate(items, 1):
+            native = item.native
+            props = GProp_GProps()
+            if native.ShapeType() == ta.TopAbs_FACE:
+                BRepGProp.SurfaceProperties_s(native, props)
+                out[f"area_{n}"] = props.Mass()
+                surf = BRepAdaptor_Surface(TopoDS.Face_s(native))
+                if surf.GetType() == GeomAbs_Plane:
+                    d = surf.Plane().Axis().Direction()
+                    dirs.append((d.X(), d.Y(), d.Z()))
+                elif surf.GetType() == GeomAbs_Cylinder:
+                    out[f"radius_{n}"] = surf.Cylinder().Radius()
+            elif native.ShapeType() == ta.TopAbs_EDGE:
+                BRepGProp.LinearProperties_s(native, props)
+                out[f"length_{n}"] = props.Mass()
+                curve = BRepAdaptor_Curve(TopoDS.Edge_s(native))
+                if curve.GetType() == GeomAbs_Circle:
+                    out[f"radius_{n}"] = curve.Circle().Radius()
+                elif curve.GetType() == GeomAbs_Line:
+                    d = curve.Line().Direction()
+                    dirs.append((d.X(), d.Y(), d.Z()))
+            elif native.ShapeType() == ta.TopAbs_VERTEX:
+                p = BRep_Tool.Pnt_s(TopoDS.Vertex_s(native))
+                out[f"point_{n}"] = (p.X(), p.Y(), p.Z())
+        if len(items) == 2:
+            dist = BRepExtrema_DistShapeShape(items[0].native, items[1].native)
+            dist.Perform()
+            if dist.IsDone():
+                out["distance"] = dist.Value()
+            if len(dirs) == 2:
+                dot = abs(sum(a * b for a, b in zip(*dirs)))
+                out["angle_deg"] = math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+        return out
 
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         trsf = gp_Trsf()

@@ -262,6 +262,8 @@ class CreateExtrude(Command):
     symmetric: bool = False
     operation: str = "new"
     target: str = ""
+    distance2: float = 0.0
+    through_all: bool = False
 
     def validate(self, document) -> None:
         _sketch(document, self.sketch_id)
@@ -273,6 +275,7 @@ class CreateExtrude(Command):
             "extrude", document.new_feature_id(), document.unique_name(base),
             {"sketch": self.sketch_id, "distance": self.distance,
              "reversed": self.reversed, "symmetric": self.symmetric,
+             "distance2": self.distance2, "through_all": bool(self.through_all),
              "operation": self.operation, "target": self.target if self.operation != "new" else ""})
         document.add_feature(feature)
         return {"feature_id": feature.id}
