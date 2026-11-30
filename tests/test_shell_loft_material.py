@@ -58,3 +58,29 @@ def test_materials_and_mass(fake_kernel):
     assert "material" not in s.document.properties
     with pytest.raises(CommandError):
         run(s, command="set_material", material="Unobtainium")
+
+
+def test_draft_side_walls(fake_kernel):
+    import math
+    s = Session(fake_kernel)
+    base = box(s)
+    walls = {"any": [{"select": "plane", "normal": "X"}, {"select": "plane", "normal": "Y"}]}
+    did = run(s, command="create_draft", target=base, faces=walls, angle=5, pull="Z", neutral=0)["feature_id"]
+    d = 10 * math.tan(math.radians(5))
+    assert s.document.find(did).signature.volume == pytest.approx(
+        10 / 6 * (1200 + (40 - 2 * d) * (30 - 2 * d) + 4 * (40 - d) * (30 - d)))
+    for bad in ({"angle": 0}, {"angle": 60}, {"pull": "W"}):
+        with pytest.raises(CommandError):
+            run(s, command="create_draft", **{"target": did, "faces": walls, "angle": 5, "pull": "Z", **bad})
+
+
+def test_step_export_keeps_body_names(fake_kernel, tmp_path):
+    s = Session(fake_kernel)
+    box(s)
+    other = run(s, command="create_sketch", offset=50)["feature_id"]
+    run(s, command="sketch_add_circle", sketch_id=other, cx=0, cy=0, radius=5)
+    run(s, command="create_extrude", sketch_id=other, distance=5)
+    report = s.export(str(tmp_path / "two.step"))
+    assert report.ok and "body names kept" in report.summary()
+    text = (tmp_path / "two.step").read_text()
+    assert "'Extrude1'" in text and "'Extrude2'" in text

@@ -45,13 +45,18 @@ def prepare_export(kernel: GeometryKernel, shapes: Sequence[Shape]) -> Shape:
     return shape
 
 
-def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit: str = "mm") -> ExportReport:
-    """Write shapes to a STEP file, then reopen the file and verify it."""
+def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit: str = "mm",
+                names: Sequence[str] | None = None) -> ExportReport:
+    """Write shapes to a STEP file, then reopen the file and verify it.
+    With `names`, each body keeps its name in the file."""
     validate_unit(unit)
     shape = prepare_export(kernel, shapes)
     report = ExportReport(path=path, fmt="STEP", unit=unit, model=kernel.signature(shape))
     try:
-        kernel.export_step(shape, path, unit)
+        if names:
+            kernel.export_step_named(list(zip(names, shapes)), path, unit)
+        else:
+            kernel.export_step(shape, path, unit)
     except KernelError as exc:
         raise ExchangeError(str(exc)) from exc
 
@@ -74,7 +79,17 @@ def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit
     mismatches, notes = compare_signatures(report.model, report.reimported, rel_tol=1e-6, len_tol=1e-4)
     report.problems += mismatches
     report.warnings += notes
+    if names:
+        with open(path, "r", encoding="latin-1") as fh:
+            text = fh.read()
+        missing = [n for n in names if f"'{_step_escape(n)}'" not in text]
+        if missing:
+            report.warnings.append("Body names not found in the file: " + ", ".join(missing) + ".")
     report.verified = True
     report.facts = (f"{report.reimported.solids} solid(s), volume {report.reimported.volume:.3f} mm^3, "
-                    f"units {unit}.")
+                    f"units {unit}" + (", body names kept." if names else "."))
     return report
+
+
+def _step_escape(name: str) -> str:
+    return name.replace("'", "''")

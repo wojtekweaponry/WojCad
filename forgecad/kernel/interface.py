@@ -230,6 +230,15 @@ class GeometryKernel(ABC):
         radius), or two items (minimum distance, angle between flat faces/lines)."""
 
     @abstractmethod
+    def draft(self, shape: Shape, faces: dict, angle_deg: float, pull: str, neutral: float) -> tuple[Shape, int]:
+        """Tilt the selected faces by angle_deg about a neutral plane (pull axis X/Y/Z at
+        coordinate `neutral`). Positive angles make the part narrower along +pull."""
+
+    @abstractmethod
+    def export_step_named(self, parts: Sequence[tuple[str, Shape]], path: str, unit: str) -> None:
+        """STEP export keeping each body's name (XDE)."""
+
+    @abstractmethod
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
         "mirror" {plane: XY/XZ/YZ}, all about the origin."""

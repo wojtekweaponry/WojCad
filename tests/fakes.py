@@ -203,6 +203,28 @@ class FakeKernel(GeometryKernel):
         return Shape({"volume": h / 3 * (a1 + a2 + math.sqrt(a1 * a2)), "area": 0.0, "bbox": bbox,
                       "solids": 1, "faces": 6})
 
+    def draft(self, shape, faces, angle_deg, pull, neutral):
+        """Stand-in: all four side walls of a box drafted, neutral plane at the bottom."""
+        from forgecad.kernel.interface import check_face_selector
+        check_face_selector(faces)
+        if not 0 < abs(angle_deg) < 45:
+            raise KernelError("The draft angle must be between 0 and 45 degrees.")
+        n = dict(shape.native)
+        x0, y0, z0, x1, y1, z1 = n["bbox"]
+        h, d = z1 - z0, (z1 - z0) * math.tan(math.radians(angle_deg))
+        a, b = x1 - x0, y1 - y0
+        top = (a - 2 * d) * (b - 2 * d)
+        mid = (a - d) * (b - d)
+        n["volume"] = h / 6 * (a * b + top + 4 * mid)
+        return Shape(n), 4
+
+    def export_step_named(self, parts, path, unit):
+        merged = self.compound([s for _n, s in parts])
+        self.export_step(merged, path, unit)
+        with open(path, "a", encoding="ascii") as fh:
+            for name, _s in parts:
+                fh.write(f"#1=PRODUCT('{name}','{name}','',(#2));\n")
+
     def measure(self, items):
         return {"items": len(items)}
 

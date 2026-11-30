@@ -100,7 +100,8 @@ class Session:
         shapes = [f.result for f in bodies]
         unit = unit or self.document.units
         if fmt == "step":
-            report = export_step(self.kernel, shapes, path, unit)
+            names = [f.name for f in bodies] if all(n.isascii() for n in (f.name for f in bodies)) else None
+            report = export_step(self.kernel, shapes, path, unit, names)
         elif fmt == "iges":
             report = export_iges(self.kernel, shapes, path, unit)
         elif fmt == "stl":

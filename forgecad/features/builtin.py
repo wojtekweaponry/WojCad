@@ -766,3 +766,52 @@ class LoftFeature(Feature):
             sections.append((src.plane(), regions[0].outer))
         tool = ctx.kernel.loft(sections, self.ruled)
         return _apply_operation(ctx, self, tool)
+
+
+@register_feature
+class DraftFeature(Feature):
+    """Tilt faces (face rule) by an angle about a neutral plane, e.g. for moulding or casting."""
+
+    type_name = "draft"
+    display_type = "Draft"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.faces: dict = {"select": "plane", "normal": "X"}
+        self.angle = 3.0
+        self.pull = "Z"
+        self.neutral = 0.0
+        self.face_count = 0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("angle", "Angle (degrees, + narrows along pull)", "angle", -44.0, 44.0),
+                ParamSpec("neutral", "Neutral plane coordinate (mm)", "length")]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("A draft needs a target body.")
+        angle = require_number(merged, "angle")
+        if not 0 < abs(angle) < 45:
+            raise FeatureError("The draft angle must be between 0 and 45 degrees.")
+        if merged.get("pull") not in ("X", "Y", "Z"):
+            raise FeatureError("The pull direction must be X, Y or Z.")
+        self.target, self.faces, self.angle = merged["target"], _check_faces(merged.get("faces")), angle
+        self.pull, self.neutral = merged["pull"], require_number(merged, "neutral")
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "faces": dict(self.faces), "angle": self.angle,
+                "pull": self.pull, "neutral": self.neutral}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.face_count = ctx.kernel.draft(_body(ctx, self.target).result, self.faces,
+                                                  self.angle, self.pull, self.neutral)
+        return shape

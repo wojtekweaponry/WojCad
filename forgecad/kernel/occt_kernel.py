@@ -43,7 +43,13 @@ from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Wr
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
-from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid, BRepOffsetAPI_ThruSections
+from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle, BRepOffsetAPI_MakeThickSolid, BRepOffsetAPI_ThruSections
+from OCP.STEPCAFControl import STEPCAFControl_Writer
+from OCP.TCollection import TCollection_ExtendedString
+from OCP.TDataStd import TDataStd_Name
+from OCP.TDocStd import TDocStd_Document
+from OCP.XCAFApp import XCAFApp_Application
+from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from forgecad.core.errors import KernelError
 from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_face_selector, face_matches, check_revolve_input, edge_matches,
@@ -457,6 +463,62 @@ class OcctKernel(GeometryKernel):
                 dot = abs(sum(a * b for a, b in zip(*dirs)))
                 out["angle_deg"] = math.degrees(math.acos(max(-1.0, min(1.0, dot))))
         return out
+
+    def draft(self, shape: Shape, faces: dict, angle_deg: float, pull: str, neutral: float) -> tuple[Shape, int]:
+        if not (isinstance(angle_deg, (int, float)) and 0 < abs(angle_deg) < 45):
+            raise KernelError("The draft angle must be between 0 and 45 degrees.")
+        if pull not in ("X", "Y", "Z"):
+            raise KernelError("The pull direction must be X, Y or Z.")
+        chosen = self._select_faces(shape, faces)
+        axis = {"X": gp_Dir(1, 0, 0), "Y": gp_Dir(0, 1, 0), "Z": gp_Dir(0, 0, 1)}[pull]
+        origin = [0.0, 0.0, 0.0]
+        origin["XYZ".index(pull)] = float(neutral)
+        plane = gp_Pln(gp_Pnt(*origin), axis)
+        v0 = self._volume(shape.native)
+
+        def attempt(angle):
+            maker = BRepOffsetAPI_DraftAngle(shape.native)
+            for face, _n in chosen:
+                maker.Add(face, axis, math.radians(angle), plane)
+                if not maker.AddDone():
+                    raise KernelError("A selected face cannot be drafted (is it parallel to the pull "
+                                      "direction?).")
+            maker.Build()
+            if not maker.IsDone():
+                raise KernelError("OCCT could not apply the draft.")
+            result = Shape(maker.Shape())
+            problems = self.check(result)
+            if problems:
+                raise KernelError("The draft produced invalid geometry: " + "; ".join(problems))
+            return result
+
+        result = attempt(angle_deg)
+        # Keep the documented sign convention whatever OCCT's face orientation implies:
+        # a positive angle must not make a part above the neutral plane wider.
+        v = self._volume(result.native)
+        if (angle_deg > 0 and v > v0 + 1e-9) or (angle_deg < 0 and v < v0 - 1e-9):
+            result = attempt(-angle_deg)
+        return result, len(chosen)
+
+    def export_step_named(self, parts, path: str, unit: str) -> None:
+        if unit not in _STEP_UNIT_CODE:
+            raise KernelError(f"STEP export does not support the unit '{unit}'.")
+        app = XCAFApp_Application.GetApplication_s()
+        doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+        app.InitDocument(doc)
+        tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+        for name, shape in parts:
+            label = tool.AddShape(shape.native, False)
+            TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
+        writer = STEPCAFControl_Writer()
+        writer.SetNameMode(True)
+        if not Interface_Static.SetIVal_s("write.step.unit", _STEP_UNIT_CODE[unit]):
+            raise KernelError("Could not set the STEP output unit.")
+        Interface_Static.SetCVal_s("write.step.schema", "AP214IS")
+        if not writer.Transfer(doc, STEPControl_AsIs):
+            raise KernelError("OCCT could not translate the bodies to STEP.")
+        if writer.Write(path) != IFSelect_RetDone:
+            raise KernelError(f"OCCT could not write the STEP file '{path}'.")
 
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         trsf = gp_Trsf()

@@ -17,7 +17,8 @@ from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLin
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
                                         CreateBoolean, CreateFillet, CreateHole, CreatePattern,
-                                        CreatePushPull, CreateRemoveFaces, CreateShell, SetMaterial,
+                                        CreateDraft, CreatePushPull, CreateRemoveFaces, CreateShell,
+                                        SetMaterial,
                                         CreateRevolve,
                                         MoveSketchPoint,
                                         RemoveSketchEntities, SetCircleRadius, SetConstruction,
@@ -205,6 +206,7 @@ class MainWindow(QMainWindow):
         self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
         self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
         self.act_sel_shell = a("&Shell, Leaving Selected Faces Open...", self.shell_selection)
+        self.act_sel_draft = a("&Draft Selected Faces...", self.draft_selection)
         self.act_sel_sketch = a("S&ketch on Selected Face", self.sketch_on_selection, "Shift+S")
         self.act_clear_sel = a("&Clear Selection", self.viewport.clear_selection, "Esc")
         self.act_measure = a("&Measure Selection", self.measure_selection, "M")
@@ -213,7 +215,7 @@ class MainWindow(QMainWindow):
         select_menu.addAction(self.act_related)
         select_menu.addSeparator()
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet,
-                                self.act_sel_chamfer, self.act_sel_shell, self.act_sel_sketch])
+                                self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch])
         select_menu.addSeparator()
         select_menu.addActions([self.act_measure, self.act_clear_sel])
 
@@ -413,7 +415,7 @@ class MainWindow(QMainWindow):
             act.setEnabled(in_sketch)
         for act in (*self._view_actions, self.act_fit, self.act_persp, self.act_grid, self.act_clear_sel,
                     self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet, self.act_sel_chamfer,
-                    self.act_sel_shell, self.act_sel_sketch):
+                    self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
@@ -852,6 +854,19 @@ class MainWindow(QMainWindow):
         thickness = self._value("Shell", "Wall thickness (mm):", 2.0, 0.001)
         if thickness:
             self._after_create(self._run(lambda: self.session.execute(CreateShell(picked[0], picked[1], thickness))))
+
+    def draft_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        angle = self._value("Draft", "Angle (degrees, + makes the part narrower going up +Z):", 3.0, -44.0)
+        if angle is None:
+            return
+        neutral = self._value("Draft", "Neutral plane Z (mm, where the faces keep their size):", 0.0)
+        if neutral is None:
+            return
+        self._after_create(self._run(lambda: self.session.execute(
+            CreateDraft(picked[0], picked[1], angle, "Z", neutral))))
 
     def sketch_on_selection(self) -> None:
         """Start a sketch on a picked flat face that faces X, Y or Z."""

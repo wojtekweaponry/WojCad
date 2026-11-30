@@ -580,3 +580,30 @@ def test_measure_faces_edges_distance(occt_kernel):
     assert both["distance"] == pytest.approx(10.0) and both["angle_deg"] == pytest.approx(0.0, abs=1e-9)
     edge = occt_kernel.subshapes(shape, "edge")[0]
     assert occt_kernel.measure([edge])["length_1"] > 0
+
+
+def test_draft_side_walls_exact(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    walls = {"any": [{"select": "plane", "normal": "X"}, {"select": "plane", "normal": "Y"}]}
+    did = _run(s, command="create_draft", target=base, faces=walls, angle=5.0, pull="Z", neutral=0.0)["feature_id"]
+    f = s.document.find(did)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.face_count == 4
+    d = 10 * math.tan(math.radians(5))
+    expected = 10 / 6 * (1200 + (40 - 2 * d) * (30 - 2 * d) + 4 * (40 - d) * (30 - d))
+    assert f.signature.volume == pytest.approx(expected, rel=1e-6)
+
+
+def test_named_step_export_two_bodies(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    _box(s)
+    other = _run(s, command="create_sketch", offset=50)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=other, cx=0, cy=0, radius=5)
+    _run(s, command="create_extrude", sketch_id=other, distance=5)
+    path = str(tmp_path / "named.step")
+    report = s.export(path)
+    assert report.ok, report.summary()
+    assert not any("names not found" in w for w in report.warnings), report.warnings
+    assert report.reimported.solids == 2
+    assert report.reimported.volume == pytest.approx(12000 + math.pi * 25 * 5, rel=1e-6)

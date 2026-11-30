@@ -581,6 +581,31 @@ class CreateLoft(Command):
 
 @register_command
 @dataclass
+class CreateDraft(Command):
+    """Draft faces (face rule) by `angle` degrees about the plane pull = neutral."""
+
+    name = "create_draft"
+    label = "Draft"
+    target: str = ""
+    faces: dict = field(default_factory=lambda: {"select": "plane", "normal": "X"})
+    angle: float = 3.0
+    pull: str = "Z"
+    neutral: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("draft", document.new_feature_id(), document.unique_name("Draft"),
+                                 {"target": self.target, "faces": self.faces, "angle": self.angle,
+                                  "pull": self.pull, "neutral": self.neutral})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class SetMaterial(Command):
     """Set the document material (used for mass)."""
 
