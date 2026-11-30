@@ -148,3 +148,31 @@ def test_constraints_through_the_window(app, fake_kernel, monkeypatch):
     assert "already determined" in win.messages.toPlainText()
     win.session.document.dirty = False
     win.close()
+
+
+def test_cut_revolve_boolean_dialogs(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddCircle, AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.ui.dialogs import BooleanDialog, ExtrudeDialog, RevolveDialog
+
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    hole = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddCircle(hole, 20.0, 15.0, 5.0))
+
+    monkeypatch.setattr(ExtrudeDialog, "exec", lambda self: 1)
+    monkeypatch.setattr(ExtrudeDialog, "value", lambda self: (10.0, False, False, "cut", base))
+    win.extrude(hole, operation="cut")
+    cut = win.session.document.bodies()[0]
+    assert cut.name.startswith("Cut") and cut.signature.volume < 12000
+
+    d = ExtrudeDialog("S", win, [(base, "Extrude1")], "cut")
+    assert d.value()[3:] == ("cut", base)
+    r = RevolveDialog("S", [("l1", "Line l1")], win, [], "new")
+    assert r.value()[0] == "Y" and r.value()[3] == "new"
+    b = BooleanDialog([("f1", "A"), ("f2", "B")], win)
+    b.tools.item(1).setSelected(True)
+    assert b.value() == ("union", "f1", ["f2"])
+    win.session.document.dirty = False
+    win.close()

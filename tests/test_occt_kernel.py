@@ -231,3 +231,103 @@ def test_slot_with_arcs_extrudes_exactly(occt_kernel):
     assert sig.volume == pytest.approx(expected, rel=1e-9) and sig.solids == 2
     wire = occt_kernel.wireframe(STANDARD_PLANES["XY"], sk.segments(), sk.circle_tuples(), sk.arc_tuples())
     assert occt_kernel.signature(wire).edges == len(sk.lines) + len(sk.arcs)
+
+
+# --- cut, revolve, Booleans on the real kernel --------------------------------
+def _run(s, **kw):
+    return s.execute_dict(kw)
+
+
+def _box(s, x0=0.0, y0=0.0, w=40.0, h=30.0, d=10.0, plane="XY"):
+    sid = _run(s, command="create_sketch", plane=plane)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=x0, y1=y0, x2=x0 + w, y2=y0 + h)
+    return _run(s, command="create_extrude", sketch_id=sid, distance=d)["feature_id"]
+
+
+def test_pocket_through_hole_matches_plate_with_hole(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sid = _run(s, command="create_sketch")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=20, cy=15, radius=5)
+    cut = _run(s, command="create_extrude", sketch_id=sid, distance=10, operation="cut", target=base)["feature_id"]
+    f = s.document.find(cut)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(PLATE_VOLUME, rel=1e-9)
+    assert (f.signature.solids, f.signature.faces) == (1, 7)
+    assert s.export(str(tmp_path / "pocket.step")).ok
+
+
+def test_blind_pocket_and_boss(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sid = _run(s, command="create_sketch")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=10, y1=10, x2=20, y2=20)
+    # The sketch plane is z=0, the plate's bottom face: this pocket goes 4 mm up from the bottom.
+    pocket = _run(s, command="create_extrude", sketch_id=sid, distance=4, operation="cut", target=base)["feature_id"]
+    assert s.document.find(pocket).signature.volume == pytest.approx(12000 - 400, rel=1e-9)
+    sid3 = _run(s, command="create_sketch")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid3, cx=35, cy=25, radius=3)
+    boss = _run(s, command="create_extrude", sketch_id=sid3, distance=15, operation="add", target=pocket)["feature_id"]
+    f = s.document.find(boss)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - 400 + math.pi * 9 * 5, rel=1e-9)  # 5 mm above the top
+    assert f.signature.solids == 1
+
+
+def test_revolve_washer_and_partial(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XZ")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=5, y1=0, x2=15, y2=20)
+    rid = _run(s, command="create_revolve", sketch_id=sid, axis="Y", angle=360)["feature_id"]
+    f = s.document.find(rid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(math.pi * (225 - 25) * 20, rel=1e-9)
+    assert f.signature.bbox == pytest.approx((-15, -15, 0, 15, 15, 20), abs=1e-6)
+    _run(s, command="set_feature_params", feature_id=rid, params={"angle": 120})
+    assert s.document.find(rid).signature.volume == pytest.approx(math.pi * 200 * 20 / 3, rel=1e-9)
+
+
+def test_revolve_profile_with_arc_and_construction_axis(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch")["feature_id"]
+    axis = _run(s, command="sketch_add_line", sketch_id=sid, x1=0, y1=-50, x2=0, y2=50,
+                auto_constrain=False)["entity_ids"][0]
+    _run(s, command="sketch_set_construction", sketch_id=sid, entity_ids=[axis])
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=20, cy=0, radius=5)
+    rid = _run(s, command="create_revolve", sketch_id=sid, axis=axis)["feature_id"]
+    f = s.document.find(rid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(math.pi * 25 * 2 * math.pi * 20, rel=1e-6)   # torus
+
+
+def test_revolved_cut(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s, x0=-20, y0=-20, w=40, h=40, d=10)
+    sid = _run(s, command="create_sketch", plane="XZ")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=0, y1=6, x2=5, y2=10)    # groove at top centre
+    cut = _run(s, command="create_revolve", sketch_id=sid, axis="Y", operation="cut", target=base)["feature_id"]
+    f = s.document.find(cut)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(16000 - math.pi * 25 * 4, rel=1e-9)
+
+
+@pytest.mark.parametrize("op, expected", [("union", 12000 + 1000 - 500), ("subtract", 12000 - 500),
+                                          ("intersect", 500)])
+def test_real_booleans_with_overlap(occt_kernel, op, expected):
+    s = Session(occt_kernel)
+    a = _box(s)                                       # 40 x 30 x 10
+    b = _box(s, x0=35, y0=5, w=10, h=10, d=10)        # overlaps a by 5 x 10 x 10 = 500 mm^3
+    bid = _run(s, command="create_boolean", operation=op, target=a, tools=[b])["feature_id"]
+    f = s.document.find(bid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(expected, rel=1e-9)
+    assert f.signature.solids == 1
+
+
+def test_disjoint_intersect_is_reported_not_returned(occt_kernel):
+    s = Session(occt_kernel)
+    a = _box(s)
+    b = _box(s, x0=100)
+    bid = _run(s, command="create_boolean", operation="intersect", target=a, tools=[b])["feature_id"]
+    f = s.document.find(bid)
+    assert f.status is FeatureStatus.FAILED and "no material" in f.message

@@ -61,8 +61,11 @@ def _near(b1, b2, tol: float) -> bool:
 # --- chaining lines and arcs into loops -----------------------------------
 def _edges(sketch: Sketch):
     """(edge id, start point id, end point id, arc centre or None) for every line and arc."""
-    out = [(lid, ln.p1, ln.p2, None) for lid, ln in sketch.lines.items()]
+    skip = sketch.construction
+    out = [(lid, ln.p1, ln.p2, None) for lid, ln in sketch.lines.items() if lid not in skip]
     for aid, arc in sketch.arcs.items():
+        if aid in skip:
+            continue
         c = sketch.points[arc.center]
         out.append((aid, arc.start, arc.end, (c.x, c.y)))
     return out
@@ -234,9 +237,13 @@ def extract_regions(sketch: Sketch) -> list[Region]:
     """Return the closed regions of a sketch, or raise ProfileError."""
     if sketch.is_empty():
         raise ProfileError("The sketch is empty. Add a closed shape before using it.")
+    if not sketch.has_profile_geometry():
+        raise ProfileError("The sketch has only construction geometry. Add a closed shape.")
 
     loops: list[tuple[Loop, tuple[str, ...]]] = list(_path_loops(sketch))
     for cid, c in sketch.circles.items():
+        if cid in sketch.construction:
+            continue
         centre = sketch.points[c.center]
         loops.append((CircleLoop(centre.x, centre.y, c.radius), (cid,)))
 

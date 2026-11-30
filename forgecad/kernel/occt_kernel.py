@@ -5,6 +5,7 @@ only other place OCP is imported, for display.)
 """
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 from importlib import metadata
@@ -25,9 +26,11 @@ from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.IGESControl import IGESControl_Controller, IGESControl_Reader, IGESControl_Writer
 from OCP.StlAPI import StlAPI_Writer
-from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.BRepTools import BRepTools
-from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCP.GC import GC_MakeArcOfCircle
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
@@ -38,7 +41,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape
 
 from forgecad.core.errors import KernelError
-from forgecad.kernel.interface import GeometryKernel
+from forgecad.kernel.interface import GeometryKernel, check_revolve_input, revolve_volume
 from forgecad.kernel.types import (CircleLoop, PathLoop, Plane, PolyLoop, Pt2, Region, Seg, Shape,
                                    ShapeDiagnosis, ShapeSignature)
 
@@ -153,6 +156,67 @@ class OcctKernel(GeometryKernel):
             raise KernelError(
                 f"Extrusion volume {volume:.6f} mm^3 does not match the expected "
                 f"{expected_volume:.6f} mm^3; refusing to return the solid.")
+        return shape
+
+    def revolve(self, plane: Plane, regions: Sequence[Region], axis_point: Pt2, axis_dir: Pt2,
+                angle_deg: float) -> Shape:
+        check_revolve_input(regions, axis_point, axis_dir, angle_deg)
+        n = math.hypot(*axis_dir)
+        d2 = (axis_dir[0] / n, axis_dir[1] / n)
+        o3 = plane.to_3d(*axis_point)
+        p3 = plane.to_3d(axis_point[0] + d2[0], axis_point[1] + d2[1])
+        axis = gp_Ax1(_pnt(o3), gp_Dir(p3[0] - o3[0], p3[1] - o3[1], p3[2] - o3[2]))
+        angle = math.radians(angle_deg)
+        solids = []
+        for region in regions:
+            maker = (BRepPrimAPI_MakeRevol(self._face(plane, region), axis) if angle_deg >= 360.0
+                     else BRepPrimAPI_MakeRevol(self._face(plane, region), axis, angle))
+            maker.Build()
+            if not maker.IsDone():
+                raise KernelError("OCCT could not revolve the profile.")
+            solids.append(maker.Shape())
+        shape = Shape(solids[0] if len(solids) == 1 else self._compound_native(solids))
+        problems = self.check(shape)
+        if problems:
+            raise KernelError("Revolve produced invalid geometry: " + "; ".join(problems))
+        expected = revolve_volume(regions, axis_point, d2, angle)
+        volume = self._volume(shape.native)
+        if abs(volume - expected) > 1e-4 * max(expected, 1.0):     # Pappus' theorem
+            raise KernelError(f"Revolve volume {volume:.6f} mm^3 does not match the expected "
+                              f"{expected:.6f} mm^3; refusing to return the solid.")
+        return shape
+
+    def boolean(self, operation: str, target: Shape, tools: Sequence[Shape]) -> Shape:
+        if operation not in ("union", "subtract", "intersect"):
+            raise KernelError(f"Unknown Boolean operation '{operation}'.")
+        if not tools:
+            raise KernelError("A Boolean operation needs at least one tool body.")
+        va = self._volume(target.native)
+        vt = [self._volume(t.native) for t in tools]
+        tool = tools[0].native if len(tools) == 1 else self._compound_native([t.native for t in tools])
+        cls = {"union": BRepAlgoAPI_Fuse, "subtract": BRepAlgoAPI_Cut, "intersect": BRepAlgoAPI_Common}[operation]
+        op = cls(target.native, tool)
+        op.Build()
+        if not op.IsDone() or op.HasErrors():
+            raise KernelError(f"OCCT could not compute the {operation}.")
+        native = op.Shape()
+        unify = ShapeUpgrade_UnifySameDomain(native, True, True, False)   # merge split faces
+        unify.Build()
+        native = unify.Shape()
+        shape = Shape(native)
+        problems = self.check(shape)
+        if problems:
+            raise KernelError(f"The {operation} produced invalid geometry: " + "; ".join(problems))
+        v = self._volume(native)
+        tol = 1e-6 * max(va, sum(vt), 1.0)
+        if self._count(native, ta.TopAbs_SOLID) == 0 or v <= tol:
+            raise KernelError(f"The {operation} leaves no material (the bodies may not overlap).")
+        bounds = {"union": (max([va, *vt]) - tol, va + sum(vt) + tol),
+                  "subtract": (va - sum(vt) - tol, va + tol),
+                  "intersect": (0.0, min([va, *vt]) + tol)}[operation]
+        if not bounds[0] <= v <= bounds[1]:
+            raise KernelError(f"The {operation} result volume {v:.6f} mm^3 is impossible for the "
+                              "input bodies; refusing to return it.")
         return shape
 
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],

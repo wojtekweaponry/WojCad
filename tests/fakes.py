@@ -76,6 +76,50 @@ class FakeKernel(GeometryKernel):
         return Shape({"volume": volume * self.volume_scale, "area": area, "bbox": bbox,
                       "solids": len(regions), "faces": faces})
 
+    def revolve(self, plane, regions, axis_point, axis_dir, angle_deg) -> Shape:
+        """Exact volume by Pappus; bounding box by rotating sampled boundary points."""
+        from forgecad.kernel.interface import check_revolve_input, revolve_volume
+        check_revolve_input(regions, axis_point, axis_dir, angle_deg)
+        n = math.hypot(*axis_dir)
+        d2 = (axis_dir[0] / n, axis_dir[1] / n)
+        o = plane.to_3d(*axis_point)
+        q = plane.to_3d(axis_point[0] + d2[0], axis_point[1] + d2[1])
+        k = [q[i] - o[i] for i in range(3)]
+        pts = []
+        steps = max(4, int(angle_deg))
+        for region in regions:
+            for u, v in region.boundary_points():
+                p = [a - b for a, b in zip(plane.to_3d(u, v), o)]
+                for i in range(steps + 1):
+                    t = math.radians(angle_deg) * i / steps
+                    c, s_ = math.cos(t), math.sin(t)
+                    kxp = [k[1] * p[2] - k[2] * p[1], k[2] * p[0] - k[0] * p[2], k[0] * p[1] - k[1] * p[0]]
+                    kdp = sum(a * b for a, b in zip(k, p))
+                    r = [p[j] * c + kxp[j] * s_ + k[j] * kdp * (1 - c) + o[j] for j in range(3)]
+                    pts.append(r)
+        bbox = [min(p[i] for p in pts) for i in range(3)] + [max(p[i] for p in pts) for i in range(3)]
+        volume = revolve_volume(regions, axis_point, d2, math.radians(angle_deg))
+        return Shape({"volume": volume, "area": 0.0, "bbox": bbox, "solids": len(regions),
+                      "faces": 3 * len(regions)})
+
+    def boolean(self, operation, target, tools) -> Shape:
+        """Analytic stand-in: union assumes disjoint bodies, subtract and intersect
+        assume the tools lie inside the target. Tests are built to match."""
+        if operation not in ("union", "subtract", "intersect"):
+            raise KernelError(f"Unknown Boolean operation '{operation}'.")
+        a = target.native
+        vols = [t.native["volume"] for t in tools]
+        if operation == "union":
+            merged = self.compound([target, *tools]).native
+            return Shape({**merged, "solids": 1})
+        if operation == "subtract":
+            v = a["volume"] - sum(vols)
+            if v <= 1e-9:
+                raise KernelError("The subtract leaves no material.")
+            return Shape({**a, "volume": v, "faces": a["faces"] + sum(t.native["faces"] for t in tools)})
+        smallest = min([target, *tools], key=lambda t: t.native["volume"]).native
+        return Shape(dict(smallest))
+
     def wireframe(self, plane, segments, circles, arcs=()):
         if not segments and not circles and not arcs:
             return None

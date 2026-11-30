@@ -281,6 +281,13 @@ class SketchCanvas(QWidget):
         return any(p in a.free_points for p in pts)
 
     def _pen(self, entity_id: str) -> QPen:
+        pen = self._base_pen(entity_id)
+        if self._sketch is not None and entity_id in self._sketch.construction:
+            pen.setStyle(Qt.PenStyle.DashDotLine)
+            pen.setWidthF(1.2)
+        return pen
+
+    def _base_pen(self, entity_id: str) -> QPen:
         if entity_id in self._selected:
             return QPen(QColor(230, 120, 0), 2.6)
         if entity_id in self._highlight:

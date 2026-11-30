@@ -68,6 +68,7 @@ class Sketch:
         self.arcs: dict[str, Arc] = {}
         self.circles: dict[str, Circle] = {}
         self.constraints: dict[str, Constraint] = {}
+        self.construction: set[str] = set()   # reference geometry, not part of profiles
         self._next = 1
 
     # --- construction -----------------------------------------------------
@@ -203,6 +204,17 @@ class Sketch:
             self.circles[circle_id].radius = old
             raise ProfileError("The constraints do not allow that size.")
 
+    def set_construction(self, entity_ids, construction: bool = True) -> None:
+        ids = list(entity_ids)
+        unknown = [e for e in ids if e not in self.lines and e not in self.arcs and e not in self.circles]
+        if unknown or not ids:
+            raise ProfileError("Select lines, arcs or circles to change. Not found: " + ", ".join(unknown)
+                               if unknown else "Select lines, arcs or circles to change.")
+        if construction:
+            self.construction |= set(ids)
+        else:
+            self.construction -= set(ids)
+
     # --- constraints ------------------------------------------------------
     def constraints_list(self) -> list[Constraint]:
         return list(self.constraints.values())
@@ -309,6 +321,7 @@ class Sketch:
         other = Sketch.from_dict(data)
         self.points, self.lines, self.arcs = other.points, other.lines, other.arcs
         self.circles, self.constraints, self._next = other.circles, other.constraints, other._next
+        self.construction = other.construction
 
     def analysis(self) -> cs.Analysis:
         return cs.analyze(self)
@@ -363,6 +376,7 @@ class Sketch:
         used |= {a.center for a in self.arcs.values()}
         for pid in [p for p in self.points if p not in used]:
             del self.points[pid]
+        self.construction &= set(self.lines) | set(self.arcs) | set(self.circles)
         alive = set(self.points) | set(self.lines) | set(self.arcs) | set(self.circles) | {ORIGIN}
         for cid in [c.id for c in self.constraints.values() if not set(c.refs) <= alive]:
             del self.constraints[cid]
@@ -371,6 +385,9 @@ class Sketch:
     # --- queries ----------------------------------------------------------
     def is_empty(self) -> bool:
         return not self.lines and not self.circles and not self.arcs
+
+    def has_profile_geometry(self) -> bool:
+        return bool((set(self.lines) | set(self.arcs) | set(self.circles)) - self.construction)
 
     def entity_ids(self) -> set[str]:
         return set(self.lines) | set(self.arcs) | set(self.circles) | set(self.constraints)
@@ -412,6 +429,7 @@ class Sketch:
             "arcs": [[a.id, a.center, a.start, a.end] for a in self.arcs.values()],
             "circles": [[c.id, c.center, c.radius] for c in self.circles.values()],
             "constraints": [c.to_list() for c in self.constraints.values()],
+            "construction": sorted(self.construction),
         }
 
     @classmethod
@@ -440,6 +458,8 @@ class Sketch:
                 if not set(c.refs) <= alive:
                     raise ProfileError(f"Constraint {c.id} refers to missing geometry.")
                 sk.constraints[c.id] = c
+            geometry = set(sk.lines) | set(sk.arcs) | set(sk.circles)
+            sk.construction = {str(e) for e in data.get("construction", []) if str(e) in geometry}
             sk._next = int(data.get("next_id", 1))
         except (TypeError, ValueError, IndexError) as exc:
             raise ProfileError(f"Sketch data is malformed: {exc}") from exc

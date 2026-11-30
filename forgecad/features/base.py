@@ -36,8 +36,10 @@ class ParamSpec:
 
     name: str
     label: str
-    kind: str                 # "length" | "bool"
+    kind: str                 # "length" | "angle" | "bool" | "choice"
     minimum: float | None = None
+    maximum: float | None = None
+    options: tuple[tuple[str, str], ...] = ()   # (value, label) for "choice"
 
 
 @dataclass
@@ -83,6 +85,11 @@ class Feature(ABC):
         """Validate and apply parameters atomically. Raise FeatureError if invalid."""
 
     def param_specs(self) -> list[ParamSpec]:
+        return []
+
+    def consumes(self) -> list[str]:
+        """Bodies this feature takes over (e.g. the body a cut is made in). Those
+        bodies are no longer shown or exported once this feature has a shape."""
         return []
 
     # --- persistence ------------------------------------------------------

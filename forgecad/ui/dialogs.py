@@ -67,18 +67,98 @@ class CircleDialog(_FormDialog):
         return self.cx.value(), self.cy.value(), self.d.value() / 2
 
 
-class ExtrudeDialog(_FormDialog):
-    def __init__(self, sketch_name: str, parent=None):
+class _OperationMixin:
+    """Operation (new / add / cut) and target body selectors."""
+
+    def _operation_rows(self, bodies, default: str = "new") -> None:
+        self.operation = QComboBox()
+        for value, label in (("new", "New body"), ("add", "Add to body"), ("cut", "Cut from body")):
+            self.operation.addItem(label, value)
+        self.target = QComboBox()
+        for body_id, body_name in bodies:
+            self.target.addItem(body_name, body_id)
+        self._form.addRow("Operation", self.operation)
+        self._form.addRow("Target body", self.target)
+        if not bodies:
+            self.operation.model().item(1).setEnabled(False)
+            self.operation.model().item(2).setEnabled(False)
+        index = self.operation.findData(default if bodies else "new")
+        self.operation.setCurrentIndex(max(index, 0))
+        self.operation.currentIndexChanged.connect(self._sync_target)
+        self._sync_target()
+
+    def _sync_target(self) -> None:
+        self.target.setEnabled(self.operation.currentData() != "new")
+
+    def operation_value(self) -> tuple[str, str]:
+        op = self.operation.currentData()
+        return op, (self.target.currentData() or "") if op != "new" else ""
+
+
+class ExtrudeDialog(_FormDialog, _OperationMixin):
+    def __init__(self, sketch_name: str, parent=None, bodies=(), default_operation: str = "new"):
         super().__init__(f"Extrude {sketch_name}", parent)
         self.distance = self._spin("Distance", 10.0, 0.0001)
         self.reverse = QCheckBox("Reverse direction")
         self.symmetric = QCheckBox("Symmetric about sketch plane")
         self._form.addRow(self.reverse)
         self._form.addRow(self.symmetric)
+        self._operation_rows(list(bodies), default_operation)
         self._finish()
 
-    def value(self) -> tuple[float, bool, bool]:
-        return self.distance.value(), self.reverse.isChecked(), self.symmetric.isChecked()
+    def value(self) -> tuple[float, bool, bool, str, str]:
+        return (self.distance.value(), self.reverse.isChecked(), self.symmetric.isChecked(),
+                *self.operation_value())
+
+
+class RevolveDialog(_FormDialog, _OperationMixin):
+    def __init__(self, sketch_name: str, lines, parent=None, bodies=(), default_operation: str = "new"):
+        super().__init__(f"Revolve {sketch_name}", parent)
+        self.axis = QComboBox()
+        self.axis.addItem("Sketch Y axis", "Y")
+        self.axis.addItem("Sketch X axis", "X")
+        for line_id, text in lines:
+            self.axis.addItem(text, line_id)
+        self._form.addRow("Axis", self.axis)
+        self.angle = QDoubleSpinBox()
+        self.angle.setDecimals(4)
+        self.angle.setRange(0.0001, 360.0)
+        self.angle.setValue(360.0)
+        self.angle.setSuffix(" \u00b0")
+        self._form.addRow("Angle", self.angle)
+        self.reverse = QCheckBox("Reverse direction")
+        self._form.addRow(self.reverse)
+        self._operation_rows(list(bodies), default_operation)
+        self._finish()
+
+    def value(self) -> tuple[str, float, bool, str, str]:
+        return (self.axis.currentData(), self.angle.value(), self.reverse.isChecked(), *self.operation_value())
+
+
+class BooleanDialog(_FormDialog):
+    def __init__(self, bodies, parent=None):
+        from PySide6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem
+        super().__init__("Boolean", parent)
+        self.operation = QComboBox()
+        for value, label in (("union", "Union (add)"), ("subtract", "Subtract"), ("intersect", "Intersect")):
+            self.operation.addItem(label, value)
+        self._form.addRow("Operation", self.operation)
+        self.target = QComboBox()
+        self.tools = QListWidget()
+        self.tools.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        for body_id, name in bodies:
+            self.target.addItem(name, body_id)
+            item = QListWidgetItem(name)
+            item.setData(256, body_id)
+            self.tools.addItem(item)
+        self._form.addRow("Target body", self.target)
+        self._form.addRow("Tool bodies", self.tools)
+        self._finish()
+
+    def value(self) -> tuple[str, str, list[str]]:
+        target = self.target.currentData()
+        tools = [i.data(256) for i in self.tools.selectedItems() if i.data(256) != target]
+        return self.operation.currentData(), target, tools
 
 
 class PointDialog(_FormDialog):

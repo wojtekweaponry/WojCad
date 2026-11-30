@@ -14,7 +14,41 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Sequence
 
+import math
+
+from forgecad.core.errors import KernelError
 from forgecad.kernel.types import Plane, Pt2, Region, Shape, ShapeDiagnosis, ShapeSignature
+
+
+def check_revolve_input(regions: Sequence[Region], axis_point: Pt2, axis_dir: Pt2, angle_deg: float) -> None:
+    """Shared validation: profile present, sensible angle, all on one side of the axis."""
+    if not regions:
+        raise KernelError("Nothing to revolve: the profile has no closed regions.")
+    if not (isinstance(angle_deg, (int, float)) and 0.0 < angle_deg <= 360.0):
+        raise KernelError("The revolve angle must be more than 0 and at most 360 degrees.")
+    n = math.hypot(*axis_dir)
+    if n < 1e-12:
+        raise KernelError("The revolve axis has no direction.")
+    d = (axis_dir[0] / n, axis_dir[1] / n)
+    sides = set()
+    for region in regions:
+        for p in region.boundary_points():
+            side = d[0] * (p[1] - axis_point[1]) - d[1] * (p[0] - axis_point[0])
+            if abs(side) > 1e-7:
+                sides.add(side > 0)
+    if len(sides) > 1:
+        raise KernelError("The profile crosses the revolve axis. It must lie entirely on one side "
+                          "(touching the axis is fine).")
+
+
+def revolve_volume(regions: Sequence[Region], axis_point: Pt2, unit_dir: Pt2, angle_rad: float) -> float:
+    """Pappus: volume = area x distance of centroid from the axis x angle."""
+    total = 0.0
+    for region in regions:
+        c = region.centroid
+        dist = abs(unit_dir[0] * (c[1] - axis_point[1]) - unit_dir[1] * (c[0] - axis_point[0]))
+        total += region.area * dist * angle_rad
+    return total
 
 
 class GeometryKernel(ABC):
@@ -31,6 +65,17 @@ class GeometryKernel(ABC):
         The profile is placed at `start` (signed offset along the normal) and
         swept `length` (> 0) in the +normal direction. Must verify the result.
         """
+
+    @abstractmethod
+    def revolve(self, plane: Plane, regions: Sequence[Region], axis_point: Pt2, axis_dir: Pt2,
+                angle_deg: float) -> Shape:
+        """Revolve the regions about an axis lying in the sketch plane (sketch
+        coordinates), counter-clockwise about axis_dir by angle_deg (0 < a <= 360).
+        The regions must lie on one side of the axis. Must verify the result."""
+
+    @abstractmethod
+    def boolean(self, operation: str, target: Shape, tools: Sequence[Shape]) -> Shape:
+        """operation: "union" | "subtract" | "intersect". Must verify the result."""
 
     @abstractmethod
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],

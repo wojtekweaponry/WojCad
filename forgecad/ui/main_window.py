@@ -15,13 +15,15 @@ from forgecad.app_info import APP_NAME, FILE_EXTENSION
 from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLine, AddPolygon,
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
-                                        MoveSketchPoint, RemoveSketchEntities, SetCircleRadius,
+                                        CreateBoolean, CreateRevolve, MoveSketchPoint,
+                                        RemoveSketchEntities, SetCircleRadius, SetConstruction,
                                         SetFeatureParams, SetSuppressed)
 from forgecad.core.errors import ForgeCadError
 from forgecad.document.session import Session
 from forgecad.features.builtin import SketchFeature
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.ui.dialogs import CircleDialog, ExtrudeDialog, PlaneDialog, PointDialog, RectangleDialog
+from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, PlaneDialog, PointDialog,
+                                RectangleDialog, RevolveDialog)
 from forgecad.ui.panels import ConstraintPanel, FeatureTree, PropertyEditor
 from forgecad.ui.sketch_canvas import SketchCanvas
 from forgecad.ui.viewport import NullViewport
@@ -163,13 +165,14 @@ class MainWindow(QMainWindow):
         self.act_rect_size = a("Rectangle by Size...", self.rectangle_by_size)
         self.act_circle_size = a("Circle by Size...", self.circle_by_size)
         self.act_finish = a("&Finish Sketch", self.finish_sketch, "Ctrl+Return")
+        self.act_construction = a("Toggle Co&nstruction", self.toggle_construction, "K")
         tools = QActionGroup(self)
         self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
                               "circle": self.act_circle, "arc": self.act_arc, "polygon": self.act_polygon}
         for act in self._tool_actions.values():
             tools.addAction(act)
-        self._sketch_actions = [*self._tool_actions.values(),
-                                self.act_rect_size, self.act_circle_size, self.act_finish]
+        self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,
+                                self.act_construction, self.act_finish]
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
         sketch_menu.addActions(self._sketch_actions)
@@ -195,7 +198,13 @@ class MainWindow(QMainWindow):
 
         model_menu = mb.addMenu("&Model")
         self.act_extrude = a("&Extrude...", self.extrude, "E")
-        model_menu.addAction(self.act_extrude)
+        self.act_cut = a("&Cut (Pocket)...", lambda: self.extrude(operation="cut"), "Shift+E")
+        self.act_revolve = a("&Revolve...", self.revolve, "Shift+R")
+        self.act_revolved_cut = a("Revolved C&ut...", lambda: self.revolve(operation="cut"))
+        self.act_boolean = a("&Boolean...", self.boolean)
+        model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut])
+        model_menu.addSeparator()
+        model_menu.addAction(self.act_boolean)
 
         view_menu = mb.addMenu("&View")
         self._view_actions = []
@@ -224,7 +233,7 @@ class MainWindow(QMainWindow):
         bar.addAction(self.act_new_sketch)
         bar.addActions([*self._tool_actions.values(), self.act_finish])
         bar.addSeparator()
-        bar.addAction(self.act_extrude)
+        bar.addActions([self.act_extrude, self.act_cut, self.act_revolve])
         bar.addSeparator()
         bar.addAction(self.act_fit)
 
@@ -343,7 +352,13 @@ class MainWindow(QMainWindow):
             act.setEnabled(in_sketch)
         for act in (*self._view_actions, self.act_fit, self.act_persp, self.act_grid):
             act.setEnabled(not in_sketch)
-        self.act_extrude.setEnabled(any(isinstance(f, SketchFeature) for f in doc.features))
+        has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
+        has_body = bool(doc.bodies())
+        self.act_extrude.setEnabled(has_sketch)
+        self.act_revolve.setEnabled(has_sketch)
+        self.act_cut.setEnabled(has_sketch and has_body)
+        self.act_revolved_cut.setEnabled(has_sketch and has_body)
+        self.act_boolean.setEnabled(len(doc.bodies()) >= 2)
         for act in self._export_actions:
             act.setEnabled(bool(doc.valid_bodies()))
         self._sync_tool_actions(self.canvas.tool())
@@ -554,27 +569,74 @@ class MainWindow(QMainWindow):
             self._on_circle_drawn(*dialog.value())
 
     # --- modeling ---------------------------------------------------------
-    def extrude(self, sketch_id: str = "") -> None:
+    def _target_sketch(self, sketch_id: str = ""):
         doc = self.session.document
         candidates = [sketch_id, self._active_sketch, self.tree.selected_id()]
         candidates += [f.id for f in reversed(doc.features)]
-        target = next((doc.find(c) for c in candidates if isinstance(doc.find(c), SketchFeature)), None)
-        if target is None:
-            QMessageBox.information(self, APP_NAME, "Create a sketch first, then extrude it.")
-            return
-        dialog = ExtrudeDialog(target.name, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        distance, reverse, symmetric = dialog.value()
-        self._active_sketch = ""
-        result = self._run(lambda: self.session.execute(
-            CreateExtrude(target.id, distance, reverse, symmetric)))
+        return next((doc.find(c) for c in candidates if isinstance(doc.find(c), SketchFeature)), None)
+
+    def _after_create(self, result) -> None:
+        doc = self.session.document
         if result:
             self.tree.populate(doc, result["feature_id"])
             self.props.show_feature(doc.find(result["feature_id"]))
             self.viewport.fit()
         else:
             self._refresh()
+
+    def extrude(self, sketch_id: str = "", operation: str = "new") -> None:
+        target = self._target_sketch(sketch_id)
+        if target is None:
+            QMessageBox.information(self, APP_NAME, "Create a sketch first, then extrude it.")
+            return
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        dialog = ExtrudeDialog(target.name, self, bodies, operation)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        distance, reverse, symmetric, op, body = dialog.value()
+        self._active_sketch = ""
+        self._after_create(self._run(lambda: self.session.execute(
+            CreateExtrude(target.id, distance, reverse, symmetric, op, body))))
+
+    def revolve(self, sketch_id: str = "", operation: str = "new") -> None:
+        target = self._target_sketch(sketch_id)
+        if target is None:
+            QMessageBox.information(self, APP_NAME, "Create a sketch first, then revolve it.")
+            return
+        sk = target.sketch
+        lines = [(lid, f"Line {lid}" + (" (construction)" if lid in sk.construction else ""))
+                 for lid in sk.lines]
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        dialog = RevolveDialog(target.name, lines, self, bodies, operation)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        axis, angle, reverse, op, body = dialog.value()
+        self._active_sketch = ""
+        self._after_create(self._run(lambda: self.session.execute(
+            CreateRevolve(target.id, axis, angle, reverse, op, body))))
+
+    def boolean(self) -> None:
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        if len(bodies) < 2:
+            QMessageBox.information(self, APP_NAME, "A Boolean needs at least two bodies.")
+            return
+        dialog = BooleanDialog(bodies, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        op, target, tools = dialog.value()
+        self._after_create(self._run(lambda: self.session.execute(CreateBoolean(op, target, tools))))
+
+    def toggle_construction(self) -> None:
+        feature = self.session.document.find(self._active_sketch)
+        if feature is None:
+            return
+        sk = feature.sketch
+        ids = [i for i in self.canvas.selected_ids() if i in sk.lines or i in sk.arcs or i in sk.circles]
+        if not ids:
+            self._say("Select lines, arcs or circles to switch between normal and construction geometry.")
+            return
+        make = not all(i in sk.construction for i in ids)
+        self._sketch_cmd(SetConstruction, ids, make)
 
     # --- files ------------------------------------------------------------
     def _confirm_discard(self) -> bool:

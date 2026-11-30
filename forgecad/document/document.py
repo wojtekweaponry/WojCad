@@ -58,12 +58,31 @@ class Document:
                 + ", ".join(f"'{u.name}'" for u in users) + ".")
         self.features.remove(feature)
 
+    def consumed_ids(self) -> set[str]:
+        """Bodies taken over by a later feature that has a shape (e.g. cut into)."""
+        out: set[str] = set()
+        for f in self.features:
+            if not f.suppressed and f.result is not None:
+                out.update(f.consumes())
+        return out
+
     def bodies(self) -> list[Feature]:
-        """Body features that currently have a shape (possibly a stale last-good one)."""
-        return [f for f in self.features if f.produces_body and f.result is not None]
+        """Current bodies: features with a shape (possibly a stale last-good one)
+        that no later feature has taken over."""
+        consumed = self.consumed_ids()
+        return [f for f in self.features if f.produces_body and f.result is not None and f.id not in consumed]
 
     def valid_bodies(self) -> list[Feature]:
         return [f for f in self.bodies() if f.status is FeatureStatus.OK]
+
+    def body_choices(self, before: str | None = None) -> list[Feature]:
+        """Bodies available as targets/tools for a new feature (or one inserted before `before`)."""
+        if before is None:
+            return self.bodies()
+        index = next((i for i, f in enumerate(self.features) if f.id == before), len(self.features))
+        prior = self.features[:index]
+        consumed = {c for f in prior if f.result is not None for c in f.consumes()}
+        return [f for f in prior if f.produces_body and f.result is not None and f.id not in consumed]
 
     # --- persistence ------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:

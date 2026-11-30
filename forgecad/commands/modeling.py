@@ -236,26 +236,121 @@ class RemoveSketchEntities(Command):
         return {"removed": _sketch(document, self.sketch_id).sketch.remove(self.entity_ids)}
 
 
+def _check_target(document, operation: str, target: str) -> None:
+    if operation not in ("new", "add", "cut"):
+        raise CommandError("The operation must be new, add or cut.")
+    if operation == "new":
+        return
+    if target not in {f.id for f in document.bodies()}:
+        raise CommandError(f"'{target}' is not a current body in this document.")
+
+
 @register_command
 @dataclass
 class CreateExtrude(Command):
+    """Extrude a sketch. operation: "new" body, "add" to target body, "cut" from target body."""
+
     name = "create_extrude"
     label = "Extrude"
     sketch_id: str = ""
     distance: float = 10.0
     reversed: bool = False
     symmetric: bool = False
+    operation: str = "new"
+    target: str = ""
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        _check_target(document, self.operation, self.target)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        base = {"new": "Extrude", "add": "Extrude", "cut": "Cut"}[self.operation]
+        feature = create_feature(
+            "extrude", document.new_feature_id(), document.unique_name(base),
+            {"sketch": self.sketch_id, "distance": self.distance,
+             "reversed": self.reversed, "symmetric": self.symmetric,
+             "operation": self.operation, "target": self.target if self.operation != "new" else ""})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateRevolve(Command):
+    """Revolve a sketch about "X", "Y" (sketch axes) or a line id in the sketch."""
+
+    name = "create_revolve"
+    label = "Revolve"
+    sketch_id: str = ""
+    axis: str = "Y"
+    angle: float = 360.0
+    reversed: bool = False
+    operation: str = "new"
+    target: str = ""
+
+    def validate(self, document) -> None:
+        sk = _sketch(document, self.sketch_id).sketch
+        if self.axis not in ("X", "Y") and self.axis not in sk.lines:
+            raise CommandError("The axis must be X, Y or a line in the sketch.")
+        _check_target(document, self.operation, self.target)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        base = "Revolved cut" if self.operation == "cut" else "Revolve"
+        feature = create_feature(
+            "revolve", document.new_feature_id(), document.unique_name(base),
+            {"sketch": self.sketch_id, "axis": self.axis, "angle": self.angle, "reversed": self.reversed,
+             "operation": self.operation, "target": self.target if self.operation != "new" else ""})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateBoolean(Command):
+    """operation: "union" | "subtract" | "intersect"; target body and tool bodies by feature id."""
+
+    name = "create_boolean"
+    label = "Boolean"
+    operation: str = "union"
+    target: str = ""
+    tools: list[str] = field(default_factory=list)
+
+    def validate(self, document) -> None:
+        current = {f.id for f in document.bodies()}
+        if self.operation not in ("union", "subtract", "intersect"):
+            raise CommandError("The operation must be union, subtract or intersect.")
+        if not isinstance(self.tools, list) or not self.tools:
+            raise CommandError("Choose at least one tool body.")
+        missing = [b for b in (self.target, *self.tools) if b not in current]
+        if missing:
+            raise CommandError("Not current bodies: " + ", ".join(map(str, missing)) + ".")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        base = {"union": "Union", "subtract": "Subtract", "intersect": "Intersect"}[self.operation]
+        feature = create_feature("boolean", document.new_feature_id(), document.unique_name(base),
+                                 {"operation": self.operation, "target": self.target,
+                                  "tools": list(self.tools)})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class SetConstruction(Command):
+    """Mark sketch geometry as construction (reference only, not part of profiles) or back."""
+
+    name = "sketch_set_construction"
+    label = "Toggle construction"
+    sketch_id: str = ""
+    entity_ids: list[str] = field(default_factory=list)
+    construction: bool = True
 
     def validate(self, document) -> None:
         _sketch(document, self.sketch_id)
 
     def apply(self, document, kernel) -> dict[str, Any]:
-        feature = create_feature(
-            "extrude", document.new_feature_id(), document.unique_name("Extrude"),
-            {"sketch": self.sketch_id, "distance": self.distance,
-             "reversed": self.reversed, "symmetric": self.symmetric})
-        document.add_feature(feature)
-        return {"feature_id": feature.id}
+        _sketch(document, self.sketch_id).sketch.set_construction(self.entity_ids, bool(self.construction))
+        return {}
 
 
 @register_command

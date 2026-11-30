@@ -48,6 +48,7 @@ class FeatureTree(QTreeWidget):
         self.clear()
         history = QTreeWidgetItem(self, ["History", ""])
         bodies = QTreeWidgetItem(self, ["Bodies", ""])
+        current_bodies = {f.id for f in document.bodies()}
         to_select = None
         for feature in document.features:
             item = QTreeWidgetItem(history, [f"{feature.name}  ({feature.display_type})", feature.status.value])
@@ -65,7 +66,7 @@ class FeatureTree(QTreeWidget):
                 child.setForeground(0, QBrush(QColor(110, 110, 120)))
             if feature.id == keep:
                 to_select = item
-            if feature.produces_body and feature.result is not None:
+            if feature.id in current_bodies:
                 state = "last valid shape" if feature.result_is_stale else "OK"
                 body = QTreeWidgetItem(bodies, [f"Body of {feature.name}", state])
                 body.setData(0, _ID_ROLE, feature.id)
@@ -112,10 +113,11 @@ class PropertyEditor(QWidget):
         self._title.setText(f"{feature.name} - {feature.display_type}")
         values = feature.params_to_dict()
         for spec in feature.param_specs():
-            if spec.kind == "length":
+            if spec.kind in ("length", "angle"):
                 editor = QDoubleSpinBox()
                 editor.setDecimals(4)
-                editor.setRange(spec.minimum if spec.minimum is not None else -1e6, 1e6)
+                editor.setRange(spec.minimum if spec.minimum is not None else -1e6,
+                                spec.maximum if spec.maximum is not None else 1e6)
                 editor.setValue(float(values[spec.name]))
                 editor.setKeyboardTracking(False)
             else:
@@ -135,6 +137,11 @@ class PropertyEditor(QWidget):
             sk = feature.sketch
             lines += [f"Plane: {feature.plane_name}", f"{len(sk.lines)} line(s), {len(sk.arcs)} arc(s), {len(sk.circles)} circle(s)",
                       f"Constraints: {sk.constraint_status()}"]
+        operation = getattr(feature, "operation", None)
+        if operation in ("add", "cut"):
+            lines.append(f"Operation: {'add to' if operation == 'add' else 'cut from'} {feature.target}")
+        elif operation in ("union", "subtract", "intersect"):
+            lines.append(f"Operation: {operation} of {feature.target} with {', '.join(feature.tools)}")
         if isinstance(feature, ImportedBodyFeature) and feature.report:
             lines.append("Import report:\n" + feature.report)
         sig = feature.signature

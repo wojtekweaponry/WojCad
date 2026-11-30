@@ -168,6 +168,22 @@ class PathLoop:
 Loop = PolyLoop | CircleLoop | PathLoop
 
 
+def loop_centroid(loop: "Loop") -> Pt2:
+    """Area centroid of a loop (exact for circles and polygons, arcs via a fine polyline)."""
+    if isinstance(loop, CircleLoop):
+        return (loop.cx, loop.cy)
+    pts = list(loop.points) if isinstance(loop, PolyLoop) else loop.polyline()
+    a = cx = cy = 0.0
+    for i, (x1, y1) in enumerate(pts):
+        x2, y2 = pts[(i + 1) % len(pts)]
+        cross = x1 * y2 - x2 * y1
+        a += cross
+        cx += (x1 + x2) * cross
+        cy += (y1 + y2) * cross
+    a /= 2.0
+    return (cx / (6.0 * a), cy / (6.0 * a))
+
+
 @dataclass(frozen=True)
 class Region:
     """One planar face: an outer boundary and zero or more holes."""
@@ -178,6 +194,28 @@ class Region:
     @property
     def area(self) -> float:
         return self.outer.area - sum(h.area for h in self.holes)
+
+    @property
+    def centroid(self) -> Pt2:
+        ao = self.outer.area
+        co = loop_centroid(self.outer)
+        mx, my = co[0] * ao, co[1] * ao
+        for h in self.holes:
+            ah, ch = h.area, loop_centroid(h)
+            mx, my = mx - ch[0] * ah, my - ch[1] * ah
+        return (mx / self.area, my / self.area)
+
+    def boundary_points(self) -> list[Pt2]:
+        out: list[Pt2] = []
+        for loop in (self.outer, *self.holes):
+            if isinstance(loop, CircleLoop):
+                out += [(loop.cx + loop.r * math.cos(t * math.pi / 32), loop.cy + loop.r * math.sin(t * math.pi / 32))
+                        for t in range(64)]
+            elif isinstance(loop, PolyLoop):
+                out += list(loop.points)
+            else:
+                out += loop.polyline()
+        return out
 
 
 @dataclass(frozen=True)

@@ -148,8 +148,9 @@ class OcctViewport(QWidget):
 
         self._context.RemoveAll(False)
         self._presentations = []
+        current = {f.id for f in document.bodies()}
         for feature in document.features:
-            if feature.result is None:
+            if feature.result is None or (feature.produces_body and feature.id not in current):
                 continue
             if feature.produces_body:
                 rgb = STALE_RGB if feature.result_is_stale else BODY_RGB
