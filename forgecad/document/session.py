@@ -77,7 +77,7 @@ class Session:
         """Open a document, rebuild it from its history and verify the rebuild."""
         document, saved = load_document(path)
         session = cls(kernel, document)
-        session.bus.last_report = recompute(document, kernel)
+        session.bus.last_report = recompute(document, kernel, session.bus.cache)
         for feature in document.features:
             expected = saved.get(feature.id)
             if expected is None or feature.signature is None:

@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, fields
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from forgecad.core.errors import CommandError, ForgeCadError
-from forgecad.features.engine import RecomputeReport, recompute
+from forgecad.features.engine import RecomputeReport, ResultCache, recompute
 
 if TYPE_CHECKING:  # pragma: no cover
     from forgecad.document.document import Document
@@ -93,6 +93,7 @@ class CommandBus:
         self._undo: list[tuple[str, dict[str, Any]]] = []
         self._redo: list[tuple[str, dict[str, Any]]] = []
         self.last_report = RecomputeReport()
+        self.cache = ResultCache()
 
     # --- execution --------------------------------------------------------
     def execute(self, command: Command) -> dict[str, Any]:
@@ -107,7 +108,7 @@ class CommandBus:
             result = command.apply(doc, self.kernel)
         except Exception as exc:
             doc.load_dict(before)                      # leave the document as it was
-            self.last_report = recompute(doc, self.kernel)
+            self.last_report = recompute(doc, self.kernel, self.cache)
             self._record(command.to_dict(), "failed", str(exc))
             if isinstance(exc, ForgeCadError):
                 raise CommandError(str(exc)) from exc
@@ -115,7 +116,7 @@ class CommandBus:
             raise CommandError(
                 f"'{command.label or command.name}' failed unexpectedly; the document was "
                 "left unchanged. Details were written to the log.") from exc
-        self.last_report = recompute(doc, self.kernel)
+        self.last_report = recompute(doc, self.kernel, self.cache)
         self._undo.append((command.label or command.name, before))
         del self._undo[:-UNDO_LIMIT]
         self._redo.clear()
@@ -153,7 +154,7 @@ class CommandBus:
         target.append((label, self.document.to_dict()))
         self.document.load_dict(state)
         self.document.dirty = True
-        self.last_report = recompute(self.document, self.kernel)
+        self.last_report = recompute(self.document, self.kernel, self.cache)
         self._record({"command": label}, status)
 
     def clear_history(self) -> None:

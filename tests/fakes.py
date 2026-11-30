@@ -47,6 +47,7 @@ class FakeKernel(GeometryKernel):
         self.corrupt_export = False    # write a wrong volume, to test export verification
         self.volume_scale = 1.0        # simulate a kernel change, to test reload verification
         self.heal_calls = 0
+        self.extrude_calls = 0
         self.iges_as_surfaces = False  # IGES reads back without solids, as many readers do
         self.stl_scale = 1.0           # distort the STL, to test mesh verification
         self.stl_drop_triangle = False  # leave a hole in the STL, to test watertightness checks
@@ -55,6 +56,7 @@ class FakeKernel(GeometryKernel):
         return "fake 1"
 
     def extrude(self, plane, regions, start, length) -> Shape:
+        self.extrude_calls += 1
         if self.fail_extrude:
             raise KernelError("Simulated kernel failure.")
         if not regions or length <= 0:
