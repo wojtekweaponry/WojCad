@@ -209,3 +209,30 @@ def test_face_rule_dialog(app):
     d.rule.setCurrentIndex(1)
     d.value.setValue(3.3)
     assert d.result()[1] == {"select": "cylinder", "radius": 3.3}
+
+
+def test_picked_faces_drive_direct_edits(app, fake_kernel, monkeypatch):
+    """Selection actions turn picked items into commands (picking itself needs a real screen)."""
+    from PySide6.QtWidgets import QInputDialog
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    top = {"select": "plane", "normal": "Z", "value": 10.0, "within": [0, 0, 10, 40, 30, 10]}
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", dict(top)))
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (5.0, True))
+    win._on_pick([(base, Shape(None))])
+    assert "flat face, Z = 10" in win.statusBar().currentMessage()
+    win.pushpull_selection()
+    pushed = win.session.document.bodies()[0]
+    assert pushed.name.startswith("Push/pull") and pushed.signature.volume == 18000
+    win._on_pick([(pushed.id, Shape(None))])
+    top["value"], top["within"] = 15.0, [0, 0, 15, 40, 30, 15]
+    win.sketch_on_selection()
+    sketch = win.session.document.find(win._active_sketch)
+    assert sketch.plane_name == "XY" and sketch.offset == 15.0
+    win.session.document.dirty = False
+    win.close()

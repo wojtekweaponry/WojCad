@@ -29,6 +29,10 @@ Selectors can be narrowed with "within": [xmin, ymin, zmin, xmax, ymax, zmax].""
 
 
 def check_edge_selector(edges: dict) -> None:
+    if isinstance(edges, dict) and isinstance(edges.get("any"), list) and edges["any"]:
+        for sub in edges["any"]:
+            check_edge_selector(sub)
+        return
     if not isinstance(edges, dict) or edges.get("select") not in ("all", "parallel", "at", "circular"):
         raise KernelError("Choose edges with a selector: all, parallel, at or circular.")
     if edges["select"] in ("parallel", "at") and edges.get("axis") not in ("X", "Y", "Z"):
@@ -45,6 +49,8 @@ def check_edge_selector(edges: dict) -> None:
 def edge_matches(edges: dict, kind: str, direction, bbox) -> bool:
     """Shared selector logic. kind: "line" | "circle" | "other"; direction: unit vector
     for lines; bbox: (xmin, ymin, zmin, xmax, ymax, zmax) of the edge."""
+    if "any" in edges:
+        return any(edge_matches(sub, kind, direction, bbox) for sub in edges["any"])
     tol = 1e-6
     within = edges.get("within")
     if within is not None and not all(within[i] - tol <= bbox[i] and bbox[i + 3] <= within[i + 3] + tol
@@ -70,10 +76,15 @@ FACE_SELECTORS = """Face selectors (plain data; the "related faces" idea as rule
                                                      (every hole/boss of that size)
   {"select": "cylinder"}                             every cylindrical face
   {"select": "cylinder", "axis": "Z"}                cylinders whose axis is parallel to Z
-Optional "within": [xmin, ymin, zmin, xmax, ymax, zmax] narrows any rule."""
+Optional "within": [xmin, ymin, zmin, xmax, ymax, zmax] narrows any rule.
+{"any": [rule, rule, ...]} matches faces matching any of the rules (multi-selection)."""
 
 
 def check_face_selector(faces: dict) -> None:
+    if isinstance(faces, dict) and isinstance(faces.get("any"), list) and faces["any"]:
+        for sub in faces["any"]:
+            check_face_selector(sub)
+        return
     if not isinstance(faces, dict) or faces.get("select") not in ("plane", "cylinder"):
         raise KernelError("Choose faces with a rule: plane or cylinder.")
     if faces["select"] == "plane":
@@ -96,6 +107,8 @@ def check_face_selector(faces: dict) -> None:
 def face_matches(faces: dict, kind: str, direction, radius: float, bbox) -> bool:
     """kind "plane" (direction = unit normal) | "cylinder" (direction = unit axis,
     radius) | "other"; bbox of the face."""
+    if "any" in faces:
+        return any(face_matches(sub, kind, direction, radius, bbox) for sub in faces["any"])
     tol = 1e-6
     within = faces.get("within")
     if within is not None and not all(within[i] - tol <= bbox[i] and bbox[i + 3] <= within[i + 3] + tol

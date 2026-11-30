@@ -28,6 +28,7 @@ class NullViewport(QLabel):
     """Stand-in used for headless tests or when the 3D viewer cannot start."""
 
     initFailed = Signal(str)
+    selectionChanged = Signal(list)   # [(feature_id, Shape)]
 
     def __init__(self, message: str = "3D viewport disabled", parent=None):
         super().__init__(message, parent)
@@ -39,6 +40,8 @@ class NullViewport(QLabel):
     def set_view(self, name: str) -> None: ...
     def set_orthographic(self, enabled: bool) -> None: ...
     def set_grid(self, enabled: bool) -> None: ...
+    def set_pick_mode(self, mode: str) -> None: ...
+    def clear_selection(self) -> None: ...
 
 
 def _native_handle_capsule(win_id: int):
@@ -50,7 +53,10 @@ def _native_handle_capsule(win_id: int):
 
 
 class OcctViewport(QWidget):
+    """Click picks faces/edges of bodies (Shift adds/removes); drag orbits."""
+
     initFailed = Signal(str)
+    selectionChanged = Signal(list)   # [(feature_id, Shape)]
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -70,6 +76,9 @@ class OcctViewport(QWidget):
         self._grid = True
         self._drag_button = None
         self._last = (0, 0)
+        self._press = (0, 0)
+        self._owner: dict = {}            # presentation -> feature id
+        self._pick_mode = "both"          # "faces" | "edges" | "both"
 
     def paintEngine(self):  # Qt must not paint over the OpenGL surface
         return None
@@ -148,6 +157,8 @@ class OcctViewport(QWidget):
 
         self._context.RemoveAll(False)
         self._presentations = []
+        self._owner = {}
+        self.selectionChanged.emit([])
         current = {f.id for f in document.bodies()}
         for feature in document.features:
             if feature.result is None or (feature.produces_body and feature.id not in current):
@@ -160,12 +171,66 @@ class OcctViewport(QWidget):
             presentation.SetColor(Quantity_Color(*rgb, Quantity_TypeOfColor.Quantity_TOC_RGB))
             self._context.Display(presentation, False)
             self._presentations.append(presentation)   # keep Python references alive
+            if feature.produces_body and not feature.result_is_stale:
+                self._owner[id(presentation)] = (presentation, feature.id)
+                self._activate_modes(presentation)
         has_content = bool(self._presentations)
         if has_content and not self._had_content:
             self._view.FitAll(0.1, False)
             self._view.ZFitAll()
         self._had_content = has_content
         self._view.Redraw()
+
+    def _activate_modes(self, presentation) -> None:
+        from OCP.AIS import AIS_Shape
+        from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+        self._context.Deactivate(presentation)
+        if self._pick_mode in ("faces", "both"):
+            self._context.Activate(presentation, AIS_Shape.SelectionMode_s(TopAbs_FACE))
+        if self._pick_mode in ("edges", "both"):
+            self._context.Activate(presentation, AIS_Shape.SelectionMode_s(TopAbs_EDGE))
+
+    def set_pick_mode(self, mode: str) -> None:
+        self._pick_mode = mode
+        if self._ready:
+            for presentation, _fid in self._owner.values():
+                self._activate_modes(presentation)
+
+    def clear_selection(self) -> None:
+        if self._ready:
+            self._context.ClearSelected(True)
+        self.selectionChanged.emit([])
+
+    def _pick(self, x: int, y: int, add: bool) -> None:
+        from OCP.AIS import AIS_SelectionScheme
+        from forgecad.kernel.types import Shape
+        self._context.MoveTo(x, y, self._view, True)
+        scheme = AIS_SelectionScheme.AIS_SelectionScheme_XOR if add else AIS_SelectionScheme.AIS_SelectionScheme_Replace
+        self._context.SelectDetected(scheme)
+        self._context.UpdateCurrentViewer()
+        picked = []
+        self._context.InitSelected()
+        while self._context.MoreSelected():
+            if self._context.HasSelectedShape():
+                sub = self._context.SelectedShape()
+                owner = self._context.SelectedInteractive()
+                fid = next((f for p, f in self._owner.values() if p is owner), None)
+                if fid is None:   # wrapper identity can differ: find the body containing the item
+                    fid = self._body_containing(sub)
+                if fid is not None:
+                    picked.append((fid, Shape(sub)))
+            self._context.NextSelected()
+        self.selectionChanged.emit(picked)
+
+    def _body_containing(self, sub):
+        from OCP.TopExp import TopExp
+        from OCP.TopTools import TopTools_IndexedMapOfShape
+        for presentation, fid in self._owner.values():
+            found = TopTools_IndexedMapOfShape()
+            TopExp.MapShapes_s(presentation.Shape(), sub.ShapeType(), found)
+            if found.Contains(sub):
+                return fid
+        return None
 
     def fit(self) -> None:
         if self._ready:
@@ -226,11 +291,16 @@ class OcctViewport(QWidget):
             return
         self._drag_button = event.button()
         self._last = self._pixel(event)
+        self._press = self._last
         if self._drag_button == Qt.MouseButton.LeftButton:
             self._view.StartRotation(*self._last)
 
     def mouseMoveEvent(self, event) -> None:
-        if not self._ready or self._drag_button is None:
+        if not self._ready:
+            return
+        if self._drag_button is None:          # hover highlight
+            x, y = self._pixel(event)
+            self._context.MoveTo(x, y, self._view, True)
             return
         x, y = self._pixel(event)
         if self._drag_button == Qt.MouseButton.LeftButton:
@@ -240,7 +310,15 @@ class OcctViewport(QWidget):
         self._last = (x, y)
 
     def mouseReleaseEvent(self, event) -> None:
-        self._drag_button = None
+        button, self._drag_button = self._drag_button, None
+        if not self._ready or button != Qt.MouseButton.LeftButton:
+            return
+        x, y = self._pixel(event)
+        if abs(x - self._press[0]) + abs(y - self._press[1]) <= 4:     # a click, not an orbit
+            try:
+                self._pick(x, y, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            except Exception:
+                log.exception("Picking failed")
 
     def wheelEvent(self, event) -> None:
         if self._ready and event.angleDelta().y():

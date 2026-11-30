@@ -16,7 +16,7 @@ from forgecad.commands.modeling import (AddArc, AddCircle, AddConstraint, AddLin
                                         AddRectangle, SetConstraintValue,
                                         CreateExtrude, CreateSketch, DeleteFeature, ImportFile,
                                         CreateBoolean, CreateFillet, CreateHole, CreatePattern,
-                                        CreatePushPull, CreateRemoveFaces,
+                                        CreatePushPull, CreateRemoveFaces, CreateShell,
                                         CreateRevolve,
                                         MoveSketchPoint,
                                         RemoveSketchEntities, SetCircleRadius, SetConstruction,
@@ -68,6 +68,8 @@ class MainWindow(QMainWindow):
         else:
             self.viewport = NullViewport()
         self.viewport.initFailed.connect(self._on_viewport_failed)
+        self.viewport.selectionChanged.connect(self._on_pick)
+        self._picked: list = []
         self.canvas = SketchCanvas()
         self.stack = QStackedWidget()
         self.stack.addWidget(self.viewport)
@@ -182,6 +184,31 @@ class MainWindow(QMainWindow):
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
         sketch_menu.addActions(self._sketch_actions)
+
+        select_menu = mb.addMenu("Se&lection")
+        self.act_pick_faces = a("Pick &Faces", lambda: self._set_pick("faces"), None, True)
+        self.act_pick_edges = a("Pick &Edges", lambda: self._set_pick("edges"), None, True)
+        self.act_pick_both = a("Pick Faces and Edges", lambda: self._set_pick("both"), None, True)
+        pick_group = QActionGroup(self)
+        for act in (self.act_pick_faces, self.act_pick_edges, self.act_pick_both):
+            pick_group.addAction(act)
+        self.act_pick_both.setChecked(True)
+        self.act_related = a("Include &Related Faces (same plane / radius)", self._describe_pick, "Shift+A", True)
+        self.act_sel_pushpull = a("&Push/Pull Selected Faces...", self.pushpull_selection, "Ctrl+P")
+        self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
+        self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
+        self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
+        self.act_sel_shell = a("&Shell, Leaving Selected Faces Open...", self.shell_selection)
+        self.act_sel_sketch = a("S&ketch on Selected Face", self.sketch_on_selection, "Shift+S")
+        self.act_clear_sel = a("&Clear Selection", self.viewport.clear_selection, "Esc")
+        select_menu.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both])
+        select_menu.addSeparator()
+        select_menu.addAction(self.act_related)
+        select_menu.addSeparator()
+        select_menu.addActions([self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet,
+                                self.act_sel_chamfer, self.act_sel_shell, self.act_sel_sketch])
+        select_menu.addSeparator()
+        select_menu.addAction(self.act_clear_sel)
 
         constrain_menu = mb.addMenu("&Constrain")
         self._constraint_actions = [
@@ -371,7 +398,9 @@ class MainWindow(QMainWindow):
         self.act_redo.setText(f"&Redo {bus.redo_label()}".rstrip())
         for act in self._sketch_actions:
             act.setEnabled(in_sketch)
-        for act in (*self._view_actions, self.act_fit, self.act_persp, self.act_grid):
+        for act in (*self._view_actions, self.act_fit, self.act_persp, self.act_grid, self.act_clear_sel,
+                    self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet, self.act_sel_chamfer,
+                    self.act_sel_shell, self.act_sel_sketch):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
@@ -680,6 +709,113 @@ class MainWindow(QMainWindow):
             f = self.session.document.find(result["feature_id"])
             if f.status.name == "OK":
                 self._say(f"{f.name}: {f.face_count} face(s).")
+
+    # --- picking in the 3D view --------------------------------------------
+    def _set_pick(self, mode: str) -> None:
+        self.viewport.set_pick_mode(mode)
+
+    def _on_pick(self, picked: list) -> None:
+        self._picked = list(picked)
+        self._describe_pick()
+
+    def _picked_rules(self, want: str):
+        """(body id, combined rule) for the picked faces or edges, or None with a message."""
+        items = []
+        for fid, sub in self._picked:
+            try:
+                kind, rule = self.kernel.selector_for(sub)
+            except ForgeCadError as exc:
+                self._say(str(exc))
+                continue
+            if kind == want:
+                if want == "face" and self.act_related.isChecked():
+                    rule = {k: v for k, v in rule.items() if k != "within"}
+                items.append((fid, rule))
+        if not items:
+            self._say(f"Select one or more {want}s in the 3D view first (click; Shift adds).")
+            return None
+        bodies = {fid for fid, _r in items}
+        if len(bodies) > 1:
+            self._say("Select items from one body at a time.")
+            return None
+        rules = [r for _f, r in items]
+        return items[0][0], (rules[0] if len(rules) == 1 else {"any": rules})
+
+    def _describe_pick(self) -> None:
+        if not self._picked:
+            self.statusBar().showMessage("Nothing selected", 3000)
+            return
+        names = []
+        for fid, sub in self._picked:
+            try:
+                kind, rule = self.kernel.selector_for(sub)
+            except ForgeCadError:
+                kind, rule = "item", {}
+            feature = self.session.document.find(fid)
+            what = rule.get("select", "")
+            if kind == "face" and what == "plane" and isinstance(rule.get("normal"), str):
+                detail = f"flat face, {rule['normal']} = {rule.get('value', 0):g}"
+            elif kind == "face" and what == "cylinder":
+                detail = f"cylindrical face, R {rule['radius']:g}"
+            else:
+                detail = kind
+            names.append(f"{detail} of {feature.name if feature else fid}")
+        extra = " (+ related faces)" if self.act_related.isChecked() else ""
+        self.statusBar().showMessage("Selected: " + "; ".join(names) + extra, 15000)
+
+    def _value(self, title: str, label: str, value: float, low: float = -1e6) -> float | None:
+        number, ok = QInputDialog.getDouble(self, title, label, value, low, 1e6, 4)
+        return number if ok else None
+
+    def pushpull_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        distance = self._value("Push/pull", "Distance (mm, + adds material, - removes):", 5.0)
+        if distance:
+            self._after_create(self._run(lambda: self.session.execute(CreatePushPull(picked[0], picked[1], distance))))
+
+    def remove_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is not None:
+            self._after_create(self._run(lambda: self.session.execute(CreateRemoveFaces(picked[0], picked[1]))))
+
+    def fillet_selection(self, chamfer: bool) -> None:
+        picked = self._picked_rules("edge")
+        if picked is None:
+            return
+        size = self._value("Chamfer" if chamfer else "Fillet", "Distance (mm):" if chamfer else "Radius (mm):", 1.0, 0.0001)
+        if size:
+            self._after_create(self._run(lambda: self.session.execute(CreateFillet(picked[0], size, chamfer, picked[1]))))
+
+    def shell_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        thickness = self._value("Shell", "Wall thickness (mm):", 2.0, 0.001)
+        if thickness:
+            self._after_create(self._run(lambda: self.session.execute(CreateShell(picked[0], picked[1], thickness))))
+
+    def sketch_on_selection(self) -> None:
+        """Start a sketch on a picked flat face that faces X, Y or Z."""
+        faces = []
+        for fid, sub in self._picked:
+            try:
+                kind, rule = self.kernel.selector_for(sub)
+            except ForgeCadError:
+                continue
+            if kind == "face":
+                faces.append(rule)
+        if len(faces) != 1 or faces[0].get("select") != "plane" or not isinstance(faces[0].get("normal"), str):
+            self._say("Select exactly one flat face facing X, Y or Z to sketch on "
+                      "(sloped faces are not supported yet).")
+            return
+        normal, value = faces[0]["normal"], float(faces[0]["value"])
+        plane, offset = {"Z": ("XY", value), "Y": ("XZ", -value), "X": ("YZ", value)}[normal]
+        result = self._run(lambda: self.session.execute(CreateSketch(plane=plane, offset=offset)))
+        if result:
+            self._enter_sketch(result["feature_id"])
+            self.canvas.set_tool("rectangle")
 
     def fillet(self, chamfer: bool = False) -> None:
         bodies = [(f.id, f.name) for f in self.session.document.bodies()]
