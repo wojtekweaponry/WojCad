@@ -46,6 +46,7 @@ Source: CadQuery wiki "OCCT resources", plus notes on why each matters here.
 | ESP / EGADS (acdl.mit.edu/ESP) | LGPL-2.1 | MIT aerospace parametric CAD on OCCT. Idea: attributes that propagate through Booleans, relevant to stable face/edge names. |
 | SALOME / SHAPER | LGPL | Parametric modeller with OCAF-based naming; reference for topological naming. |
 | CadQuery, build123d, OCP | Apache-2.0 | OCP is our binding; CadQuery/build123d show robust OCP usage. |
+| Pliable (DesignWeaver3D/Pliable) | AGPL-3.0 | Ideas only, no code. Alpha direct modeler on OCP/build123d: push/pull, drag-to-fillet, "related faces" rules (coplanar, equal radius, coaxial), defeaturing; SolveSpace sketch solver. Closest existing open-source take on Solid Edge-style direct editing. |
 | DeclaraCAD | GPL-3.0 | Ideas only, no code. |
 | KodaCAD | GPL-3.0 | Ideas only, no code (PyQt + pythonocc CAD, similar architecture). |
 | Bitbybit (OCCT in WebAssembly) | - | Web/browser; not relevant to a local desktop app. |
