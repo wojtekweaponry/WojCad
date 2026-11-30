@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QLabel,
                                QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressDialog,
@@ -34,9 +34,21 @@ _EXPORT_EXT = {"step": ".step", "iges": ".igs", "stl": ".stl"}
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, kernel: GeometryKernel, use_3d_viewport: bool = True):
+    def __init__(self, kernel: GeometryKernel, use_3d_viewport: bool = True, recovery_store=None,
+                 autosave_seconds: int = 60):
         super().__init__()
         self.kernel = kernel
+        self.recovery_store = recovery_store
+        self._slot = None
+        if recovery_store is not None:
+            try:
+                self._slot = recovery_store.open_slot()
+            except ForgeCadError as exc:
+                log.warning("Autosave disabled: %s", exc)
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self.autosave)
+        if self._slot is not None and autosave_seconds > 0:
+            self._autosave_timer.start(autosave_seconds * 1000)
         self.session: Session = Session(kernel)
         self._active_sketch = ""
         self.resize(1280, 800)
@@ -210,7 +222,61 @@ class MainWindow(QMainWindow):
                                  "by this operation. Details were written to the log file.")
         return None
 
+    # --- autosave / recovery --------------------------------------------
+    def autosave(self) -> bool:
+        """Write the recovery copy if there are unsaved changes since the last one."""
+        if self._slot is None:
+            return False
+        doc = self.session.document
+        marker = (id(self.session), len(self.session.bus.log), doc.dirty)
+        if not doc.dirty:
+            if self._slot.last_marker is not None:
+                self._slot.clear()
+            return False
+        if marker == self._slot.last_marker:
+            return False
+        try:
+            self._slot.write(doc, marker)
+            return True
+        except (ForgeCadError, OSError) as exc:
+            log.warning("Autosave failed: %s", exc)
+            self.statusBar().showMessage(f"Autosave failed: {exc}", 10000)
+            return False
+
+    def offer_recovery(self) -> bool:
+        """Offer to restore work left by a crashed session. Returns True if restored."""
+        if self.recovery_store is None:
+            return False
+        entries = self.recovery_store.orphans()
+        if not entries:
+            return False
+        entry = entries[0]
+        more = f"\n\n{len(entries) - 1} older recovery file(s) will be offered next time." if len(entries) > 1 else ""
+        box = QMessageBox(QMessageBox.Icon.Question, APP_NAME,
+                          f"{APP_NAME} did not close normally last time.\n\nRecover unsaved work from "
+                          f"{entry.describe()}?{more}", parent=self)
+        restore = box.addButton("Recover", QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Decide Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is discard:
+            self.recovery_store.discard(entry)
+            self._say(f"Discarded recovery file for {entry.name}.")
+            return False
+        if box.clickedButton() is not restore:
+            return False
+        session = self._run(lambda: self.recovery_store.restore(entry, self.kernel))
+        if session is None:
+            return False
+        self._set_session(session)
+        self.autosave()                         # our own slot now holds the work
+        self.recovery_store.discard(entry)
+        self._say(f"Recovered {entry.name}. Save it to keep the changes.")
+        return True
+
     def _set_session(self, session: Session) -> None:
+        if self._slot is not None:
+            self._slot.clear()
         self.session = session
         self._active_sketch = ""
         self._last_summary = ""
@@ -420,6 +486,7 @@ class MainWindow(QMainWindow):
         saved = self._run(self.session.save)
         if saved:
             self._say(f"Saved {saved}")
+            self.autosave()          # clears the recovery copy now that nothing is unsaved
         return bool(saved)
 
     def save_document_as(self) -> bool:
@@ -432,6 +499,7 @@ class MainWindow(QMainWindow):
         saved = self._run(lambda: self.session.save(path))
         if saved:
             self._say(f"Saved {saved}")
+            self.autosave()
         return bool(saved)
 
     def export_file(self, fmt: str) -> None:
@@ -530,6 +598,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self._confirm_discard():
+            self._autosave_timer.stop()
+            if self._slot is not None:
+                self._slot.close()
+                self._slot = None
             event.accept()
         else:
             event.ignore()

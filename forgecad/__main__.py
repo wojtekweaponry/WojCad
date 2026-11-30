@@ -56,10 +56,22 @@ def main(argv: list[str] | None = None) -> int:
                              f"({exc})")
         return 1
 
+    from forgecad.app_info import user_data_dir
+    from forgecad.document.recovery import RecoveryStore
     from forgecad.ui.main_window import MainWindow
-    window = MainWindow(kernel, use_3d_viewport=os.environ.get("FORGECAD_NO_VIEWPORT") != "1")
+    from forgecad.ui.qt_lock import QtLock
+
+    try:
+        store = RecoveryStore(str(user_data_dir() / "recovery"), QtLock)
+    except OSError:
+        logging.getLogger("forgecad").exception("Crash recovery unavailable")
+        store = None
+    seconds = int(os.environ.get("FORGECAD_AUTOSAVE_SECONDS", "60") or 0)
+    window = MainWindow(kernel, use_3d_viewport=os.environ.get("FORGECAD_NO_VIEWPORT") != "1",
+                        recovery_store=store, autosave_seconds=seconds)
     window.show()
-    if len(argv) > 1:
+    recovered = window.offer_recovery()
+    if len(argv) > 1 and not recovered:
         window.open_document(argv[1])
     return app.exec()
 

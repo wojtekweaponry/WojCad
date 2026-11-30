@@ -96,3 +96,25 @@ def test_sketch_tools_through_the_window(app, fake_kernel):
     assert (sk.points[corner].x, sk.points[corner].y) == (0.0, -6.0)
     win.session.document.dirty = False
     win.close()
+
+
+def test_autosave_and_recovery_in_the_window(app, fake_kernel, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from forgecad.commands.modeling import CreateSketch
+    from forgecad.document.recovery import RecoveryStore
+    from forgecad.ui.qt_lock import QtLock
+
+    store = RecoveryStore(str(tmp_path / "rec"), QtLock)
+    win = MainWindow(fake_kernel, use_3d_viewport=False, recovery_store=store, autosave_seconds=0)
+    assert not win.autosave()                     # nothing unsaved yet
+    win.session.execute(CreateSketch())
+    assert win.autosave() and not win.autosave()  # second call: nothing new
+    assert os.path.isfile(win._slot.document_path)
+    win.session.save(str(tmp_path / "a.fcad"))
+    win.autosave()
+    assert not os.path.exists(win._slot.document_path)   # cleared after save
+    win.session.document.dirty = False
+    win.close()
+    assert [f for f in os.listdir(tmp_path / "rec")] == []
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+    assert win.offer_recovery() is False          # nothing to recover after a clean close

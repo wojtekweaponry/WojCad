@@ -25,6 +25,13 @@ from forgecad.kernel.types import ShapeSignature
 
 
 def save_document(document: Document, path: str) -> None:
+    write_document_file(document, path)
+    document.path, document.dirty = path, False
+    document.name = os.path.splitext(os.path.basename(path))[0]
+
+
+def write_document_file(document: Document, path: str) -> None:
+    """Write a document atomically without changing its path, name or dirty flag."""
     payload: dict[str, Any] = {
         "format": FORMAT_ID,
         "schema_version": SCHEMA_VERSION,
@@ -48,8 +55,6 @@ def save_document(document: Document, path: str) -> None:
             raise
     except OSError as exc:
         raise DocumentError(f"Could not save '{path}': {exc.strerror or exc}.") from exc
-    document.path, document.dirty = path, False
-    document.name = os.path.splitext(os.path.basename(path))[0]
 
 
 def load_document(path: str) -> tuple[Document, dict[str, ShapeSignature]]:
