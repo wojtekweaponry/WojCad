@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write   # to publish results to the ci-results-* branches
+
 jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
@@ -18,6 +21,10 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -30,38 +37,69 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 libglib2.0-0
 
       - name: Install
+        id: install
+        continue-on-error: true
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          set -o pipefail
+          mkdir -p ci
+          { python -m pip install --upgrade pip && pip install -r requirements.txt; } 2>&1 | tee ci/install.txt
+          pip freeze > ci/pip-freeze.txt
+          python -c "import sys, platform; print(sys.version); print(platform.platform())" > ci/platform.txt
 
-      - name: Library versions
-        run: python -c "import importlib.metadata as m; print('cadquery-ocp', m.version('cadquery-ocp')); print('PySide6', m.version('PySide6'))"
+      - name: Tests
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python -m pytest -q -rsx -p no:cacheprovider tests --junitxml=ci/test-results.xml --tb=long 2>&1 | tee ci/pytest.txt
 
-      - name: Tests (no skips allowed)
-        run: python -m pytest -q -rs -p no:cacheprovider tests --junitxml=test-results.xml
-
-      - name: Fail if any test was skipped
+      - name: Skipped tests are failures
+        id: skips
+        continue-on-error: true
         shell: python
         run: |
           import sys, xml.etree.ElementTree as ET
-          root = ET.parse("test-results.xml").getroot()
+          root = ET.parse("ci/test-results.xml").getroot()
           suites = [root] if root.tag == "testsuite" else list(root)
           skipped = sum(int(s.get("skipped", 0)) for s in suites)
           print(f"skipped tests: {skipped}")
           sys.exit(1 if skipped else 0)
 
       - name: End-to-end Milestone 1 check on real OCCT
-        run: python scripts/verify_milestone1.py out
+        id: e2e
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python scripts/verify_milestone1.py out 2>&1 | tee ci/e2e.txt
 
-      - name: Keep outputs
+      - name: Publish results to branch ci-results-${{ runner.os }}
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: results-${{ matrix.os }}
-          path: |
-            test-results.xml
-            out/
-          if-no-files-found: ignore
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat > ci/summary.txt <<EOF
+          commit:  ${GITHUB_SHA}
+          run:     ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          install: ${{ steps.install.outcome }}
+          tests:   ${{ steps.tests.outcome }}
+          skips:   ${{ steps.skips.outcome }}
+          e2e:     ${{ steps.e2e.outcome }}
+          EOF
+          cp -r out ci/ 2>/dev/null || true
+          cd ci
+          git init -q
+          git config user.name "forgecad-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout -q -b "ci-results-${RUNNER_OS}"
+          git add -A
+          git commit -q -m "CI results for ${GITHUB_SHA} on ${RUNNER_OS}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "ci-results-${RUNNER_OS}"
+
+      - name: Fail the job if anything failed
+        if: steps.install.outcome != 'success' || steps.tests.outcome != 'success' || steps.skips.outcome != 'success' || steps.e2e.outcome != 'success'
+        run: |
+          cat ci/summary.txt
+          exit 1
