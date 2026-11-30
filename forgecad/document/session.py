@@ -13,7 +13,10 @@ from forgecad.commands.base import Command, CommandBus
 from forgecad.core.errors import ExchangeError
 from forgecad.document.document import Document
 from forgecad.document.persistence import load_document, save_document
-from forgecad.exchange.step import ExportReport, export_step
+from forgecad.exchange.iges import export_iges
+from forgecad.exchange.report import ExportReport
+from forgecad.exchange.step import export_step
+from forgecad.exchange.stl import export_stl
 from forgecad.features.engine import RecomputeReport, recompute
 from forgecad.kernel.interface import GeometryKernel
 from forgecad.kernel.types import compare_signatures
@@ -86,12 +89,39 @@ class Session:
                     f"'{feature.name}' rebuilt differently from when it was saved: " + " ".join(problems))
         return session
 
-    def export_step(self, path: str, unit: str | None = None) -> ExportReport:
+    def export(self, path: str, fmt: str | None = None, unit: str | None = None,
+               quality: str = "fine") -> ExportReport:
+        """Export all valid bodies, verified. Format comes from `fmt` or the file extension."""
+        fmt = (fmt or format_from_extension(path)).lower()
         bodies = self.document.valid_bodies()
         if not bodies:
             raise ExchangeError("There is no valid solid body to export.")
         stale = [f.name for f in self.document.bodies() if f not in bodies]
-        report = export_step(self.kernel, [f.result for f in bodies], path, unit or self.document.units)
+        shapes = [f.result for f in bodies]
+        unit = unit or self.document.units
+        if fmt == "step":
+            report = export_step(self.kernel, shapes, path, unit)
+        elif fmt == "iges":
+            report = export_iges(self.kernel, shapes, path, unit)
+        elif fmt == "stl":
+            report = export_stl(self.kernel, shapes, path, quality)
+        else:
+            raise ExchangeError(f"Unsupported export format '{fmt}'.")
         if stale:
             report.warnings.append("Not exported because they are failed or blocked: " + ", ".join(stale) + ".")
         return report
+
+    def export_step(self, path: str, unit: str | None = None) -> ExportReport:
+        return self.export(path, "step", unit)
+
+
+_EXTENSIONS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges", ".stl": "stl"}
+
+
+def format_from_extension(path: str) -> str:
+    import os
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in _EXTENSIONS:
+        raise ExchangeError(f"Cannot tell the file format from '{os.path.basename(path)}'. "
+                            "Use .step, .stp, .iges, .igs or .stl.")
+    return _EXTENSIONS[ext]

@@ -171,21 +171,33 @@ class DeleteFeature(Command):
         return {}
 
 
+_IMPORT_FORMATS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges"}
+
+
 @register_command
 @dataclass
-class ImportStep(Command):
-    """Read a STEP file and add its geometry as a non-parametric body."""
+class ImportFile(Command):
+    """Read a STEP or IGES file and add its geometry as a non-parametric body."""
 
-    name = "import_step"
-    label = "Import STEP"
+    name = "import_file"
+    label = "Import"
     path: str = ""
 
+    def _format(self) -> str:
+        fmt = _IMPORT_FORMATS.get(os.path.splitext(self.path)[1].lower())
+        if fmt is None:
+            raise CommandError(f"'{os.path.basename(self.path)}' is not a STEP (.step, .stp) "
+                               "or IGES (.iges, .igs) file.")
+        return fmt
+
     def validate(self, document) -> None:
+        self._format()
         if not os.path.isfile(self.path):
             raise CommandError(f"File not found: {self.path}")
 
     def apply(self, document, kernel) -> dict[str, Any]:
-        shape = kernel.import_step(self.path)
+        fmt = self._format()
+        shape = kernel.import_step(self.path) if fmt == "step" else kernel.import_iges(self.path)
         problems = kernel.check(shape)
         if problems:
             raise CommandError(f"'{os.path.basename(self.path)}' contains invalid geometry ("
@@ -195,3 +207,12 @@ class ImportStep(Command):
             {"source": os.path.basename(self.path), "brep": kernel.serialize(shape)})
         document.add_feature(feature)
         return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class ImportStep(ImportFile):
+    """Kept for compatibility with scripts written against 0.1.0."""
+
+    name = "import_step"
+    label = "Import STEP"

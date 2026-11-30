@@ -39,6 +39,9 @@ class FakeKernel(GeometryKernel):
         self.fail_extrude = False      # make the next extrusions fail, to test failure handling
         self.corrupt_export = False    # write a wrong volume, to test export verification
         self.volume_scale = 1.0        # simulate a kernel change, to test reload verification
+        self.iges_as_surfaces = False  # IGES reads back without solids, as many readers do
+        self.stl_scale = 1.0           # distort the STL, to test mesh verification
+        self.stl_drop_triangle = False  # leave a hole in the STL, to test watertightness checks
 
     def version(self) -> str:
         return "fake 1"
@@ -107,3 +110,43 @@ class FakeKernel(GeometryKernel):
                 return Shape(json.loads(fh.read().splitlines()[2]))
         except (OSError, IndexError, ValueError) as exc:
             raise KernelError(f"Not a readable STEP file: {path}") from exc
+
+    # IGES: a real global section (so unit detection is exercised) + JSON payload.
+    def export_iges(self, shape, path, unit) -> None:
+        flag, name = (1, "4HINCH") if unit == "inch" else (2, "2HMM")
+        native = dict(shape.native)
+        if self.iges_as_surfaces:
+            native["solids"], native["volume"] = 0, 0.0
+        glob = (f"1H,,1H;,4Hfake,8Hpart.igs,4Hfake,3H1.0,32,38,6,308,15,4Hfake,1.0,{flag},{name},"
+                "1,0.1,15H20261129.120000,0.001,1000.0,4Hnone,4Hnone,11,0;")
+        lines = ["fake IGES".ljust(72) + "S      1"]
+        for i in range(0, len(glob), 72):
+            lines.append(glob[i:i + 72].ljust(72) + f"G{i // 72 + 1:7d}")
+        lines.append("PAYLOAD " + json.dumps(native))
+        with open(path, "w", encoding="ascii") as fh:
+            fh.write("\n".join(lines) + "\n")
+
+    def import_iges(self, path) -> Shape:
+        try:
+            with open(path, "r", encoding="ascii") as fh:
+                payload = next(ln for ln in fh if ln.startswith("PAYLOAD "))
+            return Shape(json.loads(payload[8:]))
+        except (OSError, StopIteration, ValueError) as exc:
+            raise KernelError(f"Not a readable IGES file: {path}") from exc
+
+    def export_stl(self, shape, path, linear_deflection, angular_deflection) -> None:
+        """Writes a real binary STL of the shape's bounding box (exact only for boxes)."""
+        import struct
+        x0, y0, z0, x1, y1, z1 = shape.native["bbox"]
+        if self.stl_scale != 1.0:
+            x1 = x0 + (x1 - x0) * self.stl_scale
+        c = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
+             (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+        faces = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+                 (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+        if self.stl_drop_triangle:
+            faces = faces[1:]
+        with open(path, "wb") as fh:
+            fh.write(b"\0" * 80 + struct.pack("<I", len(faces)))
+            for f in faces:
+                fh.write(struct.pack("<12fH", 0, 0, 0, *c[f[0]], *c[f[1]], *c[f[2]], 0))

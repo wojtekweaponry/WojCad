@@ -7,15 +7,16 @@ file. The caller receives a report either way.
 """
 from __future__ import annotations
 
-import os
 import re
-from dataclasses import dataclass, field
 from typing import Sequence
 
 from forgecad.core.errors import ExchangeError, KernelError
 from forgecad.core.units import validate_unit
+from forgecad.exchange.report import ExportReport
 from forgecad.kernel.interface import GeometryKernel
-from forgecad.kernel.types import Shape, ShapeSignature, compare_signatures
+from forgecad.kernel.types import Shape, compare_signatures
+
+__all__ = ["ExportReport", "detect_step_length_unit", "export_step", "prepare_export"]
 
 _INCH = re.compile(r"CONVERSION_BASED_UNIT\s*\(\s*'INCH'", re.IGNORECASE)
 _MILLI = re.compile(r"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.\s*\)")
@@ -33,39 +34,22 @@ def detect_step_length_unit(text: str) -> str | None:
     return None
 
 
-@dataclass
-class ExportReport:
-    path: str
-    unit: str
-    verified: bool = False
-    problems: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-    model: ShapeSignature | None = None
-    reimported: ShapeSignature | None = None
-
-    @property
-    def ok(self) -> bool:
-        return self.verified and not self.problems
-
-    def summary(self) -> str:
-        name = os.path.basename(self.path)
-        if self.ok:
-            text = (f"Exported and verified {name}: {self.reimported.solids} solid(s), "
-                    f"volume {self.reimported.volume:.3f} mm^3, units {self.unit}.")
-            return text + (" Notes: " + " ".join(self.warnings) if self.warnings else "")
-        return f"Export of {name} FAILED verification: " + " ".join(self.problems)
-
-
-def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit: str = "mm") -> ExportReport:
-    """Write shapes to a STEP file, then reopen the file and verify it."""
-    validate_unit(unit)
+def prepare_export(kernel: GeometryKernel, shapes: Sequence[Shape]) -> Shape:
+    """Combine and check the shapes to export. Raises ExchangeError if unusable."""
     if not shapes:
         raise ExchangeError("There is no valid solid to export.")
     shape = kernel.compound(list(shapes))
     problems = kernel.check(shape)
     if problems:
         raise ExchangeError("The model is not valid and was not exported: " + "; ".join(problems) + ".")
-    report = ExportReport(path=path, unit=unit, model=kernel.signature(shape))
+    return shape
+
+
+def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit: str = "mm") -> ExportReport:
+    """Write shapes to a STEP file, then reopen the file and verify it."""
+    validate_unit(unit)
+    shape = prepare_export(kernel, shapes)
+    report = ExportReport(path=path, fmt="STEP", unit=unit, model=kernel.signature(shape))
     try:
         kernel.export_step(shape, path, unit)
     except KernelError as exc:
@@ -91,4 +75,6 @@ def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit
     report.problems += mismatches
     report.warnings += notes
     report.verified = True
+    report.facts = (f"{report.reimported.solids} solid(s), volume {report.reimported.volume:.3f} mm^3, "
+                    f"units {unit}.")
     return report

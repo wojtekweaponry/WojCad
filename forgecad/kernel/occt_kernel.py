@@ -18,6 +18,9 @@ from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
                                 BRepBuilderAPI_MakeWire)
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.IGESControl import IGESControl_Controller, IGESControl_Reader, IGESControl_Writer
+from OCP.StlAPI import StlAPI_Writer
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.BRepTools import BRepTools
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
@@ -235,12 +238,15 @@ class OcctKernel(GeometryKernel):
             raise KernelError(f"OCCT could not write the STEP file '{path}'.")
 
     def import_step(self, path: str) -> Shape:
+        return self._read_xstep(STEPControl_Reader(), path, "STEP")
+
+    @staticmethod
+    def _read_xstep(reader, path: str, kind: str) -> Shape:
         if not os.path.isfile(path):
             raise KernelError(f"File not found: {path}")
-        reader = STEPControl_Reader()
         Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")  # always read into mm
         if reader.ReadFile(path) != IFSelect_RetDone:
-            raise KernelError(f"'{os.path.basename(path)}' could not be read as a STEP file.")
+            raise KernelError(f"'{os.path.basename(path)}' could not be read as a {kind} file.")
         reader.TransferRoots()
         if reader.NbShapes() < 1:
             raise KernelError(f"'{os.path.basename(path)}' contains no geometry.")
@@ -248,3 +254,33 @@ class OcctKernel(GeometryKernel):
         if native.IsNull():
             raise KernelError(f"'{os.path.basename(path)}' contains no geometry.")
         return Shape(native)
+
+    def export_iges(self, shape: Shape, path: str, unit: str) -> None:
+        codes = {"mm": "MM", "inch": "IN"}
+        if unit not in codes:
+            raise KernelError(f"IGES export does not support the unit '{unit}'.")
+        IGESControl_Controller.Init_s()
+        writer = IGESControl_Writer(codes[unit], 1)   # 1 = B-rep (solid) mode
+        if not writer.AddShape(shape.native):
+            raise KernelError("OCCT could not translate the shape to IGES.")
+        writer.ComputeModel()
+        if not writer.Write(path):
+            raise KernelError(f"OCCT could not write the IGES file '{path}'.")
+
+    def import_iges(self, path: str) -> Shape:
+        IGESControl_Controller.Init_s()
+        return self._read_xstep(IGESControl_Reader(), path, "IGES")
+
+    def export_stl(self, shape: Shape, path: str, linear_deflection: float,
+                   angular_deflection: float) -> None:
+        if not (linear_deflection > 0 and angular_deflection > 0):
+            raise KernelError("Mesh tolerances must be greater than zero.")
+        mesh = BRepMesh_IncrementalMesh(shape.native, float(linear_deflection), False,
+                                        float(angular_deflection), True)
+        mesh.Perform()
+        if not mesh.IsDone():
+            raise KernelError("OCCT could not triangulate the model.")
+        writer = StlAPI_Writer()
+        writer.ASCIIMode = False
+        if not writer.Write(shape.native, path):
+            raise KernelError(f"OCCT could not write the STL file '{path}'.")

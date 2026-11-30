@@ -7,12 +7,13 @@ from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
-from PySide6.QtWidgets import (QDialog, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
-                               QMessageBox, QPlainTextEdit, QStackedWidget, QToolBar)
+from PySide6.QtWidgets import (QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QLabel,
+                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressDialog,
+                               QStackedWidget, QToolBar)
 
 from forgecad.app_info import APP_NAME, FILE_EXTENSION
 from forgecad.commands.modeling import (AddCircle, AddRectangle, CreateExtrude, CreateSketch,
-                                        DeleteFeature, ImportStep, RemoveSketchEntities,
+                                        DeleteFeature, ImportFile, RemoveSketchEntities,
                                         SetFeatureParams, SetSuppressed)
 from forgecad.core.errors import ForgeCadError
 from forgecad.document.session import Session
@@ -26,6 +27,9 @@ from forgecad.ui.viewport import NullViewport
 log = logging.getLogger(__name__)
 _DOC_FILTER = f"{APP_NAME} documents (*{FILE_EXTENSION})"
 _STEP_FILTER = "STEP files (*.step *.stp)"
+_IMPORT_FILTER = "CAD exchange files (*.step *.stp *.iges *.igs);;STEP files (*.step *.stp);;IGES files (*.iges *.igs)"
+_EXPORT_FILTERS = {"step": "STEP files (*.step *.stp)", "iges": "IGES files (*.igs *.iges)", "stl": "STL mesh (*.stl)"}
+_EXPORT_EXT = {"step": ".step", "iges": ".igs", "stl": ".stl"}
 
 
 class MainWindow(QMainWindow):
@@ -102,11 +106,17 @@ class MainWindow(QMainWindow):
         self.act_open = a("&Open...", self.open_document, K.Open)
         self.act_save = a("&Save", self.save_document, K.Save)
         self.act_save_as = a("Save &As...", self.save_document_as, "Ctrl+Shift+S")
-        self.act_import = a("&Import STEP...", self.import_step, "Ctrl+I")
-        self.act_export = a("&Export STEP...", self.export_step, "Ctrl+E")
+        self.act_import = a("&Import STEP / IGES...", self.import_file, "Ctrl+I")
+        self.act_export = a("&Export STEP...", lambda: self.export_file("step"), "Ctrl+E")
+        self.act_export_iges = a("Export &IGES...", lambda: self.export_file("iges"))
+        self.act_export_stl = a("Export ST&L...", lambda: self.export_file("stl"))
+        self.act_batch = a("&Batch Export...", self.batch_export)
+        self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
-        file_menu.addActions([self.act_import, self.act_export])
+        file_menu.addAction(self.act_import)
+        file_menu.addActions(self._export_actions)
+        file_menu.addAction(self.act_batch)
         file_menu.addSeparator()
         file_menu.addAction(a("E&xit", self.close, K.Quit))
 
@@ -222,7 +232,8 @@ class MainWindow(QMainWindow):
         for act in (*self._view_actions, self.act_fit, self.act_persp, self.act_grid):
             act.setEnabled(not in_sketch)
         self.act_extrude.setEnabled(any(isinstance(f, SketchFeature) for f in doc.features))
-        self.act_export.setEnabled(bool(doc.valid_bodies()))
+        for act in self._export_actions:
+            act.setEnabled(bool(doc.valid_bodies()))
         self._sync_tool_actions(self.canvas.tool())
 
         summary = self.session.report.summary()
@@ -380,16 +391,27 @@ class MainWindow(QMainWindow):
             self._say(f"Saved {saved}")
         return bool(saved)
 
-    def export_step(self) -> None:
-        suggested = os.path.splitext(self.session.document.path or self.session.document.name)[0] + ".step"
-        path, _ = QFileDialog.getSaveFileName(self, "Export STEP", suggested, _STEP_FILTER)
+    def export_file(self, fmt: str) -> None:
+        base = os.path.splitext(self.session.document.path or self.session.document.name)[0]
+        path, _ = QFileDialog.getSaveFileName(self, f"Export {fmt.upper()}", base + _EXPORT_EXT[fmt],
+                                              _EXPORT_FILTERS[fmt])
         if not path:
             return
-        if not path.lower().endswith((".step", ".stp")):
-            path += ".step"
-        report = self._run(lambda: self.session.export_step(path))
+        if os.path.splitext(path)[1].lower() not in {".step", ".stp", ".igs", ".iges", ".stl"}:
+            path += _EXPORT_EXT[fmt]
+        quality = "fine"
+        if fmt == "stl":
+            from forgecad.exchange.stl import STL_QUALITY
+            labels = [v[0] for v in STL_QUALITY.values()]
+            choice, ok = QInputDialog.getItem(self, "STL quality", "Mesh accuracy:", labels, 0, False)
+            if not ok:
+                return
+            quality = next(k for k, v in STL_QUALITY.items() if v[0] == choice)
+        report = self._run(lambda: self.session.export(path, fmt=fmt, quality=quality))
         if report is None:
             return
+        for note in report.warnings:
+            self._say("Note: " + note)
         self._say(report.summary())
         if report.ok:
             QMessageBox.information(self, APP_NAME, report.summary())
@@ -397,11 +419,54 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, report.summary()
                                 + "\n\nDo not rely on this file until the problem is understood.")
 
-    def import_step(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import STEP", "", _STEP_FILTER)
+    def export_step(self) -> None:
+        self.export_file("step")
+
+    def batch_export(self) -> None:
+        from forgecad.exchange.batch import batch_export, find_documents, summarize
+        source = QFileDialog.getExistingDirectory(self, "Folder with documents to export")
+        if not source:
+            return
+        sources = find_documents(source, recursive=False)
+        if not sources:
+            QMessageBox.information(self, APP_NAME, f"No {FILE_EXTENSION} documents in {source}.")
+            return
+        out = QFileDialog.getExistingDirectory(self, "Folder to write the exported files to", source)
+        if not out:
+            return
+        fmt, ok = QInputDialog.getItem(self, "Batch export", f"Export {len(sources)} document(s) as:",
+                                       ["STEP", "IGES", "STL"], 0, False)
+        if not ok:
+            return
+        overwrite = QMessageBox.question(
+            self, APP_NAME, "Overwrite files that already exist in the output folder?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+        dialog = QProgressDialog("Exporting...", "Cancel", 0, len(sources), self)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+
+        def progress(done: int, total: int, name: str) -> bool:
+            dialog.setValue(done)
+            dialog.setLabelText(f"Exporting {name}..." if name else "Done")
+            QApplication.processEvents()
+            return not dialog.wasCanceled()
+
+        results = self._run(lambda: batch_export(sources, out, self.kernel, fmt.lower(),
+                                                 overwrite=overwrite, progress=progress))
+        dialog.close()
+        if results is None:
+            return
+        text = summarize(results)
+        self._say(text)
+        good = sum(1 for r in results if r.ok)
+        box = QMessageBox.information if good == len(results) else QMessageBox.warning
+        box(self, APP_NAME, text.splitlines()[0] + "\n\nDetails are in the Messages panel.")
+
+    def import_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import", "", _IMPORT_FILTER)
         if not path:
             return
-        result = self._run(lambda: self.session.execute(ImportStep(path)))
+        result = self._run(lambda: self.session.execute(ImportFile(path)))
         if not result:
             return
         feature = self.session.document.find(result["feature_id"])
@@ -414,6 +479,9 @@ class MainWindow(QMainWindow):
         self.tree.populate(self.session.document, feature.id)
         self.props.show_feature(feature)
         self.viewport.fit()
+
+    def import_step(self) -> None:
+        self.import_file()
 
     def closeEvent(self, event) -> None:
         if self._confirm_discard():

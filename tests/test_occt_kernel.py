@@ -147,3 +147,36 @@ def test_importing_garbage_is_rejected(occt_kernel, tmp_path):
     with pytest.raises(CommandError):
         s.execute_dict({"command": "import_step", "path": str(bad)})
     assert s.document.features == []
+
+
+@pytest.mark.parametrize("quality", ["fine", "coarse"])
+def test_stl_export_is_watertight_and_close_to_the_model(occt_kernel, tmp_path, quality):
+    s = Session(occt_kernel)
+    make_plate(s)
+    report = s.export(str(tmp_path / f"plate_{quality}.stl"), quality=quality)
+    assert report.ok, report.summary()
+
+
+@pytest.mark.parametrize("unit", ["mm", "inch"])
+def test_iges_export_and_import(occt_kernel, tmp_path, unit):
+    s = Session(occt_kernel)
+    _, eid = make_plate(s)
+    path = str(tmp_path / f"plate_{unit}.igs")
+    report = s.export(path, unit=unit)
+    assert report.ok, report.summary()
+    other = Session(occt_kernel)
+    iid = other.execute_dict({"command": "import_file", "path": path})["feature_id"]
+    imported = other.document.find(iid)
+    assert imported.status is FeatureStatus.OK
+    assert imported.signature.area == pytest.approx(s.document.find(eid).signature.area, rel=1e-5)
+
+
+def test_batch_export_with_real_kernel(occt_kernel, tmp_path):
+    from forgecad.exchange.batch import batch_export, find_documents, summarize
+    for i, d in enumerate((5.0, 12.5)):
+        s = Session(occt_kernel)
+        _, eid = make_plate(s)
+        s.execute(SetFeatureParams(feature_id=eid, params={"distance": d}))
+        s.save(str(tmp_path / f"p{i}.fcad"))
+    results = batch_export(find_documents(str(tmp_path)), str(tmp_path / "out"), occt_kernel, "step")
+    assert len(results) == 2 and all(r.ok for r in results), summarize(results)

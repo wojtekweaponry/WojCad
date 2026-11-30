@@ -62,3 +62,15 @@ class GeometryKernel(ABC):
     @abstractmethod
     def import_step(self, path: str) -> Shape:
         """Read a STEP file; the returned shape is in millimetres."""
+
+    @abstractmethod
+    def export_iges(self, shape: Shape, path: str, unit: str) -> None: ...
+
+    @abstractmethod
+    def import_iges(self, path: str) -> Shape:
+        """Read an IGES file; the returned shape is in millimetres."""
+
+    @abstractmethod
+    def export_stl(self, shape: Shape, path: str, linear_deflection: float,
+                   angular_deflection: float) -> None:
+        """Triangulate and write a binary STL in millimetres."""
