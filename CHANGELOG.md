@@ -7,6 +7,17 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## Unreleased
+
+### Written, not yet executed
+- `scripts/setup_linux.sh`: Linux counterpart of `setup_windows.ps1` (Python
+  3.10-3.13 with 3.12 preferred, `.venv`, requirements, tests offscreen as in
+  CI, end-to-end check, application-menu and desktop entries, `.fcad` file
+  association, missing Qt/OpenGL system libraries reported with the apt
+  command). Run so far only up to the requirements install (Python detection,
+  library check and the plain-sentence failure path checked); the full run on
+  a Linux desktop is still to do.
+
 ## 0.4.0 - 2026-11-30
 
 All items pass on CI (Windows and Linux, real OCCT 7.9 and Qt 6), 264 tests,

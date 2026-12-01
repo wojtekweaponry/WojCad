@@ -15,6 +15,7 @@ rendering, mouse navigation, standard views. Check that by hand on a real
 screen and record the result in CHANGELOG.md.
 
 On a new machine: `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1`
+(Linux: `bash scripts/setup_linux.sh`)
 (or create .venv, `pip install -r requirements.txt`, `python -m pytest -q`;
 no test may be skipped), then `python -m forgecad` and work through
 "Verifying" in README.md.
