@@ -42,7 +42,15 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Linux:
+Linux (one step, as on Windows: venv, requirements, tests, end-to-end check,
+menu and desktop entries, `.fcad` association):
+
+```bash
+cd forgecad
+bash scripts/setup_linux.sh
+```
+
+Or by hand:
 
 ```bash
 cd forgecad
