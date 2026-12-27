@@ -337,6 +337,35 @@ class OcctKernel(GeometryKernel):
         op = "union" if distance > 0 else "subtract"
         return self.boolean(op, shape, tools), len(chosen)
 
+    def push_pull_up_to(self, shape: Shape, faces: dict, target: dict) -> tuple[Shape, int]:
+        from forgecad.kernel import occt_pliable as pl
+        chosen = self._select_faces(shape, faces)
+        targets = self._select_faces(shape, target)
+        if len(targets) != 1:
+            raise KernelError(f"The target rule matches {len(targets)} faces; it must pick exactly one.")
+        goal = targets[0][0]
+        if any(f.IsSame(goal) for f, _n in chosen):
+            raise KernelError("The target is one of the faces being moved; pick another face.")
+        if any(n == (0.0, 0.0, 0.0) for _f, n in chosen):
+            raise KernelError("Push/pull up to a face moves flat faces only.")
+        flat = pl.is_flat(goal)
+        roles, tools = set(), []
+        for face, n in chosen:
+            if flat:
+                role, solid, lo, hi = pl.to_flat_target(face, n, goal)
+            else:
+                role, solid, lo, hi = pl.to_curved_target(shape.native, face, n, goal)
+            vol = pl.volume_of(solid)
+            tol = 1e-6 * max(1.0, hi)
+            if self.check(Shape(solid)) or not lo - tol <= vol <= hi + tol:
+                raise KernelError("The push/pull to the target face came out wrong; refusing it.")
+            roles.add(role)
+            tools.append(Shape(solid))
+        if len(roles) > 1:
+            raise KernelError("Some faces would grow and others shrink to reach the target; move them separately.")
+        op = "union" if roles == {"add"} else "subtract"
+        return self.boolean(op, shape, tools), len(chosen)
+
     def remove_faces(self, shape: Shape, faces: dict) -> tuple[Shape, int]:
         chosen = self._select_faces(shape, faces)
         algo = BRepAlgoAPI_Defeaturing()

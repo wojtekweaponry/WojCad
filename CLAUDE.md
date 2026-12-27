@@ -29,7 +29,9 @@ References: gkv311/occt-examples and Mayo (see docs/RESOURCES.md).
 - Geometry correctness over appearance. Every kernel operation validates its
   result (`BRepCheck_Analyzer` plus analytic cross-checks where possible) and
   raises `KernelError` rather than return a shape it cannot vouch for.
-- Only `kernel/occt_kernel.py` and `ui/viewport.py` import OCP.
+- Only `kernel/occt_kernel.py`, `kernel/occt_*.py` (OCCT algorithms ported
+  from other projects, called only by `occt_kernel.py`) and `ui/viewport.py`
+  import OCP.
 - The UI never mutates a document directly; every change is a `Command`
   executed through `Session.execute` (validated, logged, undoable).
 - Exports are verified by reading the written file back.

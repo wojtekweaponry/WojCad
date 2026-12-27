@@ -298,3 +298,23 @@ def test_about_shows_licence(app, fake_kernel, monkeypatch):
     win.act_about.trigger()
     assert "AGPL-3.0-or-later" in shown["text"] and "github.com" in shown["text"]
     win.close()
+
+
+def test_pushpull_up_to_selection(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    rules = iter([{"select": "plane", "normal": "Z", "value": 10.0},
+                  {"select": "plane", "normal": "Z", "value": 22.0}])
+    picks = [(base, Shape("a")), (base, Shape("b"))]
+    answers = {}
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: answers.setdefault(id(sub), ("face", next(rules))))
+    win._picked = picks
+    win.pushpull_up_to_selection()
+    body = win.session.document.bodies()[0]
+    assert body.name.startswith("Push/pull to face") and body.signature.volume == pytest.approx(40 * 30 * 22)
+    win.session.document.dirty = False
+    win.close()

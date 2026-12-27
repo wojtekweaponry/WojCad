@@ -222,6 +222,7 @@ class MainWindow(QMainWindow):
         self.act_related = a("Include &Related Faces (same plane / radius)", self._describe_pick, "Shift+A", True)
         self.act_sel_pushpull = a("&Push/Pull Selected Faces...", self.pushpull_selection, "Ctrl+P")
         self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
+        self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
         self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
         self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
         self.act_sel_shell = a("&Shell, Leaving Selected Faces Open...", self.shell_selection)
@@ -235,7 +236,7 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
         select_menu.addSeparator()
-        select_menu.addActions([self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet,
+        select_menu.addActions([self.act_sel_pushpull, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
                                 self.act_sel_dxf, self.act_sel_gcode])
         select_menu.addSeparator()
@@ -947,6 +948,27 @@ class MainWindow(QMainWindow):
         distance = self._value("Push/pull", "Distance (mm, + adds material, - removes):", 5.0)
         if distance:
             self._after_create(self._run(lambda: self.session.execute(CreatePushPull(picked[0], picked[1], distance))))
+
+    def pushpull_up_to_selection(self) -> None:
+        """The faces picked first move until they reach the face picked last."""
+        items = []
+        for fid, sub in self._picked:
+            try:
+                kind, rule = self.kernel.selector_for(sub)
+            except ForgeCadError as exc:
+                self._say(str(exc))
+                return
+            if kind == "face":
+                items.append((fid, rule))
+        if len(items) < 2 or len({fid for fid, _r in items}) != 1:
+            self._say("Pick the face(s) to move, then Shift-click the target face last, all on one body.")
+            return
+        moving = [r for _f, r in items[:-1]]
+        if self.act_related.isChecked():
+            moving = [{k: v for k, v in r.items() if k != "within"} for r in moving]
+        faces = moving[0] if len(moving) == 1 else {"any": moving}
+        self._after_create(self._run(lambda: self.session.execute(
+            CreatePushPull(items[0][0], faces, 0.0, items[-1][1]))))
 
     def remove_selection(self) -> None:
         picked = self._picked_rules("face")

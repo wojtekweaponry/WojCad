@@ -662,7 +662,8 @@ def _check_faces(faces) -> dict:
 
 @register_feature
 class PushPullFeature(Feature):
-    """Direct edit: move flat faces of a body along their normals (+ adds, - removes)."""
+    """Direct edit: move flat faces of a body along their normals (+ adds, - removes),
+    by a distance or, when `up_to` holds a face rule, until they reach that face."""
 
     type_name = "push_pull"
     display_type = "Push/pull"
@@ -673,6 +674,7 @@ class PushPullFeature(Feature):
         self.target = ""
         self.faces: dict = {"select": "plane", "normal": "Z"}
         self.distance = 1.0
+        self.up_to: dict | None = None
         self.face_count = 0
 
     def dependencies(self) -> list[str]:
@@ -682,22 +684,34 @@ class PushPullFeature(Feature):
         return [self.target]
 
     def param_specs(self) -> list[ParamSpec]:
+        if self.up_to:
+            return []
         return [ParamSpec("distance", "Distance (mm, + adds, - removes)", "length")]
 
     def set_params(self, params: dict[str, Any]) -> None:
         merged = {**self.params_to_dict(), **params}
         if not isinstance(merged.get("target"), str) or not merged["target"]:
             raise FeatureError("Push/pull needs a target body.")
+        up_to = merged.get("up_to")
+        up_to = _check_faces(up_to) if up_to else None
         distance = require_number(merged, "distance")
-        if abs(distance) < 1e-9:
+        if abs(distance) < 1e-9 and up_to is None:
             raise FeatureError("The push/pull distance cannot be zero.")
         self.target, self.faces, self.distance = merged["target"], _check_faces(merged.get("faces")), distance
+        self.up_to = up_to
 
     def params_to_dict(self) -> dict[str, Any]:
-        return {"target": self.target, "faces": dict(self.faces), "distance": self.distance}
+        out = {"target": self.target, "faces": dict(self.faces), "distance": self.distance}
+        if self.up_to:
+            out["up_to"] = dict(self.up_to)
+        return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
-        shape, self.face_count = ctx.kernel.push_pull(_body(ctx, self.target).result, self.faces, self.distance)
+        body = _body(ctx, self.target).result
+        if self.up_to:
+            shape, self.face_count = ctx.kernel.push_pull_up_to(body, self.faces, self.up_to)
+        else:
+            shape, self.face_count = ctx.kernel.push_pull(body, self.faces, self.distance)
         return shape
 
 

@@ -205,6 +205,12 @@ class GeometryKernel(ABC):
         (positive adds material, negative removes it). Returns (shape, face count)."""
 
     @abstractmethod
+    def push_pull_up_to(self, shape: Shape, faces: dict, target: dict) -> tuple[Shape, int]:
+        """Move the selected flat faces along their normals until they end on the
+        `target` face (one face, flat or curved). A target ahead of the faces adds
+        material; a flat target behind them (inside the body) removes it."""
+
+    @abstractmethod
     def remove_faces(self, shape: Shape, faces: dict) -> tuple[Shape, int]:
         """Remove the selected faces and heal the gap (deletes holes, bosses,
         fillets...). Returns (shape, face count)."""

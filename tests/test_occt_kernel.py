@@ -702,3 +702,59 @@ def test_face_gcode_on_occt(occt_kernel, tmp_path):
     report = s.export_gcode("face", str(tmp_path / "top.nc"), CutSettings(lead_in=0), face=top)
     assert report["pierces"] == 2
     assert report["cut_length"] == pytest.approx(140 + 2 * math.pi * 5, rel=1e-6)
+
+
+# --- push/pull up to a face (ported from Pliable) --------------------------------
+def _stepped(s):
+    """40 x 30 x 10 base with a 10 x 30 boss up to Z 25 at the left end."""
+    sid = s.execute(CreateSketch(plane="XY"))["feature_id"]
+    s.execute(AddRectangle(sketch_id=sid, x1=0, y1=0, x2=40, y2=30))
+    base = s.execute(CreateExtrude(sketch_id=sid, distance=10))["feature_id"]
+    sid2 = s.execute_dict({"command": "create_sketch", "plane": "XY", "offset": 10.0})["feature_id"]
+    s.execute(AddRectangle(sketch_id=sid2, x1=0, y1=0, x2=10, y2=30))
+    return s.execute_dict({"command": "create_extrude", "sketch_id": sid2, "distance": 15,
+                           "operation": "add", "target": base})["feature_id"]
+
+
+def test_pushpull_up_to_flat_faces_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    body = _stepped(s)
+    assert occt_kernel.signature(s.document.find(body).result).volume == pytest.approx(12000 + 4500, rel=1e-9)
+    up = s.execute_dict({"command": "create_push_pull", "target": body, "distance": 0,
+                         "faces": {"select": "plane", "normal": "Z", "value": 10.0},
+                         "up_to": {"select": "plane", "normal": "Z", "value": 25.0}})["feature_id"]
+    f = s.document.find(up)
+    assert f.status.name == "OK", f.message
+    sig = occt_kernel.signature(f.result)
+    assert sig.volume == pytest.approx(40 * 30 * 25, rel=1e-9) and sig.bbox[5] == pytest.approx(25)
+    s.undo()
+    down = s.execute_dict({"command": "create_push_pull", "target": body, "distance": 0,
+                           "faces": {"select": "plane", "normal": "Z", "value": 25.0},
+                           "up_to": {"select": "plane", "normal": "Z", "value": 10.0}})["feature_id"]
+    f = s.document.find(down)
+    assert f.status.name == "OK", f.message
+    assert occt_kernel.signature(f.result).volume == pytest.approx(12000, rel=1e-9)
+
+
+def test_pushpull_up_to_curved_face_on_occt(occt_kernel):
+    """A post's side face pulled across a gap until it meets a curved wall (exact area by integration)."""
+    s = Session(occt_kernel)
+    sid = s.execute(CreateSketch(plane="XZ"))["feature_id"]
+    pts = [(0, 0), (60, 0), (60, 30), (40, 30)]
+    for a, b in zip(pts, pts[1:]):
+        s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": a[0], "y1": a[1], "x2": b[0], "y2": b[1]})
+    s.execute_dict({"command": "sketch_add_arc", "sketch_id": sid, "cx": 47.5, "cy": 20,
+                    "sx": 40, "sy": 30, "ex": 40, "ey": 10})
+    pts = [(40, 10), (10, 10), (10, 30), (0, 30), (0, 0)]
+    for a, b in zip(pts, pts[1:]):
+        s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": a[0], "y1": a[1], "x2": b[0], "y2": b[1]})
+    eid = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 20})["feature_id"]
+    before = occt_kernel.signature(s.document.find(eid).result).volume
+    pid = s.execute_dict({"command": "create_push_pull", "target": eid, "distance": 0,
+                          "faces": {"select": "plane", "normal": "X", "value": 10.0},
+                          "up_to": {"select": "cylinder"}})["feature_id"]
+    f = s.document.find(pid)
+    assert f.status.name == "OK", f.message
+    r = 12.5
+    area = 20 * 37.5 - (10 * math.sqrt(r * r - 100) + r * r * math.asin(10 / r))
+    assert occt_kernel.signature(f.result).volume == pytest.approx(before + 20 * area, rel=1e-6)

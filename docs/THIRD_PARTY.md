@@ -41,10 +41,11 @@ replaces the closed-source decision of 2026-11-29.
 
 ## Copied or adapted third-party code
 
-None. Add a row here before adding any.
+Add a row here in the same commit as the copied code.
 
 | File(s) in ForgeCAD | Source | Licence | Notes |
 |---|---|---|---|
+| forgecad/kernel/occt_pliable.py | Pliable, core/src/pliable/pushpull_upto.py and pushpull_curved.py, commit 0b5429c (https://github.com/DesignWeaver3D/Pliable) | AGPL-3.0-or-later | Push/pull up to a flat or curved face. Adapted to OCCT 7.9; reverse (remove) case and stricter volume checks added. |
 
 This file records engineering policy, not legal advice. Before selling or
 distributing ForgeCAD, have the final dependency list and packaging reviewed.

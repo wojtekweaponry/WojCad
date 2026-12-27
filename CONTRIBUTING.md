@@ -26,7 +26,8 @@ what is planned. Good first issues are labelled `good first issue`.
   analytic cross-check, such as exact volume, where possible) and raises
   `KernelError` rather than return a shape it cannot vouch for.
 - **Every export is verified by reading the written file back.**
-- **Only `kernel/occt_kernel.py` and `ui/viewport.py` import OCP.**
+- **Only `kernel/occt_kernel.py`, `kernel/occt_*.py` (ported OCCT algorithms)
+  and `ui/viewport.py` import OCP.**
 - **The UI never changes a document directly**: every change is a `Command`
   run through `Session.execute` (validated, logged, undoable).
 - **Errors shown to users are plain sentences**, never tracebacks.

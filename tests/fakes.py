@@ -166,6 +166,19 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The subtract leaves no material.")
         return Shape(n), 1
 
+    def push_pull_up_to(self, shape, faces, target):
+        """Stand-in: top/bottom face of a box ({"plane", "Z", value}) to a Z plane target."""
+        from forgecad.kernel.interface import check_face_selector
+        check_face_selector(target)
+        if target.get("select") != "plane" or target.get("normal") != "Z":
+            raise KernelError("The test kernel only reaches flat targets facing Z.")
+        z0, z1 = shape.native["bbox"][2], shape.native["bbox"][5]
+        top = faces.get("value") == z1
+        distance = (target["value"] - z1) if top else (z0 - target["value"])
+        if abs(distance) < 1e-9:
+            raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
+        return self.push_pull(shape, faces, distance)
+
     def remove_faces(self, shape, faces):
         """Stand-in: "removes" faces by restoring a recorded pre-hole volume if present."""
         from forgecad.kernel.interface import check_face_selector
