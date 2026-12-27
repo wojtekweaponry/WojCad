@@ -240,6 +240,19 @@ class FakeKernel(GeometryKernel):
         c = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
         return [("line", c[i], c[(i + 1) % 4]) for i in range(4)]
 
+    def projected_view(self, shapes, view):
+        """Stand-in: the bounding box outline of each shape seen from that side."""
+        axes = {"front": (0, 2), "top": (0, 1), "right": (1, 2)}
+        if view not in axes:
+            raise KernelError(f"The test kernel cannot draw the {view} view.")
+        i, j = axes[view]
+        out = []
+        for shape in shapes:
+            b = shape.native["bbox"]
+            c = [(b[i], b[j]), (b[i + 3], b[j]), (b[i + 3], b[j + 3]), (b[i], b[j + 3])]
+            out += [("line", c[k], c[(k + 1) % 4]) for k in range(4)]
+        return out, []
+
     def face_profile(self, face):
         raise KernelError("Picking is not available in the test kernel.")
 

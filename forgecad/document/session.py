@@ -6,6 +6,8 @@ module will drive the same object.
 """
 from __future__ import annotations
 
+import os
+
 from typing import Any, Callable
 
 import forgecad.commands  # noqa: F401  (registers commands)
@@ -132,6 +134,19 @@ class Session:
         if not curves:
             raise ExchangeError(f"The {plane} plane at offset {offset:g} mm does not cut any body.")
         return write_dxf(curves, path, layer="SECTION")
+
+    def export_drawing(self, path: str, views=("front", "top", "right", "iso"),
+                       svg: bool = True, dimensions: bool = True) -> dict:
+        """Shop drawing of all valid bodies: hidden-line views in third-angle layout,
+        as a verified DXF (and a printable 1:1 SVG next to it)."""
+        from forgecad.exchange.drawing import write_drawing
+        bodies = [b.result for b in self.document.valid_bodies()]
+        if not bodies:
+            raise ExchangeError("There is no valid solid body to draw.")
+        projected = {v: self.kernel.projected_view(bodies, v) for v in views}
+        svg_path = os.path.splitext(path)[0] + ".svg" if svg else None
+        return write_drawing(projected, path, title=self.document.name, svg_path=svg_path,
+                             dimensions=dimensions)
 
     def export_sketch_dxf(self, sketch_id: str, path: str) -> dict:
         from forgecad.exchange.dxf import sketch_entities, write_dxf

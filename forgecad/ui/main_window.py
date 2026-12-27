@@ -158,12 +158,14 @@ class MainWindow(QMainWindow):
         self.act_export_stl = a("Export ST&L...", lambda: self.export_file("stl"))
         self.act_batch = a("&Batch Export...", self.batch_export)
         self.act_export_section = a("Export &Section as DXF...", self.export_section_dxf)
+        self.act_export_drawing = a("Export &Drawing (DXF + printable SVG)...", self.export_drawing, "Ctrl+D")
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
         file_menu.addAction(self.act_import)
         file_menu.addActions(self._export_actions)
         file_menu.addAction(self.act_export_section)
+        file_menu.addAction(self.act_export_drawing)
         file_menu.addAction(self.act_batch)
         file_menu.addSeparator()
         file_menu.addAction(a("E&xit", self.close, K.Quit))
@@ -1163,6 +1165,11 @@ class MainWindow(QMainWindow):
         path = self._dxf_save_path("Export sketch as DXF", "_sketch")
         if path:
             self._dxf_done(self._run(lambda: self.session.export_sketch_dxf(self._active_sketch, path)))
+
+    def export_drawing(self) -> None:
+        path = self._dxf_save_path("Export drawing", "_drawing")
+        if path:
+            self._dxf_done(self._run(lambda: self.session.export_drawing(path)))
 
     def export_section_dxf(self) -> None:
         plane, ok = QInputDialog.getItem(self, "Section DXF", "Cut with plane:", ["XY", "XZ", "YZ"], 0, False)

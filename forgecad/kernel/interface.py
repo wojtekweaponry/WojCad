@@ -248,6 +248,12 @@ class GeometryKernel(ABC):
         in the plane's own coordinates."""
 
     @abstractmethod
+    def projected_view(self, shapes: list[Shape], view: str) -> tuple[list[tuple], list[tuple]]:
+        """Hidden-line projection of the shapes for a drawing view ("front", "top",
+        "right", "iso"): (visible curves, hidden curves) as 2D tuples in the view plane.
+        Front looks along +Y, top along -Z, right along -X (third-angle layout)."""
+
+    @abstractmethod
     def face_profile(self, face: Shape) -> tuple[Plane, list[tuple]]:
         """Outline of a flat face as 2D curves, seen from outside the part."""
 

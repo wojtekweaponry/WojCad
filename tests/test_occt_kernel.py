@@ -654,3 +654,23 @@ def test_move_body_on_occt(occt_kernel):
     assert sig.volume == pytest.approx(40 * 30 * 10 - math.pi * 25 * 10, rel=1e-9)
     # Rotating 90 deg about X maps (x, y, z) to (x, -z, y); then +100 in X and +5 in Z.
     assert sig.bbox == pytest.approx((100, -10, 5, 140, 0, 35), abs=1e-6)
+
+
+def test_drawing_views_on_occt(occt_kernel, tmp_path):
+    pytest.importorskip("ezdxf")
+    from forgecad.exchange.drawing import clean
+    from forgecad.exchange.dxf import _length
+    s = Session(occt_kernel)
+    _, eid = make_plate(s)                         # 40 x 30 x 10, R5 hole through Z at (20, 15)
+    body = [s.document.find(eid).result]
+    vis, hid = clean(*occt_kernel.projected_view(body, "top"))
+    assert sum(_length(e) for e in vis) == pytest.approx(140 + 2 * math.pi * 5, rel=1e-6)
+    vis, hid = clean(*occt_kernel.projected_view(body, "front"))
+    assert sum(_length(e) for e in vis) == pytest.approx(100, rel=1e-6)
+    xs = sorted({round(p[0], 6) for e in hid if e[0] == "line" for p in (e[1], e[2])})
+    assert 15.0 in xs and 25.0 in xs                 # the hole's hidden outline
+    vis, _ = occt_kernel.projected_view(body, "iso")
+    assert vis
+    report = s.export_drawing(str(tmp_path / "plate.dxf"))
+    assert report["views"] == ["front", "top", "right", "iso"] and report["hidden"] >= 2
+    assert (tmp_path / "plate.svg").stat().st_size > 1000

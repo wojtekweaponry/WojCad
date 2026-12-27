@@ -617,6 +617,46 @@ class OcctKernel(GeometryKernel):
             raise KernelError("That plane does not cut the body.")
         return curves
 
+    _VIEWS = {   # direction toward the viewer, view x-axis
+        "front": ((0.0, -1.0, 0.0), (1.0, 0.0, 0.0)),
+        "top": ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0)),
+        "right": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+        "iso": ((1.0, -1.0, 1.0), (1.0, 1.0, 0.0)),
+    }
+
+    def projected_view(self, shapes: list[Shape], view: str) -> tuple[list[tuple], list[tuple]]:
+        from OCP.BRepLib import BRepLib
+        from OCP.HLRAlgo import HLRAlgo_Projector
+        from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
+        if view not in self._VIEWS:
+            raise KernelError(f"Unknown drawing view '{view}'.")
+        if not shapes:
+            raise KernelError("There is no body to draw.")
+        d, xd = self._VIEWS[view]
+        algo = HLRBRep_Algo()
+        for shape in shapes:
+            algo.Add(shape.native)
+        algo.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(*d), gp_Dir(*xd))))
+        algo.Update()
+        algo.Hide()
+        hlr = HLRBRep_HLRToShape(algo)
+        flat = Plane((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+
+        def collect(parts) -> list[tuple]:
+            out = []
+            for part in parts:
+                if part is None or part.IsNull():
+                    continue
+                BRepLib.BuildCurves3d_s(part)
+                out += self._edges_to_2d(part, flat)
+            return out
+
+        visible = collect([hlr.VCompound(), hlr.OutLineVCompound()])
+        hidden = collect([hlr.HCompound(), hlr.OutLineHCompound()])
+        if not visible:
+            raise KernelError(f"The {view} view came out empty.")
+        return visible, hidden
+
     def face_profile(self, face: Shape) -> tuple[Plane, list[tuple]]:
         native = face.native
         if native.ShapeType() != ta.TopAbs_FACE:
