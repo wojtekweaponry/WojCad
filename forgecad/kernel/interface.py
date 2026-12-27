@@ -201,8 +201,10 @@ class GeometryKernel(ABC):
 
     @abstractmethod
     def push_pull(self, shape: Shape, faces: dict, distance: float) -> tuple[Shape, int]:
-        """Move the selected flat faces along their outward normals by `distance`
-        (positive adds material, negative removes it). Returns (shape, face count)."""
+        """Move the selected faces along their outward normals by `distance`
+        (positive adds material, negative removes it). Flat faces move as prisms;
+        curved faces (cylinders, cones...) are offset along the surface, so a hole
+        wall pulled by +1 makes the hole 1 mm smaller in radius. Returns (shape, face count)."""
 
     @abstractmethod
     def push_pull_up_to(self, shape: Shape, faces: dict, target: dict) -> tuple[Shape, int]:

@@ -5,6 +5,7 @@
 # Ported from Pliable, AGPL-3.0-or-later, commit 0b5429c9c7fcf253ef141e92181954dbf2c5dee2:
 #   core/src/pliable/pushpull_upto.py   (_target_plane, _boundary_points, _reach, _clip, pull_up_to_face)
 #   core/src/pliable/pushpull_curved.py (profile_samples, reach_distances, pad_to_curved_face)
+#   core/src/pliable/pushpull.py        (_curved_prism -> curved_slab)
 # Changes for ForgeCAD: adapted from OCCT 8.0 to OCCT 7.9 (cadquery-ocp) static-method
 # spellings; plain (x, y, z) direction tuples instead of Pliable's ops helpers;
 # raises ForgeCAD's KernelError; adds the reverse case (pushing a face back to a
@@ -184,3 +185,36 @@ def to_curved_target(shape, face, outward: tuple, target) -> tuple[str, object, 
 
 def direction_ok(v: tuple) -> bool:
     return all(math.isfinite(c) for c in v) and abs(math.hypot(*v) - 1.0) < 1e-6
+
+
+# Ported from Pliable core/src/pliable/pushpull.py (_curved_prism), same commit.
+def curved_slab(face, distance: float):
+    """A solid slab between a curved face and its copy moved `distance` along the
+    surface normal (outward from the body when positive), for growing or
+    shrinking a patch of a cylinder, cone, sphere or similar surface."""
+    from OCP.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
+    from OCP.GeomAbs import GeomAbs_Arc
+    from OCP.TopAbs import TopAbs_SOLID
+    try:
+        offset = BRepOffset_MakeOffset(face, distance, 1e-4, BRepOffset_Skin, False, False, GeomAbs_Arc, True, False)
+    except Exception:
+        raise KernelError("This curved face cannot be pushed or pulled (the offset failed).") from None
+    if not offset.IsDone() or offset.Shape().IsNull() or offset.Shape().ShapeType() != TopAbs_SOLID:
+        raise KernelError("This curved face cannot be pushed or pulled by that distance (the offset failed).")
+    return offset.Shape()
+
+
+def expected_slab_volume(face, distance: float) -> tuple[float, float]:
+    """Bounds for the slab volume. Exact (up to 1e-6) for full or partial
+    cylinders; otherwise area x distance with slack for the curvature."""
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    adaptor = BRepAdaptor_Surface(face)
+    area, d = area_of(face), abs(distance)
+    if adaptor.GetType() == GeomAbs_Cylinder:
+        r = adaptor.Cylinder().Radius()
+        # Area = r * angle * h; slab = angle * h * |(r +/- d)^2 - r^2| / 2. The sign depends on
+        # whether the slab grows outward or inward from the axis, which both cases bound.
+        grow = area / r * ((r + d) ** 2 - r * r) / 2
+        shrink = area / r * (r * r - max(r - d, 0.0) ** 2) / 2
+        return min(grow, shrink) * (1 - 1e-6), max(grow, shrink) * (1 + 1e-6)
+    return area * d * 0.5, area * d * 1.5

@@ -758,3 +758,27 @@ def test_pushpull_up_to_curved_face_on_occt(occt_kernel):
     r = 12.5
     area = 20 * 37.5 - (10 * math.sqrt(r * r - 100) + r * r * math.asin(10 / r))
     assert occt_kernel.signature(f.result).volume == pytest.approx(before + 20 * area, rel=1e-6)
+
+
+# --- push/pull of curved faces (ported from Pliable) ------------------------------
+@pytest.mark.parametrize("distance, radius", [(1.0, 4.0), (-1.5, 6.5)])
+def test_pushpull_hole_wall_on_occt(occt_kernel, distance, radius):
+    s = Session(occt_kernel)
+    _, eid = make_plate(s)                       # R5 through hole, 10 mm deep
+    pid = s.execute_dict({"command": "create_push_pull", "target": eid, "distance": distance,
+                          "faces": {"select": "cylinder"}})["feature_id"]
+    f = s.document.find(pid)
+    assert f.status.name == "OK", f.message
+    assert occt_kernel.signature(f.result).volume == pytest.approx(12000 - math.pi * radius ** 2 * 10, rel=1e-6)
+
+
+def test_pushpull_round_boss_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = s.execute(CreateSketch(plane="XY"))["feature_id"]
+    s.execute(AddCircle(sketch_id=sid, cx=0, cy=0, radius=10))
+    eid = s.execute(CreateExtrude(sketch_id=sid, distance=10))["feature_id"]
+    pid = s.execute_dict({"command": "create_push_pull", "target": eid, "distance": 2.0,
+                          "faces": {"select": "cylinder"}})["feature_id"]
+    f = s.document.find(pid)
+    assert f.status.name == "OK", f.message
+    assert occt_kernel.signature(f.result).volume == pytest.approx(math.pi * 144 * 10, rel=1e-6)

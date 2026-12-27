@@ -148,7 +148,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Features: extrude (new/add/cut, two-sided, through all), revolve, loft,
   sweep, Booleans, fillet, chamfer, linear/circular pattern, mirror, standard
   metric holes.
-- Direct editing on any solid, including imports: push/pull faces, remove
+- Direct editing on any solid, including imports: push/pull flat and curved
+  faces, push/pull up to a face (flat or curved target), remove
   faces (holes, bosses, fillets), shell, draft; "related faces" widening.
 - Parametric variables: named values and expressions (`width/2 + 1in`,
   `sqrt(a**2 + b**2)`) that drive feature parameters and sketch dimensions.
@@ -171,8 +172,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
 ## Known limitations (0.5.0)
 
 - Interactive viewport and 3D picking not yet verified on a real screen.
-- Push/pull works on flat faces; moving faces with neighbours stretching,
-  and live rules, are not done yet. Sketch on face supports X/Y/Z-facing faces.
+- Push/pull moves flat faces and offsets curved ones (cylinders, cones);
+  moving faces with neighbours stretching, and live rules, are not done yet. Sketch on face supports X/Y/Z-facing faces.
 - Picked faces are remembered as geometric rules, so an upstream change that
   moves a face can make a later edit miss it; the edit then fails visibly
   rather than hitting the wrong face.

@@ -323,17 +323,25 @@ class OcctKernel(GeometryKernel):
     def push_pull(self, shape: Shape, faces: dict, distance: float) -> tuple[Shape, int]:
         if not distance or not math.isfinite(distance):
             raise KernelError("The push/pull distance must be a non-zero number.")
+        from forgecad.kernel import occt_pliable as pl
         chosen = self._select_faces(shape, faces)
-        if any(f[1] == (0.0, 0.0, 0.0) for f in chosen):
-            raise KernelError("Push/pull works on flat faces only (for now).")
         tools = []
         for face, n in chosen:
-            vec = gp_Vec(n[0] * distance, n[1] * distance, n[2] * distance)
-            prism = BRepPrimAPI_MakePrism(face, vec)
-            prism.Build()
-            if not prism.IsDone():
-                raise KernelError("OCCT could not extrude a selected face.")
-            tools.append(Shape(prism.Shape()))
+            if pl.is_flat(face):
+                vec = gp_Vec(n[0] * distance, n[1] * distance, n[2] * distance)
+                prism = BRepPrimAPI_MakePrism(face, vec)
+                prism.Build()
+                if not prism.IsDone():
+                    raise KernelError("OCCT could not extrude a selected face.")
+                tools.append(Shape(prism.Shape()))
+                continue
+            # Curved face (cylinder, cone, sphere...): a slab along the surface normal (ported from Pliable).
+            slab = pl.curved_slab(face, distance)
+            lo, hi = pl.expected_slab_volume(face, distance)
+            if self.check(Shape(slab)) or not lo <= pl.volume_of(slab) <= hi:
+                raise KernelError("Pushing or pulling this curved face by that distance does not give a clean "
+                                  "offset (too far for its curvature?); refusing it.")
+            tools.append(Shape(slab))
         op = "union" if distance > 0 else "subtract"
         return self.boolean(op, shape, tools), len(chosen)
 
