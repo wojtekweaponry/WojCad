@@ -151,6 +151,32 @@ class Session:
         return write_drawing(projected, path, title=self.document.name, svg_path=svg_path,
                              dimensions=dimensions)
 
+    def export_gcode(self, source: str, path: str, settings=None, sketch_id: str = "",
+                     plane: str = "XY", offset: float = 0.0, face=None) -> dict:
+        """Profile-cutting G-code (plasma/laser/waterjet) from a sketch, a section
+        of the bodies, or a picked flat face. See cam/profile.py."""
+        from forgecad.cam.profile import write_gcode
+        from forgecad.exchange.dxf import sketch_entities
+        from forgecad.features.builtin import SketchFeature
+        from forgecad.kernel.types import STANDARD_PLANES
+        if source == "sketch":
+            feature = self.document.find(sketch_id)
+            if not isinstance(feature, SketchFeature):
+                raise ExchangeError("Choose a sketch to cut.")
+            entities = sketch_entities(feature.sketch)
+        elif source == "section":
+            entities = []
+            for body in self.document.valid_bodies():
+                try:
+                    entities += self.kernel.section_curves(body.result, STANDARD_PLANES[plane].offset(offset))
+                except ForgeCadError:
+                    continue
+        elif source == "face":
+            entities = self.kernel.face_profile(face)[1]
+        else:
+            raise ExchangeError(f"Unknown G-code source '{source}'.")
+        return write_gcode(entities, path, settings, title=self.document.name)
+
     def export_sketch_dxf(self, sketch_id: str, path: str) -> dict:
         from forgecad.exchange.dxf import sketch_entities, write_dxf
         from forgecad.features.builtin import SketchFeature

@@ -687,3 +687,16 @@ def test_3mf_on_occt(occt_kernel, tmp_path):
     stats = mesh_stats(tris)
     exact = 40 * 30 * 10 - math.pi * 25 * 10
     assert stats.open_edges == 0 and stats.volume == pytest.approx(exact, rel=2e-3)
+
+
+def test_face_gcode_on_occt(occt_kernel, tmp_path):
+    from forgecad.cam.profile import CutSettings
+    s = Session(occt_kernel)
+    _, eid = make_plate(s)
+    body = s.document.find(eid).result
+    top = next(f for f in occt_kernel.subshapes(body, "face")
+               if occt_kernel.selector_for(f)[1].get("value") == pytest.approx(10.0)
+               and occt_kernel.selector_for(f)[1].get("normal") == "Z")
+    report = s.export_gcode("face", str(tmp_path / "top.nc"), CutSettings(lead_in=0), face=top)
+    assert report["pierces"] == 2
+    assert report["cut_length"] == pytest.approx(140 + 2 * math.pi * 5, rel=1e-6)

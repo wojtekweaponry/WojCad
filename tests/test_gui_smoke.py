@@ -276,3 +276,13 @@ def test_variables_panel_and_binding(app, fake_kernel, monkeypatch):
     assert win.session.document.find(eid).result.native["volume"] == pytest.approx(600.0)
     win.session.document.dirty = False
     win.close()
+
+
+def test_cut_settings_dialog(app):
+    from forgecad.ui.dialogs import CutSettingsDialog
+    d = CutSettingsDialog()
+    d.feed.setValue(4500)
+    d.torch_on.setText("m62 p1")
+    s = d.settings()
+    assert s.feed == 4500 and s.torch_on == "M62 P1"
+    s.check()

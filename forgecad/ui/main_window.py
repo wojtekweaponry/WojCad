@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
         self.act_construction = a("Toggle Co&nstruction", self.toggle_construction, "K")
         self.act_import_dxf = a("&Import DXF into Sketch...", self.import_dxf)
         self.act_export_sketch_dxf = a("E&xport Sketch as DXF...", self.export_sketch_dxf)
+        self.act_sketch_gcode = a("Export Sketch as Cutting &G-code...", lambda: self.export_gcode("sketch"))
         tools = QActionGroup(self)
         self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
                               "circle": self.act_circle, "arc": self.act_arc, "polygon": self.act_polygon,
@@ -202,6 +203,7 @@ class MainWindow(QMainWindow):
         self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,
                                 self.act_fillet_corner,
                                 self.act_construction, self.act_import_dxf, self.act_export_sketch_dxf,
+                                self.act_sketch_gcode,
                                 self.act_finish]
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
@@ -224,6 +226,7 @@ class MainWindow(QMainWindow):
         self.act_sel_draft = a("&Draft Selected Faces...", self.draft_selection)
         self.act_sel_sketch = a("S&ketch on Selected Face", self.sketch_on_selection, "Shift+S")
         self.act_sel_dxf = a("Export Selected Face as D&XF...", self.export_face_dxf)
+        self.act_sel_gcode = a("Export Selected Face as Cutting &G-code...", lambda: self.export_gcode("face"))
         self.act_clear_sel = a("&Clear Selection", self.viewport.clear_selection, "Esc")
         self.act_measure = a("&Measure Selection", self.measure_selection, "M")
         select_menu.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both])
@@ -232,7 +235,7 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
-                                self.act_sel_dxf])
+                                self.act_sel_dxf, self.act_sel_gcode])
         select_menu.addSeparator()
         select_menu.addActions([self.act_measure, self.act_clear_sel])
 
@@ -1183,6 +1186,37 @@ class MainWindow(QMainWindow):
         path = self._dxf_save_path("Export section as DXF", f"_section_{plane}")
         if path:
             self._dxf_done(self._run(lambda: self.session.export_section_dxf(path, plane, offset)))
+
+    def export_gcode(self, source: str) -> None:
+        from forgecad.ui.dialogs import CutSettingsDialog
+        kwargs: dict = {}
+        if source == "sketch":
+            if not self._active_sketch:
+                self._say("Open a sketch first.")
+                return
+            kwargs["sketch_id"] = self._active_sketch
+        else:
+            faces = [sub for _fid, sub in self._picked if self._is_face(sub)]
+            if len(faces) != 1:
+                self._say("Select exactly one flat face to cut.")
+                return
+            kwargs["face"] = faces[0]
+        dialog = CutSettingsDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        base = os.path.splitext(self.session.document.path or self.session.document.name)[0]
+        path, _ = QFileDialog.getSaveFileName(self, "Save cutting G-code", base + ".nc",
+                                              "G-code (*.nc *.ngc *.tap *.gcode)")
+        if not path:
+            return
+        if os.path.splitext(path)[1].lower() not in (".nc", ".ngc", ".tap", ".gcode"):
+            path += ".nc"
+        report = self._run(lambda: self.session.export_gcode(source, path, dialog.settings(), **kwargs))
+        if report:
+            for note in report["notes"]:
+                self._say("Note: " + note)
+            self._say(report["summary"])
+            QMessageBox.information(self, APP_NAME, report["summary"])
 
     def export_face_dxf(self) -> None:
         faces = [sub for _fid, sub in self._picked if self._is_face(sub)]

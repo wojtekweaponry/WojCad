@@ -369,3 +369,31 @@ class FaceRuleDialog(_FormDialog):
         elif self.use_value.isChecked():
             faces["radius"] = self.value.value()
         return self.target.currentData(), faces, (self.distance.value() if self.distance else None)
+
+
+class CutSettingsDialog(_FormDialog):
+    """Settings for profile-cutting G-code (plasma, laser, waterjet)."""
+
+    def __init__(self, parent=None):
+        from PySide6.QtWidgets import QLabel, QLineEdit
+        super().__init__("Cutting G-code", parent)
+        note = QLabel("No kerf compensation: the torch follows the drawn line.\n"
+                      "Always dry-run the file in your controller's simulator before cutting.")
+        note.setWordWrap(True)
+        self._form.addRow(note)
+        self.feed = self._spin("Feed rate", 2000.0, 1.0)
+        self.feed.setSuffix(" mm/min")
+        self.pierce = self._spin("Pierce delay", 0.5, 0.0)
+        self.pierce.setSuffix(" s")
+        self.lead = self._spin("Lead-in length", 3.0, 0.0)
+        self.torch_on = QLineEdit("M3")
+        self.torch_off = QLineEdit("M5")
+        self._form.addRow("Torch / beam on", self.torch_on)
+        self._form.addRow("Torch / beam off", self.torch_off)
+        self._finish()
+
+    def settings(self):
+        from forgecad.cam.profile import CutSettings
+        return CutSettings(feed=self.feed.value(), pierce_delay=self.pierce.value(), lead_in=self.lead.value(),
+                           torch_on=self.torch_on.text().strip().upper(),
+                           torch_off=self.torch_off.text().strip().upper())
