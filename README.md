@@ -67,7 +67,7 @@ The first install downloads roughly 600 MB (OCCT, VTK, Qt).
 The code is on GitHub. With Git for Windows installed:
 
 ```powershell
-git clone https://github.com/wojtekweaponry/forgecad.git
+git clone https://github.com/wojtekweaponry/WojCad.git forgecad
 cd forgecad
 # later, to update:
 git pull

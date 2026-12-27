@@ -98,7 +98,7 @@ jobs:
       # Only pushes to this repository publish to the results branches; pull
       # requests (including ones from forks, whose token is read-only) do not.
       - name: Publish results to branch ci-results-${{ runner.os }}
-        if: always() && github.event_name != 'pull_request' && github.repository == 'wojtekweaponry/forgecad'
+        if: always() && github.event_name != 'pull_request' && !github.event.repository.fork
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

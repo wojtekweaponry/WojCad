@@ -27,7 +27,7 @@ def user_data_dir() -> Path:
     path.mkdir(parents=True, exist_ok=True)
     return path
 
-SOURCE_URL = "https://github.com/wojtekweaponry/forgecad"
+SOURCE_URL = "https://github.com/wojtekweaponry/WojCad"
 LICENSE_NAME = "GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later)"
 LEGAL_NOTICE = (
     f"{APP_NAME} is free software: you can redistribute it and/or modify it under the terms of the "

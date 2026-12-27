@@ -8,7 +8,7 @@ feature.
 ## Getting set up
 
 ```bash
-git clone https://github.com/wojtekweaponry/forgecad.git
+git clone https://github.com/wojtekweaponry/WojCad.git forgecad
 cd forgecad
 bash scripts/setup_linux.sh          # Windows: powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 python -m pytest -q                   # every test must pass, none skipped
