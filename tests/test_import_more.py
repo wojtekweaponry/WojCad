@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """STL import and the cadmpeg bridge (with a stand-in cadmpeg program)."""
 import os
 import stat

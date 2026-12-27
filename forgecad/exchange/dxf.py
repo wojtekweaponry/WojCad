@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """DXF exchange (via ezdxf, MIT licence).
 
 - Export a sketch, a cross-section of a body, or a flat face as 2D DXF in

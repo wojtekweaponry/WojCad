@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """STL export with verification, and a small independent STL reader.
 
 The STL reader and mesh checks are pure Python on purpose: the exported file

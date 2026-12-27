@@ -1,25 +1,30 @@
 # Third-party components and licence obligations
 
-ForgeCAD is closed-source (see LICENSE). Every dependency must permit use in
-proprietary software. Decision recorded 2026-11-29.
+ForgeCAD is free software under the GNU Affero General Public License,
+version 3 or later (see LICENSE and NOTICE). Decision recorded 2026-12-27; it
+replaces the closed-source decision of 2026-11-29.
 
 ## Allowed and forbidden licences
 
-- Allowed: MIT, BSD, Apache-2.0, ISC, zlib, PSF, and LGPL **used as separate,
-  replaceable libraries**.
-- Forbidden: GPL, AGPL, SSPL, and any "non-commercial" licence - as
-  dependencies, and as code copied, translated or closely adapted into
-  ForgeCAD. Examples: PyQt (GPL), SolveSpace (GPL), Pliable (AGPL),
-  KodaCAD and DeclaraCAD (GPL).
-- Ideas, algorithms described in papers or docs, and standard engineering data
-  are fine from any source; do not translate GPL/AGPL code line by line.
-- LGPL source (e.g. FreeCAD's planegcs): only as a separately built library or
-  a clearly separate module that stays LGPL, with its source offered, so the
-  rest of ForgeCAD can remain closed. Record it in the table below first.
+- Allowed, as dependencies and as copied or adapted code: MIT, BSD, ISC,
+  zlib, PSF, Apache-2.0, LGPL-2.1/3.0, GPL-3.0 (and "or later"), AGPL-3.0.
+  GPL-2.0 "or later" is fine (used under version 3).
+- Forbidden: GPL-2.0-only (incompatible with version 3), SSPL, "non-commercial"
+  or "no derivatives" licences, proprietary code, code without a licence.
+- Copied or adapted code keeps its original copyright and licence notices,
+  names its source in the file header, and gets a row in the table at the end
+  of this file in the same commit.
+- Projects earlier kept at arm's length because ForgeCAD was closed (Pliable,
+  SolveSpace, KodaCAD, DeclaraCAD, PyQt) can now be used under these rules.
+  Check the exact licence version of the specific repository first.
+- Distributing ForgeCAD (installers, zips): ship LICENSE, NOTICE and this file,
+  and the complete corresponding source of the version shipped (the GitHub
+  repository at that tag satisfies this). AGPL section 13: anyone who runs a
+  modified ForgeCAD for users over a network must offer those users its source.
 
 ## Current runtime dependencies
 
-| Component | Licence | Obligations when distributing ForgeCAD |
+| Component | Licence | Notes |
 |---|---|---|
 | OCCT 7.9 (via cadquery-ocp) | LGPL-2.1 with Open CASCADE exception | Ship as separate shared libraries (not statically linked); include licence text; provide or offer the OCCT source; let users replace it. |
 | cadquery-ocp (OCP bindings) | Apache-2.0 | Include licence and NOTICE. |

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """DXF export/import (ezdxf). Section and face export on OCCT are in test_occt_kernel.py."""
 import math
 

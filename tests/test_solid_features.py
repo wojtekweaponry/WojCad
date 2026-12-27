@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Cut/add extrusions, revolve, Booleans and construction geometry (analytic kernel)."""
 import math
 

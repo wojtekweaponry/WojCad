@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Exception hierarchy.
 
 Every error that is safe to show to the user derives from ForgeCadError and

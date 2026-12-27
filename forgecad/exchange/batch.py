@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Batch export of ForgeCAD documents to STEP, IGES or STL.
 
 Each document is opened, rebuilt from its history, and exported with the same

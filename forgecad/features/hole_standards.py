@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Metric hole sizes (coarse thread series).
 
 Values are nominal figures from ISO 273 (clearance holes), ISO 261/262 (coarse

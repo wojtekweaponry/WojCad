@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """3MF export (fake kernel meshes are boxes; real kernel in test_occt_kernel.py)."""
 import zipfile
 

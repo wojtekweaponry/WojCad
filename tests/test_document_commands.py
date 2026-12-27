@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Feature engine, command bus, undo/redo, persistence and export verification.
 
 These run against the analytic FakeKernel so they need neither OCCT nor Qt.

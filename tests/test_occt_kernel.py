@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Real-geometry tests against OCCT. Skipped automatically if OCP is not installed.
 
 These cover the Milestone 1 geometry path end to end: solid creation, validity,

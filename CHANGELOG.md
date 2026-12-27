@@ -7,6 +7,22 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## Unreleased
+
+### Changed
+- ForgeCAD is now free software under the GNU AGPL, version 3 or later
+  (LICENSE, NOTICE), replacing the earlier closed-source licence. Licence
+  rules in CLAUDE.md and docs/THIRD_PARTY.md updated: GPL-3/AGPL-3 projects
+  such as Pliable and SolveSpace can now be drawn on with attribution.
+- SPDX licence headers on all source files; Help > About shows the licence,
+  the no-warranty notice and the source location (tested headless).
+- CI: pull requests (including from forks) attach their results to the run
+  instead of publishing to the results branches.
+
+### Added
+- CONTRIBUTING.md (rules, DCO sign-off), CODE_OF_CONDUCT.md, issue and pull
+  request templates.
+
 ## 0.5.0 - 2026-12-27
 
 All automated tests pass on Windows and Linux CI with real OCCT and Qt

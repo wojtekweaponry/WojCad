@@ -75,10 +75,8 @@ jobs:
           set -o pipefail
           python scripts/verify_milestone1.py out 2>&1 | tee ci/e2e.txt
 
-      - name: Publish results to branch ci-results-${{ runner.os }}
+      - name: Write the results summary
         if: always()
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > ci/summary.txt <<EOF
           commit:  ${GITHUB_SHA}
@@ -89,6 +87,21 @@ jobs:
           e2e:     ${{ steps.e2e.outcome }}
           EOF
           cp -r out ci/ 2>/dev/null || true
+
+      - name: Attach the results to the run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-${{ runner.os }}
+          path: ci/
+
+      # Only pushes to this repository publish to the results branches; pull
+      # requests (including ones from forks, whose token is read-only) do not.
+      - name: Publish results to branch ci-results-${{ runner.os }}
+        if: always() && github.event_name != 'pull_request' && github.repository == 'wojtekweaponry/forgecad'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           cd ci
           git init -q
           git config user.name "forgecad-ci"

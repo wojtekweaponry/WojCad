@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Native .fcad file format.
 
 A .fcad file is UTF-8 JSON holding the parametric history (features, sketches,

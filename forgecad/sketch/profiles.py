@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Turn a sketch into closed regions that can be swept into solids.
 
 Pure 2D computation, no kernel involved. A sketch is accepted only if every

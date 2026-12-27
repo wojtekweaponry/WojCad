@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Direct editing: push/pull and remove faces with face rules (analytic kernel).
 Exact geometry is checked on the real kernel in test_occt_kernel.py."""
 import math

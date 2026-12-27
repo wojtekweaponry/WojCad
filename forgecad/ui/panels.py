@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Feature tree and property editor. Both only read the document and emit requests."""
 from __future__ import annotations
 

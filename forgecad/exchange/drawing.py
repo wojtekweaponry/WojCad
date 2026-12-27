@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """2D drawings: hidden-line projections of the bodies laid out as a shop drawing.
 
 Third-angle layout (North American practice): front view at the lower left,

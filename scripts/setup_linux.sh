@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # One-time setup of ForgeCAD on Linux (counterpart of setup_windows.ps1).
 #
 #   cd /path/to/forgecad

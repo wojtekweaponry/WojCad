@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """3D viewport: OCCT's AIS viewer embedded in a native Qt widget.
 
 This is the only UI module that imports OCP. It receives documents and reads

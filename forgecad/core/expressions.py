@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Safe arithmetic expressions for parametric variables.
 
 Expressions such as ``width / 2 + 3`` or ``sqrt(a**2 + b**2)`` are parsed with

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Kernel-neutral geometry value types.
 
 Nothing in this module imports OCCT. The sketch system, the feature engine

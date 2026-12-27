@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """IGES export with verification, and reading the unit from an IGES file.
 
 IGES is an older format with weaker solid support than STEP. Many systems

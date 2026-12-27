@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Fillet/chamfer and pattern/mirror: validation and plumbing (analytic kernel).
 Exact geometry is checked against OCCT in test_occt_kernel.py."""
 import pytest

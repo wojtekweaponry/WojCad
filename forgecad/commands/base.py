@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Structured modeling commands and the bus that executes them.
 
 Every change to a document - from the GUI today, from scripts or an AI

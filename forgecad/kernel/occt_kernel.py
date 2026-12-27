@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """GeometryKernel implemented with Open CASCADE Technology via the OCP bindings.
 
 This is the only modeling module that imports OCP. (The 3D viewport is the

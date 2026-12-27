@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # One-time setup of ForgeCAD on Windows.
 #
 #   Right-click the Start button > Terminal, then:

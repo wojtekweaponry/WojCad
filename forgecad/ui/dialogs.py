@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Small numeric-entry dialogs. They only collect values; commands validate them."""
 from __future__ import annotations
 

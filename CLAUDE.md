@@ -35,12 +35,16 @@ References: gkv311/occt-examples and Mayo (see docs/RESOURCES.md).
 - Exports are verified by reading the written file back.
 - Never claim a feature works unless it is implemented and tested. CHANGELOG
   separates "tested" from "written, not yet executed".
-- **ForgeCAD is closed-source** (decision 2026-11-29; see LICENSE and
-  docs/THIRD_PARTY.md). No GPL/AGPL/non-commercial dependencies, and no code
-  copied or translated from GPL/AGPL projects (PyQt, SolveSpace, Pliable,
-  KodaCAD, DeclaraCAD). LGPL code (OCCT, Qt, FreeCAD parts such as planegcs)
-  only as separate, replaceable libraries or clearly separate LGPL modules.
-  Check and record every new dependency in docs/THIRD_PARTY.md first.
+- **ForgeCAD is open source under AGPL-3.0-or-later** (decision 2026-12-27,
+  replacing the earlier closed-source decision; see LICENSE, NOTICE and
+  docs/THIRD_PARTY.md). Dependencies and copied code must be AGPL-3.0
+  compatible: MIT, BSD, Apache-2.0, LGPL, GPL-3.0(-or-later), AGPL-3.0 are
+  fine; GPL-2.0-only, non-commercial, SSPL and proprietary are not. Code from
+  Pliable (AGPL-3.0), SolveSpace, KodaCAD, DeclaraCAD (GPL-3.0) may be used:
+  keep its copyright notices, say where it came from in the file header, and
+  add a row to docs/THIRD_PARTY.md in the same commit. Check and record every
+  new dependency there first. New source files start with
+  `# SPDX-License-Identifier: AGPL-3.0-or-later`.
 - User-facing errors are plain sentences, never tracebacks; unexpected
   exceptions are logged to the user data folder.
 

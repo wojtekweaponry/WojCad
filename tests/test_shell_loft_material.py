@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Shell, loft, materials (analytic kernel); exact values on OCCT in test_occt_kernel.py."""
 import pytest
 

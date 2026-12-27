@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """The geometry kernel interface.
 
 Everything above this layer (features, documents, commands, exchange, UI)

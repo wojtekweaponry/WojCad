@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """2D sketch editor.
 
 Shows the active sketch in its own plane coordinates and turns mouse input

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Sketch constraints and the numerical solver.
 
 Unknowns are the coordinates of every sketch point and the radius of every

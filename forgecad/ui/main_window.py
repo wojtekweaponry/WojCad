@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Main window. A thin client of Session: every edit goes through a command."""
 from __future__ import annotations
 
@@ -309,6 +311,10 @@ class MainWindow(QMainWindow):
         self.act_grid.setChecked(True)
         view_menu.addActions([self.act_fit, self.act_persp, self.act_grid])
 
+        help_menu = mb.addMenu("&Help")
+        self.act_about = a(f"&About {APP_NAME}", self.show_about)
+        help_menu.addAction(self.act_about)
+
         bar = QToolBar("Main")
         bar.setObjectName("Main")
         bar.setMovable(False)
@@ -323,6 +329,12 @@ class MainWindow(QMainWindow):
         bar.addActions([self.act_extrude, self.act_cut, self.act_revolve])
         bar.addSeparator()
         bar.addAction(self.act_fit)
+
+    def show_about(self) -> None:
+        from forgecad import __version__
+        from forgecad.app_info import LEGAL_NOTICE
+        QMessageBox.about(self, f"About {APP_NAME}", f"{APP_NAME} {__version__}\n"
+                          f"Geometry kernel: {self.kernel.name} ({self.kernel.version()})\n\n{LEGAL_NOTICE}")
 
     # --- plumbing ---------------------------------------------------------
     def _say(self, text: str) -> None:

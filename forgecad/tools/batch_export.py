@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Command-line batch export.
 
     python -m forgecad.tools.batch_export SOURCE_FOLDER OUTPUT_FOLDER

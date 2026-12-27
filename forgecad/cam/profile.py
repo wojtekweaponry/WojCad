@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """2D profile cutting G-code for plasma, laser, waterjet and similar thin-kerf cutters.
 
 Takes 2D curves (a sketch, a section or a flat face, see exchange/dxf.py tuples),

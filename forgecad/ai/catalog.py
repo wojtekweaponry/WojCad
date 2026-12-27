@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Machine-readable catalogue of modeling commands.
 
 `command_catalog()` returns one entry per registered command with its name,

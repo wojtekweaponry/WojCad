@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Build a part from a JSON list of commands (scripted or AI-generated).
 
     python -m forgecad.tools.run_commands script.json OUTPUT.fcad [--step OUT.step]

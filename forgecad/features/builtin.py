@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Built-in feature types for Milestone 1: Sketch, Extrude, Imported body."""
 from __future__ import annotations
 

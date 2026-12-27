@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Native CAD files (Solid Edge, SolidWorks, Inventor, ...) through cadmpeg.
 
 cadmpeg (https://github.com/cadmpeg/cadmpeg, Apache-2.0) is an independent

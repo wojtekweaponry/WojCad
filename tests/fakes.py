@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """An analytic stand-in for the geometry kernel, for tests only.
 
 It lets the sketch, feature, document, command and exchange layers be tested

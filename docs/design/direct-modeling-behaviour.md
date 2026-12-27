@@ -1,5 +1,10 @@
 # Direct-modeling behaviour reference
 
+> Note (2026-12-27): ForgeCAD is now AGPL-3.0-or-later, so Pliable's code
+> (AGPL-3.0) may be used directly under the rules in docs/THIRD_PARTY.md. The
+> clean-room restriction below applied while ForgeCAD was closed-source and
+> no longer does; this document stays as a behaviour reference.
+
 Behaviour-only description of an existing open-source direct modeler, produced
 for ForgeCAD as a clean-room design input (2026-11-29). It contains no code or
 implementation details from that project and must stay that way: ForgeCAD's

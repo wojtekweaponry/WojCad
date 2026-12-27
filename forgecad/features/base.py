@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Feature base class and the feature registry.
 
 A feature is one step in the model history. It owns validated parameters,

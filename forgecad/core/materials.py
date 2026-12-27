@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Common materials and nominal densities (g/cm^3) for mass estimates.
 
 Nominal handbook values; real stock varies by alloy, temper and supplier.

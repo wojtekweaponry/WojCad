@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """3MF export for 3D printing, with verification.
 
 3MF is a zip package holding an XML triangle mesh with a declared unit

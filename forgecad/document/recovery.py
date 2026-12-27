@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Autosave and crash recovery.
 
 Each running window owns a recovery slot: a folder entry made of

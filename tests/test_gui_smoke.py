@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """GUI smoke test. Skipped if PySide6 is not installed.
 
 Runs the main window headless (Qt "offscreen" platform, 3D viewport replaced
@@ -286,3 +288,13 @@ def test_cut_settings_dialog(app):
     s = d.settings()
     assert s.feed == 4500 and s.torch_on == "M62 P1"
     s.check()
+
+
+def test_about_shows_licence(app, fake_kernel, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    shown = {}
+    monkeypatch.setattr(QMessageBox, "about", lambda parent, title, text: shown.update(text=text))
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    win.act_about.trigger()
+    assert "AGPL-3.0-or-later" in shown["text"] and "github.com" in shown["text"]
+    win.close()

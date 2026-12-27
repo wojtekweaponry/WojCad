@@ -64,7 +64,7 @@ The first install downloads roughly 600 MB (OCCT, VTK, Qt).
 
 ## Getting updates
 
-The code lives in a private GitHub repository. With Git for Windows installed:
+The code is on GitHub. With Git for Windows installed:
 
 ```powershell
 git clone https://github.com/wojtekweaponry/forgecad.git
@@ -214,7 +214,13 @@ docs/ARCHITECTURE.md
 - The GUI never imports OCP outside `ui/viewport.py` and never mutates a
   document except through `Session.execute`.
 
-ForgeCAD is closed-source (see LICENSE). Dependency licences and the rules for adding new ones are in docs/THIRD_PARTY.md.
+## Licence and contributing
+
+ForgeCAD is free software: you can use, study, change and share it under the
+GNU Affero General Public License, version 3 or later (LICENSE, NOTICE). It
+comes with no warranty; check every part and every toolpath before you make
+it. Contributions are welcome - see CONTRIBUTING.md. Dependency licences and
+the rules for adding code from other projects are in docs/THIRD_PARTY.md.
 
 Batch export from the command line:
 

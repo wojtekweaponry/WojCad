@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """Headless end-to-end check of Milestone 1 against the real OCCT kernel.
 
     python scripts/verify_milestone1.py [output-folder]

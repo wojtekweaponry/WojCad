@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 """A Session ties one document to a kernel and a command bus.
 
 This is the application-level API. The GUI is a thin client of it, the

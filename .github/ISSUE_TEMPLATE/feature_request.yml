@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a modeling feature, file format, CAM operation or workflow improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: job
+    attributes:
+      label: What job are you trying to do?
+      description: The part or workflow matters more than the button. How do you do it today (Solid Edge, Fusion, FreeCAD, by hand)?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like ForgeCAD to do?
+  - type: textarea
+    id: refs
+    attributes:
+      label: References
+      description: Other programs or open-source projects that do this well (with their licence, if you know it).
