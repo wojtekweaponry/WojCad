@@ -347,7 +347,11 @@ def solve_sketch(sketch: "Sketch", fixed_points=frozenset()) -> bool:
     x, ok, _norm = system.solve()
     if ok:
         system.m.write_back(x)
-    return ok
+        return True
+    # Second opinion from SolveSpace (optional py-slvs), accepted only if our own
+    # equations confirm it; see sketch/slvs_backend.py.
+    from forgecad.sketch import slvs_backend
+    return slvs_backend.solve(sketch, fixed_points)
 
 
 def analyze(sketch: "Sketch") -> Analysis:

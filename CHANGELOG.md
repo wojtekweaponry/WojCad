@@ -22,6 +22,20 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ### Added
 - CONTRIBUTING.md (rules, DCO sign-off), CODE_OF_CONDUCT.md, issue and pull
   request templates.
+- Push/pull up to a face (Selection menu: pick the faces, then the target
+  last; command `create_push_pull` with `up_to`): flat targets, parallel or
+  tilted, ahead (adds material) or behind (removes it), and curved targets
+  (adds material; trusted only when sampled rays all reach the target and the
+  volume agrees). Ported from Pliable (AGPL-3.0). Exact-volume tests on OCCT.
+- Push/pull of curved faces: cylinder, cone and similar faces are offset
+  along the surface (a hole wall pulled +1 mm makes the hole 1 mm smaller in
+  radius). Ported from Pliable. Exact-volume tests on OCCT for hole walls and
+  a round boss.
+- SolveSpace as a second sketch solver (py-slvs, GPL-3.0, installed with the
+  requirements on x86-64): used only when ForgeCAD's solver fails, and its
+  answer is kept only if ForgeCAD's own equations confirm every constraint.
+  Set FORGECAD_SOLVER=builtin to turn it off. Tangent and symmetric
+  constructions follow Pliable.
 
 ## 0.5.0 - 2026-12-27
 

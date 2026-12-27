@@ -7,5 +7,8 @@ numpy>=1.26
 PySide6>=6.8,<7
 # DXF import/export for 2D cut profiles (MIT).
 ezdxf>=1.3,<2
+# Optional second sketch solver: SolveSpace's, through py-slvs (GPL-3.0). Used only
+# when ForgeCAD's own solver fails; wheels exist for x86-64 Windows and Linux.
+py-slvs>=1.0.6,<2; platform_machine == "x86_64" or platform_machine == "AMD64"
 # Tests.
 pytest>=8

@@ -32,6 +32,7 @@ replaces the closed-source decision of 2026-11-29.
 | NumPy | BSD-3-Clause | Include licence. |
 | ezdxf (DXF read/write; pulls in pyparsing MIT, typing_extensions PSF, fonttools MIT) | MIT | Include licence texts. Checked 2026-12-27. |
 | Python | PSF | Include licence. |
+| py-slvs (SolveSpace's constraint solver; optional) | GPL-3.0 | Compatible with ForgeCAD's AGPL-3.0. Used only when ForgeCAD's own solver fails, and only if installed; its results are checked against ForgeCAD's equations. Ship its licence text with builds that include it. Checked 2026-12-27. |
 
 ## Optional external tools (not bundled, run as separate programs)
 
@@ -46,6 +47,7 @@ Add a row here in the same commit as the copied code.
 | File(s) in ForgeCAD | Source | Licence | Notes |
 |---|---|---|---|
 | forgecad/kernel/occt_pliable.py | Pliable, core/src/pliable/pushpull_upto.py, pushpull_curved.py and pushpull.py (_curved_prism), commit 0b5429c (https://github.com/DesignWeaver3D/Pliable) | AGPL-3.0-or-later | Push/pull up to a flat or curved face; push/pull of curved faces. Adapted to OCCT 7.9; reverse (remove) case and stricter volume checks added. |
+| forgecad/sketch/slvs_backend.py (tangent and symmetric constructions) | Pliable, core/src/pliable/sketch/solver.py, commit 0b5429c | AGPL-3.0-or-later | Same constructions, rewritten for ForgeCAD's sketch model. |
 
 This file records engineering policy, not legal advice. Before selling or
 distributing ForgeCAD, have the final dependency list and packaging reviewed.
