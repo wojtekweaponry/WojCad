@@ -27,7 +27,7 @@ from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
-from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
+from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane, GeomAbs_Torus
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.IGESControl import IGESControl_Controller, IGESControl_Reader, IGESControl_Writer
@@ -311,10 +311,19 @@ class OcctKernel(GeometryKernel):
                 cyl = surf.Cylinder()
                 d = cyl.Axis().Direction()
                 kind, direction, radius = "cylinder", (d.X(), d.Y(), d.Z()), cyl.Radius()
+            angle = 0.0
+            if stype == GeomAbs_Cone:
+                cone = surf.Cone()
+                d = cone.Axis().Direction()
+                kind, direction, angle = "cone", (d.X(), d.Y(), d.Z()), abs(math.degrees(cone.SemiAngle()))
+            elif stype == GeomAbs_Torus:
+                torus = surf.Torus()
+                d = torus.Axis().Direction()
+                kind, direction, radius = "torus", (d.X(), d.Y(), d.Z()), torus.MinorRadius()
             box = Bnd_Box()
             BRepBndLib.Add_s(face, box)
             box.SetGap(0.0)
-            if face_matches(faces, kind, direction, radius, tuple(float(v) for v in box.Get())):
+            if face_matches(faces, kind, direction, radius, tuple(float(v) for v in box.Get()), angle):
                 chosen.append((face, direction))
         if not chosen:
             raise KernelError("No faces match the face selection.")
@@ -354,7 +363,7 @@ class OcctKernel(GeometryKernel):
         goal = targets[0][0]
         if any(f.IsSame(goal) for f, _n in chosen):
             raise KernelError("The target is one of the faces being moved; pick another face.")
-        if any(n == (0.0, 0.0, 0.0) for _f, n in chosen):
+        if not all(pl.is_flat(f) for f, _n in chosen):
             raise KernelError("Push/pull up to a face moves flat faces only.")
         flat = pl.is_flat(goal)
         roles, tools = set(), []
@@ -441,6 +450,35 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def find_feature(self, shape: Shape, face: dict) -> dict:
+        from forgecad.kernel import occt_features as ff
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one face of the hole or boss (the rule matches {len(chosen)} faces).")
+        topology = ff.Topology(shape.native)
+        face_id = topology.face_id(chosen[0][0])
+        try:
+            found = ff.require_feature(topology, face_id=face_id)
+        except KernelError:
+            raise
+        except Exception as exc:     # unexpected geometry: fail closed with a plain message
+            raise KernelError("That face is not part of a hole or round boss ForgeCAD can recognise.") from exc
+        rules = [self.selector_for(Shape(topology.face(i)))[1] for i in found.faces]
+        result = {"kind": found.kind, "count": len(rules),
+                  "faces": rules[0] if len(rules) == 1 else {"any": rules}, "info": {}}
+        if found.info is not None:
+            i = found.info
+            result["info"] = {
+                "kind": i.kind, "diameter": i.diameter, "depth": i.depth, "through": i.through,
+                "bottom": i.bottom, "tip_angle": i.tip_angle,
+                "stages": [dict(s) for s in i.stages], "end_stages": [dict(s) for s in i.end_stages],
+                "entry": (i.entry.X(), i.entry.Y(), i.entry.Z()),
+                "direction": (i.direction.X(), i.direction.Y(), i.direction.Z())}
+        elif found.wall is not None:
+            cyl = BRepAdaptor_Surface(topology.face(found.picked)).Cylinder()
+            result["info"] = {"diameter": 2 * cyl.Radius()}
+        return result
+
     def selector_for(self, sub: Shape) -> tuple[str, dict]:
         native = sub.native
         box = Bnd_Box()
@@ -461,7 +499,12 @@ class OcctKernel(GeometryKernel):
                 return "face", {"select": "plane", "normal": vec, "within": within}
             if surf.GetType() == GeomAbs_Cylinder:
                 return "face", {"select": "cylinder", "radius": surf.Cylinder().Radius(), "within": within}
-            raise KernelError("That kind of face cannot be selected for editing yet (flat and cylindrical only).")
+            if surf.GetType() == GeomAbs_Cone:
+                return "face", {"select": "cone", "angle": abs(math.degrees(surf.Cone().SemiAngle())), "within": within}
+            if surf.GetType() == GeomAbs_Torus:
+                return "face", {"select": "torus", "radius": surf.Torus().MinorRadius(), "within": within}
+            raise KernelError("That kind of face cannot be selected for editing yet "
+                              "(flat, cylindrical, conical and toroidal faces can).")
         if native.ShapeType() == ta.TopAbs_EDGE:
             return "edge", {"select": "all", "within": within}
         raise KernelError("Pick a face or an edge.")

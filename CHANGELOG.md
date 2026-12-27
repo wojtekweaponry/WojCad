@@ -31,6 +31,28 @@ screen (rendering, mouse navigation), which must be checked by hand.
   along the surface (a hole wall pulled +1 mm makes the hole 1 mm smaller in
   radius). Ported from Pliable. Exact-volume tests on OCCT for hole walls and
   a round boss.
+- Holes and round bosses recognised without history (ported from Pliable):
+  pick any one face of a hole (wall, counterbore, countersink, bottom) or of
+  a boss (wall or top). Selection > Hole / Boss Info (I) describes it, for
+  example "Hole: Ø6.6 mm through (10 mm), Ø11 x 6.4 mm counterbore";
+  Selection > Remove Whole Hole / Boss (Shift+Delete) deletes it.
+  `Session.find_feature` gives the same for scripts. Pockets, slots and
+  partial rounds are deliberately not reported. Real-kernel tests: M6
+  counterbore and countersink holes, a round boss, exact volumes after
+  removal.
+- Face rules for conical faces (`{"select": "cone", "angle": 45}`) and
+  toroidal faces (`{"select": "torus", "radius": 2}`), so countersinks and
+  fillets around round edges can be picked and edited.
+
+### Fixed
+- Push/pull up to a face now really refuses curved faces to move (the check
+  looked for a zero normal, which curved faces never report); found while
+  adding cone and torus rules. Real-kernel test added.
+- Several selection actions (up to face, face DXF, face G-code, measure)
+  stayed enabled in sketch mode, where their shortcuts could collide with
+  the sketcher's.
+
+### Added (continued)
 - SolveSpace as a second sketch solver (py-slvs, GPL-3.0, installed with the
   requirements on x86-64): used only when ForgeCAD's solver fails, and its
   answer is kept only if ForgeCAD's own equations confirm every constraint.

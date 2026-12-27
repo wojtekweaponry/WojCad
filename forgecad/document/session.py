@@ -179,6 +179,16 @@ class Session:
             raise ExchangeError(f"Unknown G-code source '{source}'.")
         return write_gcode(entities, path, settings, title=self.document.name)
 
+    def find_feature(self, body_id: str, face: dict) -> dict:
+        """The hole or round boss one face of a body belongs to (see
+        GeometryKernel.find_feature), plus a plain-language "summary"."""
+        body = self.document.find(body_id)
+        if body is None or body.result is None:
+            raise ExchangeError("Choose a valid body.")
+        found = self.kernel.find_feature(body.result, face)
+        found["summary"] = describe_feature(found)
+        return found
+
     def export_sketch_dxf(self, sketch_id: str, path: str) -> dict:
         from forgecad.exchange.dxf import sketch_entities, write_dxf
         from forgecad.features.builtin import SketchFeature
@@ -206,3 +216,28 @@ def format_from_extension(path: str) -> str:
         raise ExchangeError(f"Cannot tell the file format from '{os.path.basename(path)}'. "
                             "Use .step, .stp, .iges, .igs, .stl or .3mf.")
     return _EXTENSIONS[ext]
+
+
+def _mm(v: float) -> str:
+    return f"{v:.3f}".rstrip("0").rstrip(".")
+
+
+def describe_feature(found: dict) -> str:
+    """'Hole: Ø6.6 mm through, Ø11 x 6.4 mm deep counterbore (3 faces).'"""
+    info = found.get("info", {})
+    faces = f"({found.get('count', 0)} face{'s' if found.get('count', 0) != 1 else ''})"
+    if found.get("kind") == "boss":
+        return f"Round boss: Ø{_mm(info.get('diameter', 0.0))} mm {faces}."
+    if info.get("through"):
+        text = f"Hole: Ø{_mm(info['diameter'])} mm through ({_mm(info['depth'])} mm)"
+    else:
+        bottom = {"flat": "flat bottom", "cone": f"{_mm(info.get('tip_angle', 0.0))}° drill-point bottom"}
+        text = f"Hole: Ø{_mm(info['diameter'])} mm, {_mm(info['depth'])} mm deep, {bottom.get(info.get('bottom'), 'blind')}"
+    for stage in info.get("stages", []) + info.get("end_stages", []):
+        if stage.get("type") == "counterbore":
+            text += f", Ø{_mm(stage['diameter'])} x {_mm(stage['depth'])} mm counterbore"
+        elif stage.get("type") == "countersink":
+            angle = f" {_mm(stage['angle'])}°" if "angle" in stage else ""
+            text += f", Ø{_mm(stage['diameter'])} mm{angle} countersink"
+    return text + f" {faces}."
+

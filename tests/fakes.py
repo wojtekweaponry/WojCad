@@ -179,6 +179,15 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def find_feature(self, shape, face):
+        """Stand-in: any cylinder rule is a plain through hole of diameter 10."""
+        if face.get("select") != "cylinder":
+            raise KernelError("That face is not part of a hole or round boss ForgeCAD can recognise.")
+        return {"kind": "hole", "count": 1, "faces": {"select": "cylinder"},
+                "info": {"kind": "plain", "diameter": 10.0, "depth": shape.native["bbox"][5] - shape.native["bbox"][2],
+                         "through": True, "bottom": "through", "tip_angle": 0.0, "stages": [], "end_stages": [],
+                         "entry": (0.0, 0.0, 0.0), "direction": (0.0, 0.0, -1.0)}}
+
     def remove_faces(self, shape, faces):
         """Stand-in: "removes" faces by restoring a recorded pre-hole volume if present."""
         from forgecad.kernel.interface import check_face_selector

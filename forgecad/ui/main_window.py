@@ -222,6 +222,8 @@ class MainWindow(QMainWindow):
         self.act_related = a("Include &Related Faces (same plane / radius)", self._describe_pick, "Shift+A", True)
         self.act_sel_pushpull = a("&Push/Pull Selected Faces...", self.pushpull_selection, "Ctrl+P")
         self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
+        self.act_sel_info = a("Hole / Boss &Info", self.feature_info_selection, "I")
+        self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
         self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
         self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
@@ -235,6 +237,8 @@ class MainWindow(QMainWindow):
         select_menu.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both])
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
+        select_menu.addSeparator()
+        select_menu.addActions([self.act_sel_info, self.act_sel_remove_feature])
         select_menu.addSeparator()
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
@@ -455,7 +459,9 @@ class MainWindow(QMainWindow):
             act.setEnabled(in_sketch)
         for act in (*self._view_actions, self.act_fit, self.act_persp, self.act_grid, self.act_clear_sel,
                     self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet, self.act_sel_chamfer,
-                    self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch):
+                    self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch, self.act_sel_upto,
+                    self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
+                    self.act_measure):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
@@ -969,6 +975,33 @@ class MainWindow(QMainWindow):
         faces = moving[0] if len(moving) == 1 else {"any": moving}
         self._after_create(self._run(lambda: self.session.execute(
             CreatePushPull(items[0][0], faces, 0.0, items[-1][1]))))
+
+    def _picked_feature(self):
+        """(body id, found feature) for exactly one picked face of a hole or boss, else None."""
+        picked = self._picked_rules("face")
+        if picked is None:
+            return None
+        body_id, rule = picked
+        if "any" in rule:
+            self._say("Pick just one face of the hole or boss.")
+            return None
+        try:
+            return body_id, self.session.find_feature(body_id, rule)
+        except ForgeCadError as exc:
+            self._say(str(exc))
+            return None
+
+    def feature_info_selection(self) -> None:
+        found = self._picked_feature()
+        if found:
+            self._say(found[1]["summary"])
+
+    def remove_feature_selection(self) -> None:
+        found = self._picked_feature()
+        if found:
+            body_id, feature = found
+            self._say("Removing " + feature["summary"][0].lower() + feature["summary"][1:])
+            self._after_create(self._run(lambda: self.session.execute(CreateRemoveFaces(body_id, feature["faces"]))))
 
     def remove_selection(self) -> None:
         picked = self._picked_rules("face")

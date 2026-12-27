@@ -78,6 +78,10 @@ FACE_SELECTORS = """Face selectors (plain data; the "related faces" idea as rule
                                                      (every hole/boss of that size)
   {"select": "cylinder"}                             every cylindrical face
   {"select": "cylinder", "axis": "Z"}                cylinders whose axis is parallel to Z
+  {"select": "cone", "angle": 45}                    conical faces with that half-angle (degrees),
+                                                     e.g. a 90-degree countersink; "axis" works too
+  {"select": "torus", "radius": 2}                   toroidal faces with that tube radius
+                                                     (fillets around round edges); "axis" works too
 Optional "within": [xmin, ymin, zmin, xmax, ymax, zmax] narrows any rule.
 {"any": [rule, rule, ...]} matches faces matching any of the rules (multi-selection)."""
 
@@ -87,15 +91,15 @@ def check_face_selector(faces: dict) -> None:
         for sub in faces["any"]:
             check_face_selector(sub)
         return
-    if not isinstance(faces, dict) or faces.get("select") not in ("plane", "cylinder"):
-        raise KernelError("Choose faces with a rule: plane or cylinder.")
+    if not isinstance(faces, dict) or faces.get("select") not in ("plane", "cylinder", "cone", "torus"):
+        raise KernelError("Choose faces with a rule: plane, cylinder, cone or torus.")
     if faces["select"] == "plane":
         n = faces.get("normal")
         vec_ok = (isinstance(n, (list, tuple)) and len(n) == 3 and all(isinstance(v, (int, float)) for v in n)
                   and math.hypot(*n) > 1e-9)
         if n not in ("X", "Y", "Z") and not vec_ok:
             raise KernelError("The plane face rule needs a normal: X, Y, Z or [x, y, z].")
-    for key in ("value", "radius"):
+    for key in ("value", "radius", "angle"):
         v = faces.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)):
             raise KernelError(f"'{key}' must be a number.")
@@ -106,11 +110,12 @@ def check_face_selector(faces: dict) -> None:
         raise KernelError("'within' must be [xmin, ymin, zmin, xmax, ymax, zmax].")
 
 
-def face_matches(faces: dict, kind: str, direction, radius: float, bbox) -> bool:
+def face_matches(faces: dict, kind: str, direction, radius: float, bbox, angle: float = 0.0) -> bool:
     """kind "plane" (direction = unit normal) | "cylinder" (direction = unit axis,
-    radius) | "other"; bbox of the face."""
+    radius) | "cone" (axis, half-angle in degrees) | "torus" (axis, tube radius) |
+    "other"; bbox of the face."""
     if "any" in faces:
-        return any(face_matches(sub, kind, direction, radius, bbox) for sub in faces["any"])
+        return any(face_matches(sub, kind, direction, radius, bbox, angle) for sub in faces["any"])
     tol = 1e-6
     within = faces.get("within")
     if within is not None and not all(within[i] - tol <= bbox[i] and bbox[i + 3] <= within[i + 3] + tol
@@ -130,6 +135,8 @@ def face_matches(faces: dict, kind: str, direction, radius: float, bbox) -> bool
         dot = sum(a * b for a, b in zip(direction, n)) / length
         return abs(abs(dot) - 1.0) < 1e-9
     if faces.get("radius") is not None and abs(radius - float(faces["radius"])) > 1e-6:
+        return False
+    if faces.get("angle") is not None and abs(angle - float(faces["angle"])) > 1e-6:
         return False
     if faces.get("axis") is not None:
         axis = "XYZ".index(faces["axis"])
@@ -228,6 +235,15 @@ class GeometryKernel(ABC):
     @abstractmethod
     def subshapes(self, shape: Shape, kind: str) -> list[Shape]:
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
+
+    @abstractmethod
+    def find_feature(self, shape: Shape, face: dict) -> dict:
+        """The hole or round boss that the one face matched by `face` belongs to:
+        {"kind": "hole"|"boss", "faces": face rule for all of its faces, "count": n,
+        "info": {...}} where a hole's info gives diameter, depth, through, bottom,
+        kind (plain/counterbore/countersink), stages, entry point and direction.
+        Raises KernelError when the face is not part of one (pockets, slots and
+        partial rounds are deliberately not reported)."""
 
     @abstractmethod
     def selector_for(self, sub: Shape) -> tuple[str, dict]:

@@ -782,3 +782,65 @@ def test_pushpull_round_boss_on_occt(occt_kernel):
     f = s.document.find(pid)
     assert f.status.name == "OK", f.message
     assert occt_kernel.signature(f.result).volume == pytest.approx(math.pi * 144 * 10, rel=1e-6)
+
+
+# --- holes and bosses found without history (ported from Pliable) -----------------
+def test_find_and_remove_counterbored_hole_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((20, 15),))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="counterbore", size="M6")["feature_id"]
+    body = s.document.find(hid).result
+    for face in ({"select": "cylinder", "radius": 5.5}, {"select": "cylinder", "radius": 3.3},
+                 {"select": "plane", "normal": "Z", "value": 3.6}):
+        found = s.find_feature(hid, face)
+        assert found["kind"] == "hole" and found["count"] == 3
+        info = found["info"]
+        assert info["kind"] == "counterbore" and info["through"]
+        assert info["diameter"] == pytest.approx(6.6) and info["depth"] == pytest.approx(10.0)
+        assert info["stages"][0]["diameter"] == pytest.approx(11.0)
+        assert info["stages"][0]["depth"] == pytest.approx(6.4)
+    assert found["summary"] == "Hole: Ø6.6 mm through (10 mm), Ø11 x 6.4 mm counterbore (3 faces)."
+    with pytest.raises(KernelError):
+        occt_kernel.find_feature(body, {"select": "plane", "normal": "Z", "value": 10.0})    # the plate's top
+    rid = _run(s, command="create_remove_faces", target=hid, faces=found["faces"])["feature_id"]
+    f = s.document.find(rid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000, rel=1e-9)
+
+
+def test_find_blind_and_countersunk_holes_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((20, 15),))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="countersink", size="M6",
+               depth=8)["feature_id"]
+    found = s.find_feature(hid, {"select": "cylinder"})
+    info = found["info"]
+    assert info["kind"] == "countersink" and not info["through"]
+    assert info["diameter"] == pytest.approx(6.6) and info["stages"][0]["angle"] == pytest.approx(90.0)
+    assert "countersink" in found["summary"]
+
+
+def test_find_and_remove_round_boss_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sk = _run(s, command="create_sketch", plane="XY", offset=10)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sk, cx=20, cy=15, radius=6)
+    boss = _run(s, command="create_extrude", sketch_id=sk, distance=8, operation="add", target=base)["feature_id"]
+    found = s.find_feature(boss, {"select": "plane", "normal": "Z", "value": 18.0})     # from its top
+    assert found["kind"] == "boss" and found["count"] == 2
+    assert found["info"]["diameter"] == pytest.approx(12.0)
+    assert found["summary"] == "Round boss: Ø12 mm (2 faces)."
+    rid = _run(s, command="create_remove_faces", target=boss, faces=found["faces"])["feature_id"]
+    f = s.document.find(rid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000, rel=1e-9)
+
+
+def test_up_to_face_refuses_curved_faces_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    _, eid = make_plate(s)
+    pid = s.execute_dict({"command": "create_push_pull", "target": eid, "distance": 0,
+                          "faces": {"select": "cylinder"},
+                          "up_to": {"select": "plane", "normal": "Z", "value": 10.0}})["feature_id"]
+    f = s.document.find(pid)
+    assert f.status is FeatureStatus.FAILED and "flat faces only" in f.message

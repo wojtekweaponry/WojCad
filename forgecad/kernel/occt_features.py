@@ -1,0 +1,694 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) Pliable contributors (https://github.com/DesignWeaver3D/Pliable)
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
+#
+# Ported from Pliable, AGPL-3.0-or-later, commit 0b5429c9c7fcf253ef141e92181954dbf2c5dee2:
+#   core/src/pliable/splitwalls.py      (whole)
+#   core/src/pliable/holes.py           (whole)
+#   core/src/pliable/feature_finder.py  (Feature, find/require_feature, boss detection)
+#   core/src/pliable/topology.py        (the face/edge numbering this code reads, reduced)
+# Changes for ForgeCAD: the three modules joined into one file; OperationError is
+# ForgeCAD's KernelError; Pliable's hole_groups.Hole (which also builds the wall as a
+# solid) replaced by the small _Wall record; the hole copy-cutter (_whole_cut) and the
+# selection helpers left out. Listed in docs/THIRD_PARTY.md.
+"""Holes and bosses found in a solid that has no history.
+
+`find_feature(Topology(shape), face_id)` starts from any face of a hole (wall,
+bottom, shoulder, counterbore, countersink cone) or of a round boss (wall or
+flat top) and returns a `Feature` naming all of its faces and, for a hole, its
+axis, diameter, depth or through, bottom and stages. It fails closed: a pocket,
+slot or partial round is not reported.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from functools import cached_property
+
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepTools import BRepTools
+from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Torus
+from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopExp import TopExp, TopExp_Explorer
+from OCP.TopoDS import TopoDS
+from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_IndexedMapOfShape
+from OCP.gp import gp_Ax1, gp_Dir, gp_Lin, gp_Pnt, gp_Vec
+
+from forgecad.core.errors import KernelError as OperationError
+
+
+class Topology:
+    """Faces and edges of a shape numbered from 0, and the faces on each edge (reduced from Pliable's topology.py)."""
+
+    def __init__(self, shape):
+        self.shape = shape
+        self._faces = TopTools_IndexedMapOfShape()
+        self._edges = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape, TopAbs_FACE, self._faces)
+        TopExp.MapShapes_s(shape, TopAbs_EDGE, self._edges)
+        self._anc = TopTools_IndexedDataMapOfShapeListOfShape()
+        TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, self._anc)
+
+    @property
+    def face_count(self) -> int:
+        return self._faces.Extent()
+
+    def face(self, face_id: int):
+        if not 0 <= face_id < self.face_count:
+            raise KeyError(f"no face {face_id}")
+        return TopoDS.Face_s(self._faces.FindKey(face_id + 1))
+
+    def face_id(self, face) -> int | None:
+        i = self._faces.FindIndex(face)
+        return i - 1 if i > 0 else None
+
+    def edge(self, edge_id: int):
+        return TopoDS.Edge_s(self._edges.FindKey(edge_id + 1))
+
+    def edge_id(self, edge) -> int | None:
+        i = self._edges.FindIndex(edge)
+        return i - 1 if i > 0 else None
+
+    def edge_faces(self, edge) -> list:
+        if not self._anc.Contains(edge):
+            return []
+        return [TopoDS.Face_s(f) for f in self._anc.FindFromKey(edge)]
+
+
+@dataclass
+class _Wall:
+    face: int
+    chain: list
+    boss: bool
+
+
+THREAD_REACH = 0.0
+
+
+# ---- splitwalls.py ------------------------------------------------------------------------------------------------
+FULL = 2 * math.pi - 1e-6
+
+
+def _cylinder_of(face):
+    surface = BRepAdaptor_Surface(face)
+    if surface.GetType() != GeomAbs_Cylinder:
+        return None
+    return surface.Cylinder()
+
+
+def _same_cylinder(a, b) -> bool:
+    return (
+        abs(a.Radius() - b.Radius()) < 1e-6
+        and a.Axis().Direction().IsParallel(b.Axis().Direction(), 1e-7)
+        and gp_Lin(a.Axis()).Distance(b.Axis().Location()) < 1e-5
+    )
+
+
+def wall_chain(topology, face_id: int) -> list[int]:
+    """Ids of the faces that together make the full cylinder of `face_id`, or [] when they do not close a full turn."""
+    first = topology.face(face_id)
+    cylinder = _cylinder_of(first)
+    if cylinder is None:
+        return []
+    _, _, v0, v1 = BRepTools.UVBounds_s(first)
+    members, queue, sweep = [face_id], [face_id], 0.0
+    while queue:
+        current = topology.face(queue.pop())
+        u0, u1, _, _ = BRepTools.UVBounds_s(current)
+        sweep += u1 - u0
+        explorer = TopExp_Explorer(current, TopAbs_EDGE)
+        while explorer.More():
+            for other in topology.edge_faces(TopoDS.Edge(explorer.Current())):
+                oid = topology.face_id(other)
+                if oid is None or oid in members:
+                    continue
+                found = _cylinder_of(other)
+                if found is None or not _same_cylinder(cylinder, found) or other.Orientation() != first.Orientation():
+                    continue
+                _, _, w0, w1 = BRepTools.UVBounds_s(other)
+                if abs(w0 - v0) < 1e-5 and abs(w1 - v1) < 1e-5:
+                    members.append(oid)
+                    queue.append(oid)
+            explorer.Next()
+    return sorted(members) if sweep >= FULL else []
+
+
+def split_centre(topology, face_id: int):
+    """(position, axis, length) of the center record of a face that is one part of a wall split into several faces (every
+    part gets the same record, so a press on any part finds the hole); None for any other face."""
+    face = topology.face(face_id)
+    cylinder = _cylinder_of(face)
+    if cylinder is None:
+        return None
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+    if u1 - u0 >= FULL:
+        return None
+    chain = wall_chain(topology, face_id)
+    if len(chain) < 2:
+        return None
+    axis = cylinder.Axis()
+    point = axis.Location().Translated(gp_Vec(axis.Direction()).Multiplied((v0 + v1) / 2))
+    d = axis.Direction()
+    return [point.X(), point.Y(), point.Z()], [d.X(), d.Y(), d.Z()], v1 - v0
+
+
+# ---- holes.py -----------------------------------------------------------------------------------------------------
+TOL = 1e-5
+FULL_TURN = 2 * math.pi - 1e-6
+NOT_ROUND = "That is a pocket or slot, not a round hole. Edit its faces directly (push/pull, move face), or select the round wall of a hole."
+
+
+@dataclass
+class _Segment:
+    """One face of a hole in axis coordinates: s along the axis, r the distance from it, from (s0, r0) to (s1, r1)."""
+
+    kind: str  # "cylinder", "cone" or "plane"
+    face: int
+    s0: float
+    r0: float
+    s1: float
+    r1: float
+
+
+@dataclass
+class HoleInfo:
+    faces: list[int]
+    entry: gp_Pnt  # on the axis, in the plane of the opening
+    direction: gp_Dir  # from the opening into the material
+    diameter: float  # the main bore, the narrow part at the far end
+    depth: float  # opening to the end of the main bore (to the shoulder of a conical bottom)
+    through: bool
+    bottom: str  # "through", "flat" or "cone"
+    tip_angle: float = 0.0  # included angle of a conical bottom, degrees
+    stages: list[dict] = field(default_factory=list)  # near the opening first: counterbore or countersink
+    rim_edges: list[int] = field(default_factory=list)  # circular edges at the opening
+    pass_length: float = 0.0  # opening to the far side of the body along the axis (the depth that means "through")
+    end_stages: list[dict] = field(default_factory=list)  # a through hole's far end: counterbore or countersink, `depth` measured from the far end
+
+    @property
+    def kind(self) -> str:
+        names = [s["type"] for s in self.stages + self.end_stages]
+        return "counterbore" if "counterbore" in names else "countersink" if "countersink" in names else "plain"
+
+    def point(self, s: float) -> gp_Pnt:
+        return self.entry.Translated(gp_Vec(self.direction).Multiplied(s))
+
+    @property
+    def centre(self) -> gp_Pnt:
+        return self.point(self.depth / 2)
+
+    @property
+    def end(self) -> gp_Pnt:
+        return self.point(self.depth)
+
+    def to_json(self) -> dict:
+        def xyz(p):
+            return [p.X(), p.Y(), p.Z()]
+
+        return {
+            "kind": self.kind,
+            "faces": self.faces,
+            "rimEdges": self.rim_edges,
+            "entry": xyz(self.entry),
+            "end": xyz(self.end),
+            "centre": xyz(self.centre),
+            "direction": [self.direction.X(), self.direction.Y(), self.direction.Z()],
+            "diameter": self.diameter,
+            "depth": self.depth,
+            "through": self.through,
+            "bottom": self.bottom,
+            "tipAngle": self.tip_angle,
+            "stages": self.stages,
+            "passLength": self.pass_length,
+            "endStages": self.end_stages,
+        }
+
+
+# ---- Reading the faces --------------------------------------------------------------------------------------------
+
+
+def _axis_of(face):
+    """(line, kind) of a face that has an axis: a cylinder or a cone; else None."""
+    surface = BRepAdaptor_Surface(face)
+    kind = surface.GetType()
+    if kind == GeomAbs_Cylinder:
+        return surface.Cylinder().Axis(), "cylinder"
+    if kind == GeomAbs_Cone:
+        return surface.Cone().Axis(), "cone"
+    return None
+
+
+def _on_axis(point: gp_Pnt, axis: gp_Ax1) -> bool:
+    return gp_Lin(axis).Distance(point) < TOL * 10
+
+
+def _parallel(a: gp_Dir, b: gp_Dir) -> bool:
+    return abs(abs(a.Dot(b)) - 1) < 1e-7
+
+
+def _inward(face) -> bool:
+    """True when the face's material side points toward its axis (a hole wall), false for a boss."""
+    surface = BRepAdaptor_Surface(face)
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+    u, v = (u0 + u1) / 2, (v0 + v1) / 2
+    point, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+    surface.D1(u, v, point, du, dv)
+    normal = du.Crossed(dv)
+    if face.Orientation() == TopAbs_REVERSED:
+        normal.Reverse()
+    axis = _axis_of(face)[0]
+    along = gp_Vec(axis.Direction()).Multiplied(gp_Vec(axis.Location(), point).Dot(gp_Vec(axis.Direction())))
+    radial = gp_Vec(axis.Location(), point).Subtracted(along)
+    return normal.Dot(radial) < 0
+
+
+def _is_round_wall(face, topology=None) -> bool:
+    """A full cylinder or cone whose material side faces the axis. With `topology`, one face of a cylinder that is
+    split into several faces closing a full turn counts too."""
+    found = _axis_of(face)
+    if found is None:
+        return False
+    u0, u1, _, _ = BRepTools.UVBounds_s(face)
+    if u1 - u0 >= FULL_TURN:
+        return _inward(face)
+    return topology is not None and found[1] == "cylinder" and _inward(face) and bool(wall_chain(topology, topology.face_id(face)))
+
+
+def _circle_edges(face) -> list | None:
+    """The circles bounding a flat face, or None if any boundary edge is not a full circle."""
+    circles = []
+    explorer = TopExp_Explorer(face, TopAbs_EDGE)
+    while explorer.More():
+        curve = BRepAdaptor_Curve(TopoDS.Edge(explorer.Current()))
+        if curve.GetType() != GeomAbs_Circle:
+            return None
+        circles.append(curve.Circle())
+        explorer.Next()
+    return circles
+
+
+def _floor_axis(topology, face):
+    """The axis of a flat face that is the bottom or shoulder of a round hole (a disk or ring of circles that share
+    one axis, every neighbor a hole wall), else None. The opening's own face and the top of a round post fail this."""
+    surface = BRepAdaptor_Surface(face)
+    if surface.GetType() != GeomAbs_Plane:
+        return None
+    circles = _circle_edges(face)
+    if not circles:
+        return None
+    axis = circles[0].Axis()
+    normal = surface.Plane().Axis().Direction()
+    if not _parallel(axis.Direction(), normal) or any(not _on_axis(c.Location(), axis) for c in circles):
+        return None
+    explorer = TopExp_Explorer(face, TopAbs_EDGE)
+    while explorer.More():
+        for other in topology.edge_faces(TopoDS.Edge(explorer.Current())):
+            if not other.IsSame(face) and not _is_round_wall(other, topology):
+                return None
+        explorer.Next()
+    return axis
+
+
+def _coaxial_neighbour(topology, face, axis: gp_Ax1) -> bool:
+    found = _axis_of(face)
+    if found is not None:
+        other = found[0]
+        return _parallel(other.Direction(), axis.Direction()) and _on_axis(other.Location(), axis) and _is_round_wall(face, topology)
+    floor = _floor_axis(topology, face)
+    return floor is not None and _parallel(floor.Direction(), axis.Direction()) and _on_axis(floor.Location(), axis)
+
+
+def _segment(topology, face_id: int, face, axis: gp_Ax1) -> _Segment:
+    origin, direction = axis.Location(), gp_Vec(axis.Direction())
+
+    def local(p: gp_Pnt) -> tuple[float, float]:
+        v = gp_Vec(origin, p)
+        s = v.Dot(direction)
+        return s, v.Subtracted(direction.Multiplied(s)).Magnitude()
+
+    surface = BRepAdaptor_Surface(face)
+    kind = surface.GetType()
+    if kind == GeomAbs_Plane:
+        circles = _circle_edges(face)
+        s = local(surface.Plane().Location())[0]
+        radii = sorted(c.Radius() for c in circles)
+        return _Segment("plane", face_id, s, radii[0] if len(radii) > 1 else 0.0, s, radii[-1])
+    u0, _, v0, v1 = BRepTools.UVBounds_s(face)
+    (s0, r0), (s1, r1) = local(surface.Value(u0, v0)), local(surface.Value(u0, v1))
+    if s0 > s1:
+        s0, r0, s1, r1 = s1, r1, s0, r0
+    return _Segment("cylinder" if kind == GeomAbs_Cylinder else "cone", face_id, s0, r0, s1, r1)
+
+
+def _seed(topology, face_id: int | None, edge_id: int | None):
+    """(face id, axis) of the first face around the selection that belongs to a round hole, else None."""
+    if face_id is not None:
+        candidates = [face_id]
+    else:
+        faces = topology.edge_faces(topology.edge(edge_id))
+        candidates = [i for i in (topology.face_id(f) for f in faces) if i is not None]
+    for cid in candidates:
+        face = topology.face(cid)
+        found = _axis_of(face)
+        if found is not None and _is_round_wall(face, topology):
+            return cid, found[0]
+        floor = _floor_axis(topology, face)
+        if floor is not None:
+            return cid, floor
+    return None
+
+
+def _distinct(steps: list[dict]) -> list[dict]:
+    kept: list[dict] = []
+    for step in steps:
+        if not any(all(abs(step[k] - old[k]) < TOL if k != "type" else step[k] == old[k] for k in step) for old in kept):
+            kept.append(step)
+    return kept
+
+
+def _pass_length(shape, entry: gp_Pnt, direction: gp_Dir, reach: float) -> float:
+    """Distance from the opening to the far side of the body along the axis: the first place past the end of the
+    cut (`reach`, including a conical bottom) where the axis leaves the material. Falls back to `reach`."""
+    hits = IntCurvesFace_ShapeIntersector()
+    hits.Load(shape, 1e-6)
+    hits.Perform(gp_Lin(gp_Ax1(entry, direction)), -1e9, 1e9)
+    beyond = sorted(hits.WParameter(i) for i in range(1, hits.NbPnt() + 1) if hits.WParameter(i) > reach + 1e-4)
+    return beyond[0] if beyond else reach
+
+
+def find_hole(topology, face_id: int | None = None, edge_id: int | None = None, reach: bool = True) -> HoleInfo:
+    """The round hole that a face (wall, bottom, shoulder, countersink) or a circular rim edge belongs to.
+    Raises OperationError with a plain message when the selection is not part of a round hole. `reach=False` skips the
+    search for the far side of the body (`pass_length`), which is the only slow part."""
+    seed = _seed(topology, face_id, edge_id)
+    if seed is None:
+        raise OperationError(NOT_ROUND)
+    first, axis = seed
+    members, queue = {first}, [first]
+    while queue:
+        face = topology.face(queue.pop())
+        explorer = TopExp_Explorer(face, TopAbs_EDGE)
+        while explorer.More():
+            for other in topology.edge_faces(TopoDS.Edge(explorer.Current())):
+                oid = topology.face_id(other)
+                if oid is not None and oid not in members and _coaxial_neighbour(topology, other, axis):
+                    members.add(oid)
+                    queue.append(oid)
+            explorer.Next()
+    segments = sorted((_segment(topology, i, topology.face(i), axis) for i in members), key=lambda s: (s.s0, s.s1))
+    walls = [s for s in segments if s.kind != "plane"]
+    if not any(s.kind == "cylinder" for s in walls):
+        raise OperationError("That is a tapered cut, not a plain round hole")
+    lo = min(s.s0 for s in segments)
+    hi = max(s.s1 for s in segments)
+
+    def radius_at(end: float) -> float:
+        return max([max(s.r0, s.r1) for s in segments if abs(s.s0 - end) < TOL or abs(s.s1 - end) < TOL] or [0.0])
+
+    disks = [s for s in segments if s.kind == "plane" and s.r0 < TOL]
+    tips = [s for s in walls if min(s.r0, s.r1) < TOL]
+    # Which end is the opening: the end away from a bottom, else the end with the larger radius, else the low end.
+    # flip = True means the opening is at the high-s end of the axis, so the hole runs toward lower s.
+    if disks:
+        flip = abs(disks[0].s0 - hi) >= TOL
+    elif tips:
+        flip = abs((tips[0].s0 if tips[0].r0 < TOL else tips[0].s1) - hi) >= TOL
+    elif abs(radius_at(lo) - radius_at(hi)) > TOL:
+        flip = radius_at(lo) < radius_at(hi)
+    else:  # a plain through hole: let it run toward the negative side, like a hole drilled from a face that looks along +axis
+        d = axis.Direction()
+        flip = max((d.X(), d.Y(), d.Z()), key=abs) > 0
+    sign = -1.0 if flip else 1.0
+    s_entry = hi if flip else lo
+    direction = axis.Direction() if not flip else axis.Direction().Reversed()
+    entry = axis.Location().Translated(gp_Vec(axis.Direction()).Multiplied(s_entry))
+
+    def along(s: float) -> float:
+        return (s - s_entry) * sign
+
+    ordered = []
+    for seg in segments:
+        a, b = (along(seg.s0), along(seg.s1))
+        ra, rb = (seg.r0, seg.r1) if a <= b else (seg.r1, seg.r0)
+        ordered.append(_Segment(seg.kind, seg.face, min(a, b), ra, max(a, b), rb))
+    ordered.sort(key=lambda s: (s.s0, s.s1))
+    cylinders = [s for s in ordered if s.kind == "cylinder"]
+    main = min(cylinders[::-1], key=lambda s: s.r0)  # the narrowest bore (the deepest one when two match); wider ones are counterbores
+    stages = []
+    for seg in ordered:
+        if seg is not main and seg.kind != "plane" and seg.s1 <= main.s0 + TOL:
+            if seg.kind == "cylinder" and seg.r0 > main.r0 + TOL:
+                stages.append({"type": "counterbore", "diameter": 2 * seg.r0, "depth": seg.s1})
+            elif seg.kind == "cone":
+                dr, ds = abs(seg.r1 - seg.r0), seg.s1 - seg.s0
+                stages.append({"type": "countersink", "diameter": 2 * max(seg.r0, seg.r1), "angle": math.degrees(2 * math.atan2(dr, ds)), "depth": seg.s1})
+    stages = _distinct(stages)  # the halves of a split wall are one step
+    through = not disks and not tips
+    total = max(s.s1 for s in ordered)
+    end_stages = []
+    if through:  # past the main bore a through hole may widen again at the far end
+        for seg in ordered:
+            if seg is main or seg.kind == "plane" or seg.s0 < main.s1 - TOL:
+                continue
+            if seg.kind == "cylinder" and seg.r0 > main.r0 + TOL:
+                end_stages.append({"type": "counterbore", "diameter": 2 * seg.r0, "depth": total - seg.s0})
+            elif seg.kind == "cone":
+                dr, ds = abs(seg.r1 - seg.r0), seg.s1 - seg.s0
+                end_stages.append({"type": "countersink", "diameter": 2 * max(seg.r0, seg.r1), "angle": math.degrees(2 * math.atan2(dr, ds)), "depth": total - seg.s0})
+        end_stages = _distinct(end_stages)
+        end_stages.sort(key=lambda s: -s["depth"])
+    bottom = "through" if through else "cone" if tips else "flat"
+    tip_angle = 0.0
+    if tips:
+        cone = tips[0]
+        tip_angle = math.degrees(2 * math.atan2(abs(cone.r1 - cone.r0), cone.s1 - cone.s0))
+    depth = total if through else main.s1
+    rims = []
+    for seg_face in members:
+        explorer = TopExp_Explorer(topology.face(seg_face), TopAbs_EDGE)
+        while explorer.More():
+            edge = TopoDS.Edge(explorer.Current())
+            curve = BRepAdaptor_Curve(edge)
+            if curve.GetType() == GeomAbs_Circle and abs(gp_Vec(entry, curve.Circle().Location()).Dot(gp_Vec(direction))) < TOL * 10:
+                eid = topology.edge_id(edge)
+                if eid is not None and eid not in rims:
+                    rims.append(eid)
+            explorer.Next()
+    info = HoleInfo(sorted(members), entry, direction, 2 * main.r0, depth, through, bottom, tip_angle, stages, sorted(rims))
+    info.end_stages = end_stages
+    info.pass_length = depth if through or not reach else max(depth, _pass_length(topology.shape, entry, direction, max(s.s1 for s in ordered)))
+    return info
+
+
+# ---- Rebuilding ---------------------------------------------------------------------------------------------------
+
+
+def follow_cylinder(shape, face, offset: gp_Vec | None, radius: float | None = None, only_radius: float | None = None) -> list:
+    """The face(s) of `shape` that a round wall `face` of the model before an edit became: a cylinder with the same
+    axis direction, moved by `offset`, of `radius` (the old one when None). Used to keep a hole or boss selected.
+    With `only_radius`, a wall of any other radius is ignored."""
+    from .topology import Topology
+
+    surface = BRepAdaptor_Surface(face)
+    if surface.GetType() != GeomAbs_Cylinder:
+        return []
+    old = surface.Cylinder()
+    if only_radius is not None and abs(old.Radius() - only_radius) > 1e-6:
+        return []
+    axis = old.Axis()
+    origin = axis.Location().Translated(offset) if offset is not None else axis.Location()
+    want = old.Radius() if radius is None else radius
+    found = []
+    for _, candidate in Topology(shape).faces():
+        s = BRepAdaptor_Surface(candidate)
+        if s.GetType() != GeomAbs_Cylinder:
+            continue
+        cylinder = s.Cylinder()
+        if abs(cylinder.Radius() - want) > 1e-6 or not cylinder.Axis().Direction().IsParallel(axis.Direction(), 1e-6):
+            continue
+        if gp_Lin(cylinder.Axis()).Distance(origin) < 1e-5:
+            found.append(candidate)
+    return found
+
+
+def walls_on_axis(shape, origin: gp_Pnt, direction: gp_Dir, radius: float) -> list:
+    """The cylinder faces of `shape` of this radius about the line through `origin` along `direction` (a new hole's bore)."""
+    from .topology import Topology
+
+    found = []
+    for _, candidate in Topology(shape).faces():
+        s = BRepAdaptor_Surface(candidate)
+        if s.GetType() != GeomAbs_Cylinder:
+            continue
+        cylinder = s.Cylinder()
+        if abs(cylinder.Radius() - radius) < 1e-6 and cylinder.Axis().Direction().IsParallel(direction, 1e-6) and gp_Lin(cylinder.Axis()).Distance(origin) < 1e-5:
+            found.append(candidate)
+    return found
+
+
+# ---- feature_finder.py --------------------------------------------------------------------------------------------
+class Feature:
+    """A hole or a boss: `kind` is "hole" or "boss"; `picked` is the face it was found from (None when found from a rim edge)."""
+
+    def __init__(self, topology, kind: str, picked: int | None, wall: "_Wall | None" = None, info: HoleInfo | None = None, reach: bool = True):
+        self.topology = topology
+        self.kind = kind
+        self.picked = picked
+        self.wall = wall
+        self._info = info
+        self._reach = reach
+
+    @property
+    def is_boss(self) -> bool:
+        return self.kind == "boss"
+
+    @cached_property
+    def info(self) -> HoleInfo | None:
+        """The hole's axis, size, depth or through, bottom and stages; None for a boss."""
+        if self.is_boss:
+            return None
+        if self._info is None:
+            self._info = find_hole(self.topology, face_id=self.picked, reach=self._reach)
+        return self._info
+
+    @cached_property
+    def chain(self) -> list[int]:
+        """The faces of the round wall (several when the cylinder is split)."""
+        if self.wall is None or self.picked is None:
+            return []
+        return wall_chain(self.topology, self.picked) or [self.picked]
+
+    @cached_property
+    def top(self) -> int | None:
+        """A boss's flat top (a disk coaxial with its wall), else None."""
+        return self._boss_parts[0]
+
+    @cached_property
+    def rounds(self) -> list[int]:
+        """The faces of a round or chamfer at a boss's top or base (cones and tori about the same axis)."""
+        return self._boss_parts[1]
+
+    @cached_property
+    def faces(self) -> list[int]:
+        if not self.is_boss:
+            return sorted(self.info.faces)
+        return sorted({*self.chain, *([self.top] if self.top is not None else []), *self.rounds})
+
+    @cached_property
+    def _boss_parts(self) -> tuple[int | None, list[int]]:
+        axis = self.wall_axis()
+        topology, top, rounds = self.topology, None, []
+        for wall_id in self.chain:
+            explorer = TopExp_Explorer(topology.face(wall_id), TopAbs_EDGE)
+            while explorer.More():
+                for other in topology.edge_faces(TopoDS.Edge(explorer.Current())):
+                    oid = topology.face_id(other)
+                    if oid is None or oid in self.chain:
+                        continue
+                    kind = BRepAdaptor_Surface(other).GetType()
+                    if kind == GeomAbs_Plane and top is None and _is_disk_on(other, axis):
+                        top = oid
+                    elif kind in (GeomAbs_Cone, GeomAbs_Torus) and _round_on(other, axis) and oid not in rounds:
+                        rounds.append(oid)
+                explorer.Next()
+        return top, sorted(rounds)
+
+    def wall_axis(self):
+        return BRepAdaptor_Surface(self.topology.face(self.picked)).Cylinder().Axis()
+
+
+
+def _is_disk_on(face, axis) -> bool:
+    """A flat face bounded by one circle whose axis is the given line."""
+    circles = _circle_edges(face)
+    if not circles or len(circles) != 1:
+        return False
+    circle = circles[0]
+    return _parallel(circle.Axis().Direction(), axis.Direction()) and _on_axis(circle.Location(), axis)
+
+
+def _round_on(face, axis) -> bool:
+    surface = BRepAdaptor_Surface(face)
+    kind = surface.GetType()
+    other = surface.Cone().Axis() if kind == GeomAbs_Cone else surface.Torus().Axis()
+    return _parallel(other.Direction(), axis.Direction()) and gp_Lin(axis).Distance(other.Location()) < TOL * 10
+
+
+def _wall(topology, face_id: int) -> "_Wall":
+    """The full round wall a face belongs to (several faces when the cylinder is split).
+    Raises when the face is only part of a cylinder (a fillet or a slot end).
+    (Replaces Pliable's shared.hole_groups.Hole, which also builds the wall as a solid.)"""
+    chain = wall_chain(topology, face_id)
+    if not chain:
+        raise OperationError(NOT_ROUND)
+    return _Wall(face_id, chain, boss=not _inward(topology.face(face_id)))
+
+def wall_of(topology, face_id: int) -> "_Wall":
+    """The round wall of one face as a solid (a hole's or a boss's); raises when the face is not a full round wall."""
+    return _wall(topology, face_id)
+
+
+def _coaxial_wall(face, axis) -> bool:
+    """A hole wall (cylinder or cone, material toward the axis) on the same line; a groove's partly round end faces count too."""
+    other = _axis_of(face)
+    return other is not None and _parallel(other[0].Direction(), axis.Direction()) and _on_axis(other[0].Location(), axis) and _inward(face)
+
+
+
+def require_feature(topology, face_id: int | None = None, edge_id: int | None = None, reach: bool = True) -> Feature:
+    """The hole or boss a face or rim edge belongs to. Raises OperationError with a plain message when there is none."""
+    kind = BRepAdaptor_Surface(topology.face(face_id)).GetType() if face_id is not None else None
+    if kind == GeomAbs_Cylinder and not _inward(topology.face(face_id)):  # an outward round wall: a boss
+        try:
+            wall = _wall(topology, face_id)
+        except OperationError:
+            raise OperationError(NOT_ROUND) from None  # only partly round (a fillet)
+        return Feature(topology, "boss", face_id, wall)
+    try:
+        info = find_hole(topology, face_id=face_id, edge_id=edge_id, reach=reach)
+    except OperationError:
+        boss = _boss_of_top(topology, face_id) if kind == GeomAbs_Plane else None
+        if boss is None:
+            raise
+        return boss
+    wall = None
+    if kind == GeomAbs_Cylinder:
+        try:
+            wall = _wall(topology, face_id)
+        except OperationError:
+            wall = None
+    return Feature(topology, "hole", face_id, wall, info, reach)
+
+
+
+def _boss_of_top(topology, face_id: int) -> Feature | None:
+    """The boss whose flat top this face is, or None."""
+    face = topology.face(face_id)
+    circles = _circle_edges(face)
+    if not circles or len(circles) != 1:
+        return None
+    explorer = TopExp_Explorer(face, TopAbs_EDGE)
+    while explorer.More():
+        for other in topology.edge_faces(TopoDS.Edge(explorer.Current())):
+            oid = topology.face_id(other)
+            if oid is None or oid == face_id or BRepAdaptor_Surface(other).GetType() != GeomAbs_Cylinder or _inward(other):
+                continue
+            try:
+                wall = _wall(topology, oid)
+            except OperationError:
+                continue
+            if wall.boss:
+                return Feature(topology, "boss", oid, wall)
+        explorer.Next()
+    return None
+
+
+def find_feature(topology, face_id: int | None = None, edge_id: int | None = None, reach: bool = True) -> Feature | None:
+    """Like `require_feature`, but None (fail closed) when the face or edge is not part of a hole or boss that fits the strict definition."""
+    try:
+        return require_feature(topology, face_id=face_id, edge_id=edge_id, reach=reach)
+    except OperationError:
+        return None
+
+

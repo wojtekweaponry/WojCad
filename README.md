@@ -149,7 +149,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
   sweep, Booleans, fillet, chamfer, linear/circular pattern, mirror, standard
   metric holes.
 - Direct editing on any solid, including imports: push/pull flat and curved
-  faces, push/pull up to a face (flat or curved target), remove
+  faces, push/pull up to a face (flat or curved target), recognise and
+  remove whole holes and bosses from one picked face, remove
   faces (holes, bosses, fillets), shell, draft; "related faces" widening.
 - Parametric variables: named values and expressions (`width/2 + 1in`,
   `sqrt(a**2 + b**2)`) that drive feature parameters and sketch dimensions.

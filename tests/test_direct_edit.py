@@ -35,7 +35,7 @@ def test_face_rule_logic():
     assert not face_matches({"select": "cylinder", "radius": 3.3}, *bore)
     assert face_matches({"select": "cylinder", "axis": "Z"}, *bore)
     assert not face_matches({"select": "cylinder", "axis": "X"}, *bore)
-    for bad in ({"select": "torus"}, {"select": "plane"}, {"select": "plane", "normal": "Q"},
+    for bad in ({"select": "sphere"}, {"select": "plane"}, {"select": "plane", "normal": "Q"},
                 {"select": "cylinder", "radius": "big"}, {"select": "cylinder", "within": [1]}):
         with pytest.raises(KernelError):
             check_face_selector(bad)
@@ -51,7 +51,7 @@ def test_push_pull_top_face(fake_kernel):
     run(s, command="set_feature_params", feature_id=pid, params={"distance": -4})
     assert s.document.find(pid).signature.volume == pytest.approx(7200)
     assert [b.id for b in s.document.bodies()] == [pid]
-    for bad in ({"distance": 0}, {"faces": {"select": "torus"}}, {"target": "f99"}):
+    for bad in ({"distance": 0}, {"faces": {"select": "sphere"}}, {"target": "f99"}):
         with pytest.raises(CommandError):
             run(s, command="create_push_pull", **{"target": pid, "faces": {"select": "plane", "normal": "Z"},
                                                   "distance": 1, **bad})
@@ -66,3 +66,17 @@ def test_remove_faces_fills_a_hole(fake_kernel):
     rid2 = run(s, command="create_remove_faces", target=plain, faces={"select": "cylinder"})["feature_id"]
     assert s.document.find(rid2).status is FeatureStatus.FAILED        # nothing to remove: reported
     assert math.isfinite(s.document.find(rid).signature.volume)
+
+
+def test_cone_and_torus_rules():
+    cone = ("cone", (0.0, 0.0, 1.0), 0.0, (0, 0, 0, 10, 10, 3), 45.0)
+    assert face_matches({"select": "cone", "angle": 45}, *cone)
+    assert face_matches({"select": "cone", "axis": "Z"}, *cone)
+    assert not face_matches({"select": "cone", "angle": 41}, *cone)
+    assert not face_matches({"select": "cylinder"}, *cone)
+    torus = ("torus", (0.0, 0.0, 1.0), 2.0, (0, 0, 0, 10, 10, 3))
+    assert face_matches({"select": "torus", "radius": 2}, *torus)
+    assert not face_matches({"select": "torus", "radius": 3}, *torus)
+    for bad in ({"select": "cone", "angle": "steep"}, {"select": "torus", "axis": "W"}):
+        with pytest.raises(KernelError):
+            check_face_selector(bad)

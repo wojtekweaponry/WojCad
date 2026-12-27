@@ -318,3 +318,22 @@ def test_pushpull_up_to_selection(app, fake_kernel, monkeypatch):
     assert body.name.startswith("Push/pull to face") and body.signature.volume == pytest.approx(40 * 30 * 22)
     win.session.document.dirty = False
     win.close()
+
+
+def test_hole_info_and_remove_from_one_pick(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "cylinder", "radius": 5.0}))
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win._picked = [(base, Shape("wall"))]
+    win.feature_info_selection()
+    assert said[-1].startswith("Hole: Ø10 mm through")
+    win.remove_feature_selection()
+    assert win.session.document.bodies()[0].name.startswith("Remove")
+    win.session.document.dirty = False
+    win.close()

@@ -47,6 +47,7 @@ Add a row here in the same commit as the copied code.
 | File(s) in ForgeCAD | Source | Licence | Notes |
 |---|---|---|---|
 | forgecad/kernel/occt_pliable.py | Pliable, core/src/pliable/pushpull_upto.py, pushpull_curved.py and pushpull.py (_curved_prism), commit 0b5429c (https://github.com/DesignWeaver3D/Pliable) | AGPL-3.0-or-later | Push/pull up to a flat or curved face; push/pull of curved faces. Adapted to OCCT 7.9; reverse (remove) case and stricter volume checks added. |
+| forgecad/kernel/occt_features.py | Pliable, core/src/pliable/holes.py, splitwalls.py, feature_finder.py and (reduced) topology.py, commit 0b5429c | AGPL-3.0-or-later | Hole and round-boss recognition without history. Joined into one file; Hole wall record simplified; copy-cutter and selection helpers left out. |
 | forgecad/sketch/slvs_backend.py (tangent and symmetric constructions) | Pliable, core/src/pliable/sketch/solver.py, commit 0b5429c | AGPL-3.0-or-later | Same constructions, rewritten for ForgeCAD's sketch model. |
 
 This file records engineering policy, not legal advice. Before selling or
