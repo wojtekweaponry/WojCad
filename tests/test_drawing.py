@@ -53,3 +53,9 @@ def test_session_drawing(fake_kernel, tmp_path):
     report = s.export_drawing(str(tmp_path / "part.dxf"), views=("front", "top", "right"))
     assert report["views"] == ["front", "top", "right"] and report["visible"] == 12
     assert (tmp_path / "part.svg").exists()
+
+
+def test_polylines_count_once(tmp_path):
+    poly = ("poly", [(0, 0), (5, 2), (10, 0), (15, 3)])
+    report = write_drawing({"iso": ([poly, ("line", (0, 0), (15, 0))], [])}, str(tmp_path / "p.dxf"))
+    assert report["visible"] == 2

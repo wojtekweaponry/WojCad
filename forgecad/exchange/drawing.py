@@ -16,7 +16,7 @@ import os
 import xml.etree.ElementTree as ET
 
 from forgecad.core.errors import ExchangeError
-from forgecad.exchange.dxf import _ezdxf, _length, read_dxf
+from forgecad.exchange.dxf import _ezdxf, _length
 
 VIEWS = ("front", "top", "right", "iso")
 LABELS = {"front": "FRONT", "top": "TOP", "right": "RIGHT", "iso": "ISOMETRIC"}
@@ -186,14 +186,22 @@ def write_drawing(views: dict[str, tuple[list, list]], path: str, title: str = "
     # Read back and compare geometry per layer.
     back = ezdxf.readfile(path)
     got = {"VISIBLE": [0, 0.0], "HIDDEN": [0, 0.0]}
-    data = read_dxf(path)
-    by_layer = [e.dxf.layer for e in back.modelspace() if e.dxftype() in ("LINE", "CIRCLE", "ARC", "LWPOLYLINE")]
-    if len(by_layer) != len(data["entities"]):
-        raise ExchangeError("DXF drawing verification failed: entity count changed on reading back.")
-    for layer, e in zip(by_layer, data["entities"]):
-        if layer in got:
-            got[layer][0] += 1
-            got[layer][1] += _length(e)
+    for ent in back.modelspace():
+        if ent.dxf.layer not in got:
+            continue
+        t = ent.dxftype()
+        if t == "LINE":
+            e = ("line", tuple(ent.dxf.start)[:2], tuple(ent.dxf.end)[:2])
+        elif t == "CIRCLE":
+            e = ("circle", tuple(ent.dxf.center)[:2], ent.dxf.radius)
+        elif t == "ARC":
+            e = ("arc", tuple(ent.dxf.center)[:2], ent.dxf.radius, ent.dxf.start_angle, ent.dxf.end_angle)
+        elif t == "LWPOLYLINE":
+            e = ("poly", [(p[0], p[1]) for p in ent.get_points("xy")])
+        else:
+            continue
+        got[ent.dxf.layer][0] += 1
+        got[ent.dxf.layer][1] += _length(e)
     for layer in got:
         n, length = expected[layer]
         if got[layer][0] != n or abs(got[layer][1] - length) > 1e-6 * max(1.0, length):
