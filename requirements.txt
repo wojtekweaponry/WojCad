@@ -5,5 +5,7 @@ cadquery-ocp>=7.9.3,<7.10
 numpy>=1.26
 # Qt 6 user interface (LGPL).
 PySide6>=6.8,<7
+# DXF import/export for 2D cut profiles (MIT).
+ezdxf>=1.3,<2
 # Tests.
 pytest>=8

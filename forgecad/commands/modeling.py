@@ -186,6 +186,31 @@ class FilletCorner(Command):
 
 @register_command
 @dataclass
+class ImportDxf(Command):
+    """Add the lines, arcs, circles and polylines of a DXF file to a sketch (mm; inch converted)."""
+
+    name = "sketch_import_dxf"
+    label = "Import DXF"
+    sketch_id: str = ""
+    path: str = ""
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        if not os.path.isfile(self.path):
+            raise CommandError(f"File not found: {self.path}")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        from forgecad.exchange.dxf import add_entities_to_sketch, read_dxf
+        data = read_dxf(self.path)
+        if not data["entities"]:
+            raise CommandError(f"'{os.path.basename(self.path)}' has no lines, arcs or circles to import.")
+        result = add_entities_to_sketch(_sketch(document, self.sketch_id).sketch, data["entities"])
+        result["skipped"] = data["skipped"]
+        return result
+
+
+@register_command
+@dataclass
 class MoveSketchPoint(Command):
     name = "sketch_move_point"
     label = "Move sketch point"

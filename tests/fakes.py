@@ -231,6 +231,18 @@ class FakeKernel(GeometryKernel):
         bbox = [min(p[i] for p in pts) for i in range(3)] + [max(p[i] for p in pts) for i in range(3)]
         return Shape({"volume": region.area * length, "area": 0.0, "bbox": bbox, "solids": 1, "faces": 3})
 
+    def section_curves(self, shape, plane):
+        """Stand-in: a box cut by a plane parallel to XY gives its XY rectangle."""
+        x0, y0, z0, x1, y1, z1 = shape.native["bbox"]
+        z = plane.origin[2]
+        if plane.normal != (0.0, 0.0, 1.0) or not z0 <= z <= z1:
+            raise KernelError("That plane does not cut the body.")
+        c = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        return [("line", c[i], c[(i + 1) % 4]) for i in range(4)]
+
+    def face_profile(self, face):
+        raise KernelError("Picking is not available in the test kernel.")
+
     def measure(self, items):
         return {"items": len(items)}
 

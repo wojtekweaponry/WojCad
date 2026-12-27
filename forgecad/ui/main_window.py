@@ -152,11 +152,13 @@ class MainWindow(QMainWindow):
         self.act_export_iges = a("Export &IGES...", lambda: self.export_file("iges"))
         self.act_export_stl = a("Export ST&L...", lambda: self.export_file("stl"))
         self.act_batch = a("&Batch Export...", self.batch_export)
+        self.act_export_section = a("Export &Section as DXF...", self.export_section_dxf)
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
         file_menu.addAction(self.act_import)
         file_menu.addActions(self._export_actions)
+        file_menu.addAction(self.act_export_section)
         file_menu.addAction(self.act_batch)
         file_menu.addSeparator()
         file_menu.addAction(a("E&xit", self.close, K.Quit))
@@ -180,6 +182,8 @@ class MainWindow(QMainWindow):
         self.act_circle_size = a("Circle by Size...", self.circle_by_size)
         self.act_finish = a("&Finish Sketch", self.finish_sketch, "Ctrl+Return")
         self.act_construction = a("Toggle Co&nstruction", self.toggle_construction, "K")
+        self.act_import_dxf = a("&Import DXF into Sketch...", self.import_dxf)
+        self.act_export_sketch_dxf = a("E&xport Sketch as DXF...", self.export_sketch_dxf)
         tools = QActionGroup(self)
         self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
                               "circle": self.act_circle, "arc": self.act_arc, "polygon": self.act_polygon,
@@ -188,7 +192,8 @@ class MainWindow(QMainWindow):
             tools.addAction(act)
         self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,
                                 self.act_fillet_corner,
-                                self.act_construction, self.act_finish]
+                                self.act_construction, self.act_import_dxf, self.act_export_sketch_dxf,
+                                self.act_finish]
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
         sketch_menu.addActions(self._sketch_actions)
@@ -209,6 +214,7 @@ class MainWindow(QMainWindow):
         self.act_sel_shell = a("&Shell, Leaving Selected Faces Open...", self.shell_selection)
         self.act_sel_draft = a("&Draft Selected Faces...", self.draft_selection)
         self.act_sel_sketch = a("S&ketch on Selected Face", self.sketch_on_selection, "Shift+S")
+        self.act_sel_dxf = a("Export Selected Face as D&XF...", self.export_face_dxf)
         self.act_clear_sel = a("&Clear Selection", self.viewport.clear_selection, "Esc")
         self.act_measure = a("&Measure Selection", self.measure_selection, "M")
         select_menu.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both])
@@ -216,7 +222,8 @@ class MainWindow(QMainWindow):
         select_menu.addAction(self.act_related)
         select_menu.addSeparator()
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet,
-                                self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch])
+                                self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
+                                self.act_sel_dxf])
         select_menu.addSeparator()
         select_menu.addActions([self.act_measure, self.act_clear_sel])
 
@@ -1045,6 +1052,68 @@ class MainWindow(QMainWindow):
 
     def export_step(self) -> None:
         self.export_file("step")
+
+    # --- DXF (2D profiles for laser / plasma / waterjet / router) ---------------
+    def _dxf_save_path(self, title: str, suffix: str) -> str:
+        base = os.path.splitext(self.session.document.path or self.session.document.name)[0]
+        path, _ = QFileDialog.getSaveFileName(self, title, base + suffix + ".dxf", "DXF drawing (*.dxf)")
+        if path and not path.lower().endswith(".dxf"):
+            path += ".dxf"
+        return path
+
+    def _dxf_done(self, report) -> None:
+        if report:
+            self._say(report["summary"])
+            QMessageBox.information(self, APP_NAME, report["summary"])
+
+    def import_dxf(self) -> None:
+        if not self._active_sketch:
+            self._say("Open a sketch first, then import the DXF into it.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import DXF", "", "DXF drawing (*.dxf)")
+        if not path:
+            return
+        from forgecad.commands.modeling import ImportDxf
+        result = self._run(lambda: self.session.execute(ImportDxf(self._active_sketch, path)))
+        if result:
+            msg = f"Imported {len(result['entity_ids'])} sketch entities from {os.path.basename(path)}."
+            if result.get("skipped"):
+                msg += " Skipped (not supported): " + ", ".join(f"{n} {t}" for t, n in result["skipped"].items()) + "."
+            self._say(msg)
+
+    def export_sketch_dxf(self) -> None:
+        if not self._active_sketch:
+            self._say("Open a sketch first.")
+            return
+        path = self._dxf_save_path("Export sketch as DXF", "_sketch")
+        if path:
+            self._dxf_done(self._run(lambda: self.session.export_sketch_dxf(self._active_sketch, path)))
+
+    def export_section_dxf(self) -> None:
+        plane, ok = QInputDialog.getItem(self, "Section DXF", "Cut with plane:", ["XY", "XZ", "YZ"], 0, False)
+        if not ok:
+            return
+        offset = self._value("Section DXF", "Plane offset (mm):", 0.0, -1e6)
+        if offset is None:
+            return
+        path = self._dxf_save_path("Export section as DXF", f"_section_{plane}")
+        if path:
+            self._dxf_done(self._run(lambda: self.session.export_section_dxf(path, plane, offset)))
+
+    def export_face_dxf(self) -> None:
+        faces = [sub for _fid, sub in self._picked if self._is_face(sub)]
+        if len(faces) != 1:
+            self._say("Select exactly one flat face to export as DXF.")
+            return
+        path = self._dxf_save_path("Export face as DXF", "_face")
+        if path:
+            self._dxf_done(self._run(lambda: self.session.export_face_dxf(faces[0], path)))
+
+    def _is_face(self, sub) -> bool:
+        try:
+            return self.kernel.selector_for(sub)[0] == "face"
+        except ForgeCadError:
+            return False
 
     def batch_export(self) -> None:
         from forgecad.exchange.batch import batch_export, find_documents, summarize

@@ -243,6 +243,15 @@ class GeometryKernel(ABC):
         """Sweep a closed profile along a chain of segments (Seg) lying in path_plane."""
 
     @abstractmethod
+    def section_curves(self, shape: Shape, plane: Plane) -> list[tuple]:
+        """2D curves (see exchange/dxf.py tuples) where `plane` cuts the shape,
+        in the plane's own coordinates."""
+
+    @abstractmethod
+    def face_profile(self, face: Shape) -> tuple[Plane, list[tuple]]:
+        """Outline of a flat face as 2D curves, seen from outside the part."""
+
+    @abstractmethod
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
         "mirror" {plane: XY/XZ/YZ}, all about the origin."""

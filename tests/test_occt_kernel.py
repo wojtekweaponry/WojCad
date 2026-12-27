@@ -623,3 +623,21 @@ def test_sweep_pipe_along_bent_path_exact(occt_kernel):
     assert f.status is FeatureStatus.OK, f.message
     length = 40 + 20 + math.pi / 2 * 10
     assert f.signature.volume == pytest.approx(math.pi * 9 * length, rel=1e-4)
+
+
+# --- DXF of sections and faces on the real kernel -------------------------------
+def test_section_and_face_dxf(occt_kernel, tmp_path):
+    pytest.importorskip("ezdxf")
+    from forgecad.exchange.dxf import read_dxf
+    s = Session(occt_kernel)
+    _, eid = make_plate(s)                                   # 40 x 30 x 10 with an R5 hole
+    report = s.export_section_dxf(str(tmp_path / "mid.dxf"), "XY", 5.0)
+    kinds = sorted(e[0] for e in read_dxf(str(tmp_path / "mid.dxf"))["entities"])
+    assert kinds.count("line") == 4 and ("circle" in kinds or kinds.count("arc") >= 1)
+    assert report["length"] == pytest.approx(140 + 2 * math.pi * 5, rel=1e-6)
+    body = s.document.find(eid).result
+    top = next(f for f in occt_kernel.subshapes(body, "face")
+               if occt_kernel.selector_for(f)[1].get("value") == pytest.approx(10.0)
+               and occt_kernel.selector_for(f)[1].get("normal") == "Z")
+    face_report = s.export_face_dxf(top, str(tmp_path / "top.dxf"))
+    assert face_report["length"] == pytest.approx(140 + 2 * math.pi * 5, rel=1e-6)

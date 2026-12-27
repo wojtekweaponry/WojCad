@@ -9,6 +9,18 @@ screen (rendering, mouse navigation), which must be checked by hand.
 
 ## Unreleased
 
+### Added (tests pass locally; real-kernel tests run on CI)
+- DXF exchange through ezdxf (MIT) for laser, plasma, waterjet and router work:
+  export a sketch (Sketch > Export Sketch as DXF), a cross-section of the
+  bodies at XY/XZ/YZ plus an offset (File > Export Section as DXF) or a
+  picked flat face (Selection > Export Selected Face as DXF). Files are in
+  millimetres and are read back and checked (entity count, total length).
+- DXF import into the open sketch (Sketch > Import DXF into Sketch, command
+  `sketch_import_dxf`): lines, arcs, circles and polylines including bulge
+  arcs; inch and cm drawings converted to mm; text, dimensions, hatches and
+  splines reported as skipped. Undoable.
+- Kernel operations `section_curves` and `face_profile`.
+
 ### Written, not yet executed
 - `scripts/setup_linux.sh`: Linux counterpart of `setup_windows.ps1` (Python
   3.10-3.13 with 3.12 preferred, `.venv`, requirements, tests offscreen as in

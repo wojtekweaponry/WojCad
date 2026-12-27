@@ -60,3 +60,39 @@ Source: CadQuery wiki "OCCT resources", plus notes on why each matters here.
 Independent checking: Open Cascade's free CAD Assistant viewer/converter
 (https://www.opencascade.com/products/cad-assistant/) is a good second
 opinion on exported STEP/IGES files.
+
+## GitHub survey 2026-12-27 (licences as GitHub reports them; read the repo's LICENSE before using any code)
+
+### In use
+| Project | Licence | Use |
+|---|---|---|
+| mozman/ezdxf | MIT | DXF import/export (`exchange/dxf.py`). Recorded in THIRD_PARTY.md. |
+
+### Candidates for next steps
+| Project | Licence | Why it matters |
+|---|---|---|
+| spookylukey/planegcs (`pip install planegcs`; wheels for Windows and Linux, CPython 3.12) | LGPL-2.1 | Python wrapper for FreeCAD's sketch solver. Optional second solver backend as a separate, replaceable library, for large or hard sketches. Ours stays the default. |
+| CadQuery/PlaneGCS | LGPL | Same solver, standalone C++. |
+| aewallin/opencamlib | LGPL-2.1 | Cutter-location and drop-cutter toolpaths. Basis for a future CAM module (3-axis finishing, waterline). |
+| gkv311/occt-samples-qt, eryar/occQt | MIT | Qt + OCCT viewer samples; reference when the viewport misbehaves on a real screen. |
+| tpaviot/OCCUtils-style helpers, CadQuery, build123d, CQ-editor | Apache-2.0 | Robust OCP usage patterns: fillets, selectors, exporters. CadQuery shows NOASSERTION on GitHub; its LICENSE file is Apache-2.0, so check it again before copying. |
+| JupyterCAD | BSD-3-Clause | Collaborative CAD document model; ideas for a later multi-user mode. |
+| Macad3D, CascadeStudio, replicad | MIT | OCCT-based modelers; UI/feature ideas, replicad for sketch-on-face API design. |
+| Cota3D | MIT | PySide6 + OCCT technical drawings; reference for a drawing (2D views) module. |
+| mesh2step, mesh2cad | MIT | Mesh-to-BRep conversion; compare with our STL import. |
+| BrepMFR | MIT | Machining feature recognition on B-reps (holes, pockets, slots); relevant to CAM and to "related faces" selection. |
+| SimpleCADAPI, text-to-cad | Apache-2.0 / MIT | Agent-oriented CAD APIs; ideas for the JSON command catalogue. |
+| NVIDIA-Omniverse/usd-brep | Apache-2.0 | B-rep in USD; possible future exchange format. |
+| truck (ricosjp), shapecraft, Serpentine3D | Apache-2.0 / MIT | Alternative kernels / NURBS tools; reference only, no plan to switch kernel. |
+
+### Excluded (GPL or AGPL; no code, at most public behaviour)
+chili3d, dune3d, solvespace, QymCAD, FreeShape, materializr, sculta,
+OrcaSlicer, PrusaSlicer, Aetheris, brepkit, partmode, FundaCAD, plus the
+earlier list (Pliable, DeclaraCAD, KodaCAD).
+
+### Warning: fake "free commercial CAD" repositories
+GitHub search returns repositories named after commercial packages
+("siemens-solid-edge", "ptc-creo-11", "mastercam", "autodesk-fusion-2026",
+"dassault-abaqus", "ansys-ls-dyna", "corel-corelcad-2025" and similar) with
+hundreds of stars, no real licence and download links. These are the usual
+pattern for malware lures. Do not clone, download or run anything from them.

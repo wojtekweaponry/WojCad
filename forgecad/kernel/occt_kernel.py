@@ -30,7 +30,8 @@ from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.IGESControl import IGESControl_Controller, IGESControl_Reader, IGESControl_Writer
 from OCP.StlAPI import StlAPI_Reader, StlAPI_Writer
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Defeaturing, BRepAlgoAPI_Fuse
+from OCP.BRepAlgoAPI import (BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Defeaturing, BRepAlgoAPI_Fuse,
+                             BRepAlgoAPI_Section)
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.BRepTools import BRepTools
@@ -567,6 +568,69 @@ class OcctKernel(GeometryKernel):
                 raise KernelError(f"Sweep volume {volume:.6f} mm^3 does not match area x path length "
                                   f"{expected:.6f} mm^3; refusing it.")
         return result
+
+    @staticmethod
+    def _edges_to_2d(native, plane: Plane) -> list[tuple]:
+        o, x, y = plane.origin, plane.x_dir, plane.y_dir
+
+        def uv(p):
+            d = (p.X() - o[0], p.Y() - o[1], p.Z() - o[2])
+            return (d[0] * x[0] + d[1] * x[1] + d[2] * x[2], d[0] * y[0] + d[1] * y[1] + d[2] * y[2])
+
+        out = []
+        explorer = TopExp_Explorer(native, ta.TopAbs_EDGE)
+        while explorer.More():
+            edge = TopoDS.Edge_s(explorer.Current())
+            explorer.Next()
+            curve = BRepAdaptor_Curve(edge)
+            t0, t1 = curve.FirstParameter(), curve.LastParameter()
+            ctype = curve.GetType()
+            if ctype == GeomAbs_Line:
+                a, b = uv(curve.Value(t0)), uv(curve.Value(t1))
+                if math.dist(a, b) > 1e-9:
+                    out.append(("line", a, b))
+            elif ctype == GeomAbs_Circle:
+                c = uv(curve.Circle().Location())
+                r = curve.Circle().Radius()
+                if abs((t1 - t0) - 2 * math.pi) < 1e-9:
+                    out.append(("circle", c, r))
+                    continue
+                a, m, b = uv(curve.Value(t0)), uv(curve.Value((t0 + t1) / 2)), uv(curve.Value(t1))
+                ccw = (a[0] - c[0]) * (m[1] - c[1]) - (a[1] - c[1]) * (m[0] - c[0]) > 0
+                start, end = (a, b) if ccw else (b, a)
+                out.append(("arc", c, r, math.degrees(math.atan2(start[1] - c[1], start[0] - c[0])) % 360.0,
+                            math.degrees(math.atan2(end[1] - c[1], end[0] - c[0])) % 360.0))
+            else:
+                n = 64
+                out.append(("poly", [uv(curve.Value(t0 + (t1 - t0) * i / n)) for i in range(n + 1)]))
+        return out
+
+    def section_curves(self, shape: Shape, plane: Plane) -> list[tuple]:
+        pln = gp_Pln(gp_Ax3(_pnt(plane.origin), _dir(plane.normal), _dir(plane.x_dir)))
+        section = BRepAlgoAPI_Section(shape.native, pln, False)
+        section.Approximation(False)
+        section.Build()
+        if not section.IsDone():
+            raise KernelError("OCCT could not cut the body with that plane.")
+        curves = self._edges_to_2d(section.Shape(), plane)
+        if not curves:
+            raise KernelError("That plane does not cut the body.")
+        return curves
+
+    def face_profile(self, face: Shape) -> tuple[Plane, list[tuple]]:
+        native = face.native
+        if native.ShapeType() != ta.TopAbs_FACE:
+            raise KernelError("Pick a flat face.")
+        surf = BRepAdaptor_Surface(TopoDS.Face_s(native))
+        if surf.GetType() != GeomAbs_Plane:
+            raise KernelError("Only flat faces can be exported as a 2D profile.")
+        pos = surf.Plane().Position()
+        loc, xd, nd = pos.Location(), pos.XDirection(), pos.Direction()
+        n = (nd.X(), nd.Y(), nd.Z())
+        if native.Orientation() == ta.TopAbs_REVERSED:
+            n = (-n[0], -n[1], -n[2])        # view from outside the part
+        plane = Plane((loc.X(), loc.Y(), loc.Z()), (xd.X(), xd.Y(), xd.Z()), n)
+        return plane, self._edges_to_2d(native, plane)
 
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         trsf = gp_Trsf()

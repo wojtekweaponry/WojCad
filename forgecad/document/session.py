@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 import forgecad.commands  # noqa: F401  (registers commands)
 from forgecad.commands.base import Command, CommandBus
-from forgecad.core.errors import ExchangeError
+from forgecad.core.errors import ExchangeError, ForgeCadError
 from forgecad.document.document import Document
 from forgecad.document.persistence import load_document, save_document
 from forgecad.exchange.iges import export_iges
@@ -111,6 +111,40 @@ class Session:
         if stale:
             report.warnings.append("Not exported because they are failed or blocked: " + ", ".join(stale) + ".")
         return report
+
+    def export_section_dxf(self, path: str, plane: str = "XY", offset: float = 0.0) -> dict:
+        """Cut every valid body with a standard plane (moved `offset` mm) and write the
+        cut outline as a verified DXF in the plane's coordinates."""
+        from forgecad.exchange.dxf import write_dxf
+        from forgecad.kernel.types import STANDARD_PLANES
+        if plane not in STANDARD_PLANES:
+            raise ExchangeError(f"Unknown plane '{plane}'.")
+        bodies = self.document.valid_bodies()
+        if not bodies:
+            raise ExchangeError("There is no valid solid body to cut.")
+        cut_plane = STANDARD_PLANES[plane].offset(offset)
+        curves = []
+        for body in bodies:
+            try:
+                curves += self.kernel.section_curves(body.result, cut_plane)
+            except ForgeCadError:
+                continue            # this body is not cut by the plane
+        if not curves:
+            raise ExchangeError(f"The {plane} plane at offset {offset:g} mm does not cut any body.")
+        return write_dxf(curves, path, layer="SECTION")
+
+    def export_sketch_dxf(self, sketch_id: str, path: str) -> dict:
+        from forgecad.exchange.dxf import sketch_entities, write_dxf
+        from forgecad.features.builtin import SketchFeature
+        feature = self.document.find(sketch_id)
+        if not isinstance(feature, SketchFeature):
+            raise ExchangeError("Choose a sketch to export.")
+        return write_dxf(sketch_entities(feature.sketch), path)
+
+    def export_face_dxf(self, face, path: str) -> dict:
+        from forgecad.exchange.dxf import write_dxf
+        _plane, curves = self.kernel.face_profile(face)
+        return write_dxf(curves, path, layer="PROFILE")
 
     def export_step(self, path: str, unit: str | None = None) -> ExportReport:
         return self.export(path, "step", unit)

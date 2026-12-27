@@ -25,6 +25,7 @@ proprietary software. Decision recorded 2026-11-29.
 | cadquery-ocp (OCP bindings) | Apache-2.0 | Include licence and NOTICE. |
 | PySide6 / Qt 6 | LGPL-3.0 | Ship Qt as separate shared libraries; include licence texts; provide or offer the Qt/PySide source for the version shipped; allow users to replace them (a PyInstaller "one-folder" build satisfies this, a static or locked build does not). |
 | NumPy | BSD-3-Clause | Include licence. |
+| ezdxf (DXF read/write; pulls in pyparsing MIT, typing_extensions PSF, fonttools MIT) | MIT | Include licence texts. Checked 2026-12-27. |
 | Python | PSF | Include licence. |
 
 ## Optional external tools (not bundled, run as separate programs)
