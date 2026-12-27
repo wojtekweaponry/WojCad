@@ -165,6 +165,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
   import into sketches; drawings with front/top/right/isometric hidden-line
   views and overall dimensions (DXF, plus SVG to print at 1:1).
 - 3MF export for 3D printing (named bodies, millimetres).
+- Sheet metal: flat patterns of bent parts (K-factor, bend lines with
+  direction, angle and radius) as DXF for the laser or plasma table.
 - Profile-cutting G-code for plasma, laser and waterjet: holes first, lead-ins
   from the scrap side, cut direction for the good side, checked by replaying
   the program. No kerf compensation yet; always dry-run in your controller.

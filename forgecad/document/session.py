@@ -179,6 +179,16 @@ class Session:
             raise ExchangeError(f"Unknown G-code source '{source}'.")
         return write_gcode(entities, path, settings, title=self.document.name)
 
+    def export_flat_pattern(self, body_id: str, face: dict, path: str, k_factor: float = 0.33) -> dict:
+        """Sheet-metal flat pattern of a body, seen from the picked face's side,
+        as a verified DXF (see exchange/flat_pattern.py)."""
+        from forgecad.exchange.flat_pattern import write_flat_pattern
+        body = self.document.find(body_id)
+        if body is None or body.result is None:
+            raise ExchangeError("Choose a valid body.")
+        pattern = self.kernel.flat_pattern(body.result, face, k_factor)
+        return write_flat_pattern(pattern, path, title=body.name)
+
     def find_feature(self, body_id: str, face: dict) -> dict:
         """The hole or round boss one face of a body belongs to (see
         GeometryKernel.find_feature), plus a plain-language "summary"."""

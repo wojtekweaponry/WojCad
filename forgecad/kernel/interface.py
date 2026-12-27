@@ -237,6 +237,14 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def flat_pattern(self, shape: Shape, face: dict, k_factor: float) -> dict:
+        """Flat pattern of a bent sheet part, seen from the side of the one face
+        matched by `face`: {"outline": 2D curves, "bends": [{"line", "angle",
+        "inner_radius", "direction": "UP"|"DOWN", "allowance"}], "thickness",
+        "k_factor", "area"}. Bends are unrolled at R_inner + K x T. Raises
+        KernelError for parts that are not constant-thickness bent sheet."""
+
+    @abstractmethod
     def find_feature(self, shape: Shape, face: dict) -> dict:
         """The hole or round boss that the one face matched by `face` belongs to:
         {"kind": "hole"|"boss", "faces": face rule for all of its faces, "count": n,

@@ -368,3 +368,27 @@ def simulate(text: str, settings: CutSettings) -> dict:
         errors.append("the program ends with the torch on")
     extents = (min(xs), min(ys), max(xs), max(ys)) if xs else (0.0, 0.0, 0.0, 0.0)
     return {"cut_length": cut, "pierces": pierces, "extents": extents, "errors": errors}
+
+
+def exact_area(path) -> float:
+    """Signed area of a closed path of lines and arcs (Green's theorem; arcs exact)."""
+    total = 0.0
+    for s in path:
+        if s[0] == "L":
+            (x1, y1), (x2, y2) = s[1], s[2]
+            total += x1 * y2 - x2 * y1
+        else:
+            (cx, cy), r, p, q, ccw = s[1:]
+            sweep = _sweep(s) * (1 if ccw else -1)
+            # integral of (x dy - y dx) along the arc = cx*(qy - py) - cy*(qx - px) + r^2 * sweep
+            total += cx * (q[1] - p[1]) - cy * (q[0] - p[0]) + r * r * sweep
+    return total / 2
+
+
+def region_area(entities) -> tuple[float, int]:
+    """Area enclosed by closed contours (holes subtract, islands add) and the number of open paths."""
+    contours, _notes = plan(entities)
+    area = sum(exact_area(c.path) for c in contours if c.closed)
+    # plan() orients outlines clockwise (negative) and holes counter-clockwise (positive).
+    area = -area
+    return area, sum(1 for c in contours if not c.closed)

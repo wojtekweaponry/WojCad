@@ -334,6 +334,27 @@ def test_hole_info_and_remove_from_one_pick(app, fake_kernel, monkeypatch):
     win.feature_info_selection()
     assert said[-1].startswith("Hole: Ø10 mm through")
     win.remove_feature_selection()
-    assert win.session.document.bodies()[0].name.startswith("Remove")
+    last = win.session.document.features[-1]
+    assert last.name.startswith("Remove") and last.params_to_dict()["faces"] == {"select": "cylinder"}
+    win.session.document.dirty = False
+    win.close()
+
+
+def test_flat_pattern_from_one_pick(app, fake_kernel, monkeypatch, tmp_path):
+    pytest.importorskip("ezdxf")
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 3.0))["feature_id"]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "plane", "normal": "Z", "value": 3.0}))
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 0.4)
+    monkeypatch.setattr(win, "_dxf_save_path", lambda *a: str(tmp_path / "flat.dxf"))
+    shown = []
+    monkeypatch.setattr(win, "_dxf_done", shown.append)
+    win._picked = [(base, Shape("top"))]
+    win.export_flat_pattern_selection()
+    assert shown[0]["size"] == pytest.approx((40.0, 30.0)) and (tmp_path / "flat.dxf").exists()
     win.session.document.dirty = False
     win.close()

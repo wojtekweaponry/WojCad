@@ -844,3 +844,84 @@ def test_up_to_face_refuses_curved_faces_on_occt(occt_kernel):
                           "up_to": {"select": "plane", "normal": "Z", "value": 10.0}})["feature_id"]
     f = s.document.find(pid)
     assert f.status is FeatureStatus.FAILED and "flat faces only" in f.message
+
+
+# --- sheet-metal flat patterns -----------------------------------------------------
+def _profile_body(s, lines, arcs, width=30.0):
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XZ"})["feature_id"]
+    for a, b in lines:
+        s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": a[0], "y1": a[1], "x2": b[0], "y2": b[1]})
+    for c, st, en in arcs:
+        s.execute_dict({"command": "sketch_add_arc", "sketch_id": sid, "cx": c[0], "cy": c[1],
+                        "sx": st[0], "sy": st[1], "ex": en[0], "ey": en[1]})
+    return s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": width})["feature_id"]
+
+
+def _l_bracket(s, hole=True):
+    """2 mm sheet, inner bend radius 3: base flange to x = 50, upright to z = 40, 30 wide."""
+    body = _profile_body(s, [((5, 0), (50, 0)), ((50, 0), (50, 2)), ((50, 2), (5, 2)),
+                             ((2, 5), (2, 40)), ((2, 40), (0, 40)), ((0, 40), (0, 5))],
+                         [((5, 5), (2, 5), (5, 2)), ((5, 5), (0, 5), (5, 0))])
+    if hole:
+        bbox = occt_signature_bbox(s, body)
+        h = s.execute_dict({"command": "create_sketch", "plane": "XY", "offset": 2})["feature_id"]
+        s.execute_dict({"command": "sketch_add_circle", "sketch_id": h, "cx": 30, "cy": (bbox[1] + bbox[4]) / 2,
+                        "radius": 4})
+        body = s.execute_dict({"command": "create_extrude", "sketch_id": h, "distance": 5, "operation": "cut",
+                               "target": body, "through_all": True})["feature_id"]
+    return body
+
+
+def occt_signature_bbox(s, fid):
+    return s.kernel.signature(s.document.find(fid).result).bbox
+
+
+@pytest.mark.parametrize("k", [0.33, 0.5])
+def test_flat_pattern_of_l_bracket_on_occt(occt_kernel, tmp_path, k):
+    import ezdxf
+    from forgecad.cam.profile import region_area
+    s = Session(occt_kernel)
+    body = _l_bracket(s)
+    inner = {"select": "plane", "normal": "Z", "value": 2.0}
+    p = occt_kernel.flat_pattern(s.document.find(body).result, inner, k)
+    length = 45 + 35 + math.pi / 2 * (3 + 2 * k)
+    assert p["thickness"] == pytest.approx(2.0)
+    assert p["area"] == pytest.approx(30 * length - math.pi * 16, rel=1e-9)
+    assert region_area(p["outline"])[0] == pytest.approx(p["area"], rel=1e-9)
+    (bend,) = p["bends"]
+    assert bend["direction"] == "UP" and bend["angle"] == pytest.approx(90) and bend["inner_radius"] == pytest.approx(3)
+    assert bend["allowance"] == pytest.approx(math.pi / 2 * (3 + 2 * k))
+    # Seen from the other side the same blank, with the bend going DOWN.
+    outer = occt_kernel.flat_pattern(s.document.find(body).result, {"select": "plane", "normal": "Z", "value": 0.0}, k)
+    assert outer["area"] == pytest.approx(p["area"], rel=1e-9) and outer["bends"][0]["direction"] == "DOWN"
+    report = s.export_flat_pattern(body, inner, str(tmp_path / "flat.dxf"), k)
+    assert report["size"] == pytest.approx((length, 30.0))
+    doc = ezdxf.readfile(str(tmp_path / "flat.dxf"))
+    assert {e.dxf.layer for e in doc.modelspace()} == {"OUTLINE", "BEND", "BEND_NOTES"}
+    assert sum(1 for e in doc.modelspace() if e.dxftype() == "CIRCLE") == 1
+
+
+def test_flat_pattern_of_z_bend_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    body = _profile_body(s, [((5, 0), (50, 0)), ((50, 0), (50, 2)), ((50, 2), (5, 2)), ((2, 5), (2, 35)),
+                             ((-3, 40), (-40, 40)), ((-40, 40), (-40, 38)), ((-40, 38), (-3, 38)),
+                             ((0, 35), (0, 5))],
+                         [((5, 5), (2, 5), (5, 2)), ((-3, 35), (2, 35), (-3, 40)),
+                          ((-3, 35), (0, 35), (-3, 38)), ((5, 5), (0, 5), (5, 0))])
+    p = occt_kernel.flat_pattern(s.document.find(body).result, {"select": "plane", "normal": "Z", "value": 2.0}, 0.4)
+    length = 45 + 30 + 37 + 2 * math.pi / 2 * (3 + 0.8)
+    assert p["area"] == pytest.approx(30 * length, rel=1e-9)
+    assert [b["direction"] for b in p["bends"]] == ["UP", "DOWN"]
+
+
+def test_flat_pattern_refuses_non_sheet_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)
+    sk = _run(s, command="create_sketch", plane="XY", offset=10)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sk, cx=20, cy=15, radius=6)
+    boss = _run(s, command="create_extrude", sketch_id=sk, distance=8, operation="add", target=base)["feature_id"]
+    with pytest.raises(KernelError, match="not plain bent sheet"):
+        occt_kernel.flat_pattern(s.document.find(boss).result, {"select": "plane", "normal": "Z", "value": 10.0}, 0.33)
+    plate = s.document.find(base).result          # a plain plate unfolds to itself
+    p = occt_kernel.flat_pattern(plate, {"select": "plane", "normal": "Z", "value": 10.0}, 0.33)
+    assert p["area"] == pytest.approx(1200) and p["thickness"] == pytest.approx(10) and not p["bends"]

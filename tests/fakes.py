@@ -179,6 +179,13 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def flat_pattern(self, shape, face, k_factor):
+        """Stand-in: a box seen from its top is a flat plate, no bends."""
+        x0, y0, z0, x1, y1, z1 = shape.native["bbox"]
+        c = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        return {"outline": [("line", c[i], c[(i + 1) % 4]) for i in range(4)], "bends": [],
+                "thickness": z1 - z0, "k_factor": k_factor, "area": (x1 - x0) * (y1 - y0), "faces": 1}
+
     def find_feature(self, shape, face):
         """Stand-in: any cylinder rule is a plain through hole of diameter 10."""
         if face.get("select") != "cylinder":

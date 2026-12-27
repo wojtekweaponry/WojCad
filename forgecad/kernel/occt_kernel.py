@@ -450,6 +450,13 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def flat_pattern(self, shape: Shape, face: dict, k_factor: float) -> dict:
+        from forgecad.kernel import occt_sheet
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one face of the sheet (the rule matches {len(chosen)} faces).")
+        return occt_sheet.flat_pattern(shape.native, chosen[0][0], float(k_factor))
+
     def find_feature(self, shape: Shape, face: dict) -> dict:
         from forgecad.kernel import occt_features as ff
         chosen = self._select_faces(shape, face)

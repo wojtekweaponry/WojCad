@@ -40,6 +40,17 @@ screen (rendering, mouse navigation), which must be checked by hand.
   partial rounds are deliberately not reported. Real-kernel tests: M6
   counterbore and countersink holes, a round boss, exact volumes after
   removal.
+- Sheet-metal flat patterns (Selection > Export Flat Pattern; pick a face
+  on the side to view from, give the K-factor; `Session.export_flat_pattern`):
+  bent parts of one thickness with all bends running one way unfold with each
+  bend at R_inner + K x T. The DXF has the outline and holes, dashed bend
+  lines labelled "UP 90° R3", and a title with thickness, K-factor and blank
+  size. Trusted only when the part's volume equals T x flat area +
+  T^2 (0.5 - K) x sum(bend area / radius), exactly; other solids are refused.
+  The DXF is read back and its closed outline's exact area must match.
+  Unrolling scheme and chain helpers follow Pliable. Real-kernel tests: an
+  L-bracket with a hole (both sides, K 0.33 and 0.5), a Z-bend, a plain plate,
+  and a refused non-sheet part.
 - Face rules for conical faces (`{"select": "cone", "angle": 45}`) and
   toroidal faces (`{"select": "torus", "radius": 2}`), so countersinks and
   fillets around round edges can be picked and edited.
