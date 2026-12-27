@@ -641,3 +641,16 @@ def test_section_and_face_dxf(occt_kernel, tmp_path):
                and occt_kernel.selector_for(f)[1].get("normal") == "Z")
     face_report = s.export_face_dxf(top, str(tmp_path / "top.dxf"))
     assert face_report["length"] == pytest.approx(140 + 2 * math.pi * 5, rel=1e-6)
+
+
+def test_move_body_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    _, eid = make_plate(s)
+    mid = s.execute_dict({"command": "create_move_body", "target": eid, "dx": 100, "dy": 0, "dz": 5,
+                          "axis": "X", "angle": 90})["feature_id"]
+    f = s.document.find(mid)
+    assert f.status.name == "OK"
+    sig = occt_kernel.signature(f.result)
+    assert sig.volume == pytest.approx(40 * 30 * 10 - math.pi * 25 * 10, rel=1e-9)
+    # Rotating 90 deg about X maps (x, y, z) to (x, -z, y); then +100 in X and +5 in Z.
+    assert sig.bbox == pytest.approx((100, -10, 5, 140, 0, 35), abs=1e-6)

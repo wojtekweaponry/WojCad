@@ -267,12 +267,13 @@ class MainWindow(QMainWindow):
         self.act_linear = a("&Linear Pattern...", lambda: self.pattern("linear"))
         self.act_circular = a("Circular P&attern...", lambda: self.pattern("circular"))
         self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
-        self._body_actions = [self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
+        self.act_move_body = a("M&ove / Rotate Body...", self.move_body)
+        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
-        model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror])
+        model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_move_body])
         model_menu.addSeparator()
         model_menu.addAction(self.act_boolean)
         model_menu.addSeparator()
@@ -1007,6 +1008,31 @@ class MainWindow(QMainWindow):
             return
         target, options = dialog.result()
         self._after_create(self._run(lambda: self.session.execute(CreatePattern(target, kind, options))))
+
+    def move_body(self) -> None:
+        bodies = self.session.document.bodies()
+        if not bodies:
+            return
+        names = [f.name for f in bodies]
+        choice, ok = QInputDialog.getItem(self, "Move / rotate body", "Body:", names, len(names) - 1, False)
+        if not ok:
+            return
+        target = bodies[names.index(choice)].id
+        values = []
+        for label in ("Move X (mm):", "Move Y (mm):", "Move Z (mm):"):
+            v = self._value("Move / rotate body", label, 0.0)
+            if v is None:
+                return
+            values.append(v)
+        axis, ok = QInputDialog.getItem(self, "Move / rotate body", "Rotate about axis (through the origin):",
+                                        ["Z", "X", "Y"], 0, False)
+        if not ok:
+            return
+        angle = self._value("Move / rotate body", "Rotation (degrees, applied before the move):", 0.0, -360.0)
+        if angle is None:
+            return
+        from forgecad.commands.modeling import CreateMoveBody
+        self._after_create(self._run(lambda: self.session.execute(CreateMoveBody(target, *values, axis, angle))))
 
     def toggle_construction(self) -> None:
         feature = self.session.document.find(self._active_sketch)

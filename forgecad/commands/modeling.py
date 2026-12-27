@@ -458,6 +458,33 @@ class CreatePattern(Command):
 
 @register_command
 @dataclass
+class CreateMoveBody(Command):
+    """Move and/or rotate a body: rotate `angle` degrees about `axis` (X/Y/Z through the
+    origin), then translate by dx, dy, dz (mm)."""
+
+    name = "create_move_body"
+    label = "Move body"
+    target: str = ""
+    dx: float = 0.0
+    dy: float = 0.0
+    dz: float = 0.0
+    axis: str = "Z"
+    angle: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("move_body", document.new_feature_id(), document.unique_name("Move"),
+                                 {"target": self.target, "dx": self.dx, "dy": self.dy, "dz": self.dz,
+                                  "axis": self.axis, "angle": self.angle})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateHole(Command):
     """Holes at the circle centres of a sketch, cut into a body.
 

@@ -439,6 +439,63 @@ class PatternFeature(Feature):
         return k.boolean("union", base, copies)
 
 
+@register_feature
+class MoveBodyFeature(Feature):
+    """Move and/or rotate a body (no copy): rotate about an axis through the
+    origin first, then translate by dx, dy, dz."""
+
+    type_name = "move_body"
+    display_type = "Move body"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.dx = self.dy = self.dz = 0.0
+        self.axis = "Z"
+        self.angle = 0.0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("dx", "Move X (mm)", "length"), ParamSpec("dy", "Move Y (mm)", "length"),
+                ParamSpec("dz", "Move Z (mm)", "length"),
+                ParamSpec("axis", "Rotation axis", "choice", options=(("X", "X"), ("Y", "Y"), ("Z", "Z"))),
+                ParamSpec("angle", "Rotation (degrees)", "angle", -360.0, 360.0)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        target = merged.get("target")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("Choose the body to move.")
+        values = {k: require_number(merged, k) for k in ("dx", "dy", "dz", "angle")}
+        if merged.get("axis") not in ("X", "Y", "Z"):
+            raise FeatureError("The rotation axis must be X, Y or Z.")
+        if not -360.0 <= values["angle"] <= 360.0:
+            raise FeatureError("The rotation must be between -360 and 360 degrees.")
+        if abs(values["dx"]) + abs(values["dy"]) + abs(values["dz"]) < 1e-12 and abs(values["angle"]) < 1e-12:
+            raise FeatureError("Give a distance or an angle to move the body by.")
+        self.target, self.axis = target, merged["axis"]
+        self.dx, self.dy, self.dz, self.angle = values["dx"], values["dy"], values["dz"], values["angle"]
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "dx": self.dx, "dy": self.dy, "dz": self.dz,
+                "axis": self.axis, "angle": self.angle}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape = _body(ctx, self.target).result
+        k = ctx.kernel
+        if abs(self.angle) > 1e-12:
+            shape = k.transform(shape, "rotate", {"axis": self.axis, "angle": self.angle})
+        if abs(self.dx) + abs(self.dy) + abs(self.dz) > 1e-12:
+            shape = k.transform(shape, "translate", {"dx": self.dx, "dy": self.dy, "dz": self.dz})
+        return shape
+
+
 HOLE_KINDS = ("simple", "counterbore", "countersink")
 
 
