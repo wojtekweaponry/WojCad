@@ -674,3 +674,16 @@ def test_drawing_views_on_occt(occt_kernel, tmp_path):
     report = s.export_drawing(str(tmp_path / "plate.dxf"))
     assert report["views"] == ["front", "top", "right", "iso"] and report["hidden"] >= 2
     assert (tmp_path / "plate.svg").stat().st_size > 1000
+
+
+def test_3mf_on_occt(occt_kernel, tmp_path):
+    from forgecad.exchange.threemf import read_3mf
+    from forgecad.exchange.stl import mesh_stats
+    s = Session(occt_kernel)
+    make_plate(s)
+    report = s.export(str(tmp_path / "plate.3mf"), quality="standard")
+    assert report.ok, report.summary()
+    ((name, tris),) = read_3mf(str(tmp_path / "plate.3mf"))
+    stats = mesh_stats(tris)
+    exact = 40 * 30 * 10 - math.pi * 25 * 10
+    assert stats.open_edges == 0 and stats.volume == pytest.approx(exact, rel=2e-3)

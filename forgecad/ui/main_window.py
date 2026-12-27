@@ -41,8 +41,9 @@ _STEP_FILTER = "STEP files (*.step *.stp)"
 _IMPORT_FILTER = ("CAD files (*.step *.stp *.iges *.igs *.stl *.par *.psm *.sldprt *.ipt *.catpart *.f3d *.3dm);;"
                   "STEP files (*.step *.stp);;IGES files (*.iges *.igs);;STL meshes (*.stl);;"
                   "Native CAD via cadmpeg (*.par *.psm *.asm *.sldprt *.ipt *.iam *.catpart *.f3d *.3dm *.sat)")
-_EXPORT_FILTERS = {"step": "STEP files (*.step *.stp)", "iges": "IGES files (*.igs *.iges)", "stl": "STL mesh (*.stl)"}
-_EXPORT_EXT = {"step": ".step", "iges": ".igs", "stl": ".stl"}
+_EXPORT_FILTERS = {"step": "STEP files (*.step *.stp)", "iges": "IGES files (*.igs *.iges)", "stl": "STL mesh (*.stl)",
+                   "3mf": "3MF for 3D printing (*.3mf)"}
+_EXPORT_EXT = {"step": ".step", "iges": ".igs", "stl": ".stl", "3mf": ".3mf"}
 
 
 class MainWindow(QMainWindow):
@@ -156,10 +157,11 @@ class MainWindow(QMainWindow):
         self.act_export = a("&Export STEP...", lambda: self.export_file("step"), "Ctrl+E")
         self.act_export_iges = a("Export &IGES...", lambda: self.export_file("iges"))
         self.act_export_stl = a("Export ST&L...", lambda: self.export_file("stl"))
+        self.act_export_3mf = a("Export &3MF (3D printing)...", lambda: self.export_file("3mf"))
         self.act_batch = a("&Batch Export...", self.batch_export)
         self.act_export_section = a("Export &Section as DXF...", self.export_section_dxf)
         self.act_export_drawing = a("Export &Drawing (DXF + printable SVG)...", self.export_drawing, "Ctrl+D")
-        self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl]
+        self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl, self.act_export_3mf]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
         file_menu.addAction(self.act_import)
@@ -1105,10 +1107,10 @@ class MainWindow(QMainWindow):
                                               _EXPORT_FILTERS[fmt])
         if not path:
             return
-        if os.path.splitext(path)[1].lower() not in {".step", ".stp", ".igs", ".iges", ".stl"}:
+        if os.path.splitext(path)[1].lower() not in {".step", ".stp", ".igs", ".iges", ".stl", ".3mf"}:
             path += _EXPORT_EXT[fmt]
         quality = "fine"
-        if fmt == "stl":
+        if fmt in ("stl", "3mf"):
             from forgecad.exchange.stl import STL_QUALITY
             labels = [v[0] for v in STL_QUALITY.values()]
             choice, ok = QInputDialog.getItem(self, "STL quality", "Mesh accuracy:", labels, 0, False)

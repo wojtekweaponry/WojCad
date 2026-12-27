@@ -18,7 +18,7 @@ from forgecad.core.errors import ForgeCadError
 from forgecad.kernel.interface import GeometryKernel
 
 log = logging.getLogger(__name__)
-FORMAT_EXTENSIONS = {"step": ".step", "iges": ".igs", "stl": ".stl"}
+FORMAT_EXTENSIONS = {"step": ".step", "iges": ".igs", "stl": ".stl", "3mf": ".3mf"}
 
 
 @dataclass
@@ -47,7 +47,7 @@ def batch_export(sources: Iterable[str], out_dir: str, kernel: GeometryKernel, f
     from forgecad.document.session import Session  # local import: session imports exchange
 
     if fmt not in FORMAT_EXTENSIONS:
-        raise ForgeCadError(f"Unknown export format '{fmt}'. Use step, iges or stl.")
+        raise ForgeCadError(f"Unknown export format '{fmt}'. Use step, iges, stl or 3mf.")
     sources = list(sources)
     os.makedirs(out_dir, exist_ok=True)
     results: list[BatchItem] = []
