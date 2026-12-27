@@ -117,6 +117,19 @@ python -m forgecad                         # 3. the application itself
      read-back verification.
    - **File > New**, **File > Import STEP / IGES**: the Messages panel and the
      Properties panel show the import diagnosis and any repair.
+   - **Variables** panel: Add `width = 40`. Right-click the extrude in the
+     model tree > *Drive by Expression*, choose the distance, type `width/4`:
+     the solid becomes 10 mm thick. Change `width` to 80: it rebuilds at 20 mm.
+   - **Model > Move / Rotate Body**: move the plate 50 mm in X.
+   - **File > Export Drawing** (Ctrl+D): open the DXF in another CAD program
+     and print the SVG at 100 %; the 40 mm dimension must measure 40 mm.
+   - **File > Export 3MF**: open it in your slicer; the body name and size match.
+   - Click the top face, **Selection > Export Selected Face as Cutting
+     G-code**: open the `.nc` file in your controller's simulator (or an online
+     G-code viewer) and check the toolpath: hole first, then the outline,
+     lead-ins in the scrap. Do not cut until the simulator run looks right.
+   - In a sketch: **Sketch > Import DXF into Sketch** with a DXF from another
+     program, then **Export Sketch as DXF** and open it in that program again.
    - Make an unsaved change, wait a minute, end the process from Task Manager,
      start again: the recovery prompt appears.
 
@@ -137,15 +150,25 @@ Linux). This is the least-proven part of the release - see Known limitations.
   metric holes.
 - Direct editing on any solid, including imports: push/pull faces, remove
   faces (holes, bosses, fillets), shell, draft; "related faces" widening.
+- Parametric variables: named values and expressions (`width/2 + 1in`,
+  `sqrt(a**2 + b**2)`) that drive feature parameters and sketch dimensions.
+- Move / rotate bodies.
 - Measure; materials and mass.
 - History tree with failed/blocked/suppressed states; every edit a validated,
   logged, undoable command; incremental recompute; autosave and recovery.
 - STEP (with body names), IGES and STL export, each verified by read-back;
   batch export; STEP/IGES/STL import with diagnosis and repair; native CAD
   import through cadmpeg.
+- 2D for the shop: DXF export of sketches, sections and flat faces; DXF
+  import into sketches; drawings with front/top/right/isometric hidden-line
+  views and overall dimensions (DXF, plus SVG to print at 1:1).
+- 3MF export for 3D printing (named bodies, millimetres).
+- Profile-cutting G-code for plasma, laser and waterjet: holes first, lead-ins
+  from the scrap side, cut direction for the good side, checked by replaying
+  the program. No kerf compensation yet; always dry-run in your controller.
 - AI/scripting: command catalogue and JSON script runner.
 
-## Known limitations (0.4.0)
+## Known limitations (0.5.0)
 
 - Interactive viewport and 3D picking not yet verified on a real screen.
 - Push/pull works on flat faces; moving faces with neighbours stretching,
@@ -157,6 +180,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - One document per window; millimetres in the UI (inch honoured in export).
 - Native CAD import depends on cadmpeg's early support for each format.
 - Linux needs X11 or XWayland for the viewport.
+- G-code has no kerf compensation and no router (Z / tool-radius) mode;
+  drawings show overall dimensions only.
 
 ## Project layout
 

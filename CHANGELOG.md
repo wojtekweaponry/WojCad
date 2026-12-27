@@ -7,9 +7,38 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
-## Unreleased
+## 0.5.0 - 2026-12-27
 
-### Added (tests pass locally; real-kernel tests run on CI)
+All automated tests pass on Windows and Linux CI with real OCCT and Qt
+(309 tests). The new menu entries and dialogs are exercised headless; using
+them on a real screen is still to do, like the 3D viewport.
+
+### Added
+- Parametric variables (Variables panel; commands `set_variable`,
+  `delete_variable`, `bind_parameter`): named values and expressions with
+  units (mm, cm, m, in, deg) and degree trigonometry, evaluated by a
+  whitelist parser (never `eval`). They drive feature parameters and sketch
+  dimensions (model tree > Drive by Expression), are saved in `.fcad` and
+  undoable. A bad value fails only the affected feature.
+- Move / rotate body feature (`create_move_body`).
+- Drawings (File > Export Drawing, Ctrl+D): hidden-line front, top, right and
+  isometric views from OCCT HLR in a third-angle layout with overall
+  dimensions, visible and dashed hidden layers; DXF verified per layer on
+  read-back, plus an SVG that prints at 1:1.
+- 3MF export (File menu, batch export): one named object per body in mm,
+  meshed through the verified STL path, read back by an independent parser.
+- Profile-cutting G-code (Sketch and Selection menus, `Session.export_gcode`)
+  for plasma, laser and waterjet: holes before outlines, outlines clockwise
+  and holes counter-clockwise, lead-ins from the scrap side, arcs with I/J
+  (over 180 degrees split), configurable feed, pierce delay and torch codes.
+  Every program is replayed by an independent parser (cut length, pierces,
+  extents, arc radius consistency, no rapids with the torch on). No kerf
+  compensation; dry-run in the controller's simulator before cutting.
+
+### Fixed (found by CI)
+- Drawing read-back counted sampled polylines (iso views) segment by segment.
+
+### Added in this release earlier the same day
 - DXF exchange through ezdxf (MIT) for laser, plasma, waterjet and router work:
   export a sketch (Sketch > Export Sketch as DXF), a cross-section of the
   bodies at XY/XZ/YZ plus an offset (File > Export Section as DXF) or a

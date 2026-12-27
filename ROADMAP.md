@@ -119,6 +119,12 @@ docs/THIRD_PARTY.md.
 ## Later, as separate modules
 Assemblies, 2D drawings, sheet metal, surfacing, CAM.
 
+Started in 0.5.0: drawings (HLR views with overall dimensions) and 2D
+profile-cutting G-code. Next for these: kerf compensation (OCCT 2D offset),
+detail dimensions and hole callouts on drawings, router mode with tool-radius
+offset and step-downs, then 3-axis toolpaths (opencamlib, LGPL, as a
+separate library).
+
 ## Quick versus substantial
 | Quick (OCCT does the work) | Substantial (design work, not API calls) |
 |---|---|
