@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from forgecad.commands.base import Command, register_command
-from forgecad.core.errors import CommandError
+from forgecad.core.errors import CommandError, ForgeCadError
 from forgecad.features.base import create_feature
 from forgecad.features.builtin import SketchFeature
 from forgecad.kernel.types import STANDARD_PLANES
@@ -793,3 +793,102 @@ class ImportStep(ImportFile):
 
     name = "import_step"
     label = "Import STEP"
+
+
+# --- parametric variables ----------------------------------------------------
+def _check_variables(table: dict[str, str]) -> None:
+    from forgecad.core.expressions import evaluate_all
+    try:
+        evaluate_all(table)
+    except ForgeCadError as exc:
+        raise CommandError(str(exc)) from exc
+
+
+@register_command
+@dataclass
+class SetVariable(Command):
+    """Create or change a named variable, e.g. name='width', expression='40' or 'length/2 + 1in'."""
+
+    name = "set_variable"
+    label = "Set variable"
+    variable: str = ""
+    expression: str = ""
+
+    def validate(self, document) -> None:
+        from forgecad.core.expressions import validate_name
+        try:
+            validate_name(self.variable)
+        except ForgeCadError as exc:
+            raise CommandError(str(exc)) from exc
+        _check_variables({**document.variables, self.variable: str(self.expression)})
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        from forgecad.core.expressions import evaluate_all
+        document.variables[self.variable] = str(self.expression)
+        return {"variable": self.variable, "value": evaluate_all(document.variables)[self.variable]}
+
+
+@register_command
+@dataclass
+class DeleteVariable(Command):
+    name = "delete_variable"
+    label = "Delete variable"
+    variable: str = ""
+
+    def validate(self, document) -> None:
+        from forgecad.core.expressions import names_used
+        if self.variable not in document.variables:
+            raise CommandError(f"There is no variable named '{self.variable}'.")
+        users = [n for n, e in document.variables.items() if n != self.variable and self.variable in names_used(e)]
+        for fid, params in document.bindings.items():
+            for param, expr in params.items():
+                if self.variable in names_used(expr):
+                    f = document.find(fid)
+                    users.append(f"{f.name if f else fid}.{param}")
+        if users:
+            raise CommandError(f"'{self.variable}' is still used by " + ", ".join(users) + ".")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        del document.variables[self.variable]
+        return {"variable": self.variable}
+
+
+@register_command
+@dataclass
+class BindParameter(Command):
+    """Drive a feature parameter (or a sketch dimension, param='constraint:<id>') by an
+    expression over the variables. An empty expression removes the binding."""
+
+    name = "bind_parameter"
+    label = "Bind parameter to expression"
+    feature_id: str = ""
+    param: str = ""
+    expression: str = ""
+
+    def validate(self, document) -> None:
+        from forgecad.core.expressions import evaluate, evaluate_all
+        feature = document.require(self.feature_id)
+        if self.param.startswith("constraint:"):
+            cid = self.param.split(":", 1)[1]
+            sketch = getattr(feature, "sketch", None)
+            if sketch is None or cid not in sketch.constraints or not sketch.constraints[cid].is_dimension:
+                raise CommandError(f"'{feature.name}' has no dimension '{cid}'.")
+        else:
+            numeric = {s.name for s in feature.param_specs() if s.kind in ("length", "angle")}
+            if self.param not in numeric:
+                raise CommandError(f"'{feature.name}' has no numeric parameter named '{self.param}'.")
+        if str(self.expression).strip():
+            try:
+                evaluate(self.expression, evaluate_all(document.variables))
+            except ForgeCadError as exc:
+                raise CommandError(str(exc)) from exc
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = document.bindings.setdefault(self.feature_id, {})
+        if str(self.expression).strip():
+            params[self.param] = str(self.expression)
+        else:
+            params.pop(self.param, None)
+            if not params:
+                document.bindings.pop(self.feature_id, None)
+        return {"feature_id": self.feature_id, "param": self.param}

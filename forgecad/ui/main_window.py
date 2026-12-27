@@ -31,7 +31,7 @@ from forgecad.kernel.interface import GeometryKernel
 from forgecad.ui.dialogs import (BooleanDialog, CircleDialog, ExtrudeDialog, FaceRuleDialog, FilletDialog,
                                 HoleDialog,
                                 PatternDialog, PlaneDialog, PointDialog, RectangleDialog, RevolveDialog)
-from forgecad.ui.panels import ConstraintPanel, FeatureTree, PropertyEditor
+from forgecad.ui.panels import ConstraintPanel, FeatureTree, PropertyEditor, VariablesPanel
 from forgecad.ui.sketch_canvas import SketchCanvas
 from forgecad.ui.viewport import NullViewport
 
@@ -92,6 +92,11 @@ class MainWindow(QMainWindow):
         self.constraints.valueEditRequested.connect(self._edit_constraint_value)
         self.constraints.removeRequested.connect(
             lambda ids: self._sketch_cmd(RemoveSketchEntities, list(ids)))
+        self.variables = VariablesPanel()
+        self._dock("Variables", self.variables, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.variables.setRequested.connect(self._edit_variable)
+        self.variables.deleteRequested.connect(
+            lambda name: self._run(lambda: self.session.execute_dict({"command": "delete_variable", "variable": name})))
         self._dock("Messages", self.messages, Qt.DockWidgetArea.BottomDockWidgetArea)
         self._units_label = QLabel()
         self._cursor_label = QLabel()
@@ -417,6 +422,7 @@ class MainWindow(QMainWindow):
         self.props.material = doc.properties.get("material", DEFAULT_MATERIAL)
         self.tree.populate(doc)
         self.props.show_feature(doc.find(self.tree.selected_id()))
+        self.variables.show_variables(doc.variables)
         self.viewport.show_document(doc)
 
         bus = self.session.bus
@@ -471,11 +477,54 @@ class MainWindow(QMainWindow):
         if isinstance(feature, SketchFeature):
             menu.addAction("Edit Sketch", lambda: self._enter_sketch(feature_id))
             menu.addAction("Extrude...", lambda: self.extrude(feature_id))
+        menu.addAction("Drive by Expression...", lambda: self._bind_parameter(feature_id))
         toggle = "Unsuppress" if feature.suppressed else "Suppress"
         menu.addAction(toggle, lambda: self._run(lambda: self.session.execute(
             SetSuppressed(feature_id, not feature.suppressed))))
         menu.addAction("Delete", lambda: self._run(lambda: self.session.execute(DeleteFeature(feature_id))))
         menu.exec(global_pos)
+
+    # --- parametric variables --------------------------------------------
+    def _edit_variable(self, name: str, expression: str) -> None:
+        if not name:
+            name, ok = QInputDialog.getText(self, "New variable", "Name (letters, digits, _):")
+            if not ok or not name.strip():
+                return
+            name = name.strip()
+        expr, ok = QInputDialog.getText(self, f"Variable {name}",
+                                        "Value or expression (e.g. 40, width/2, 1.5in, sqrt(a**2+b**2)):",
+                                        text=expression)
+        if ok and expr.strip():
+            self._run(lambda: self.session.execute_dict(
+                {"command": "set_variable", "variable": name, "expression": expr.strip()}))
+
+    def _bind_parameter(self, feature_id: str) -> None:
+        doc = self.session.document
+        feature = doc.find(feature_id)
+        choices: dict[str, str] = {}
+        for spec in feature.param_specs():
+            if spec.kind in ("length", "angle"):
+                choices[spec.label] = spec.name
+        sketch = getattr(feature, "sketch", None)
+        if sketch is not None:
+            for c in sketch.constraints.values():
+                if c.is_dimension:
+                    choices[f"Dimension {c.label()} ({c.id})"] = f"constraint:{c.id}"
+        if not choices:
+            self._say(f"'{feature.name}' has no numbers that can be driven by an expression.")
+            return
+        label, ok = QInputDialog.getItem(self, "Drive by expression", "Parameter:", list(choices), 0, False)
+        if not ok:
+            return
+        param = choices[label]
+        current = doc.bindings.get(feature_id, {}).get(param, "")
+        names = ", ".join(doc.variables) or "none yet - add some in the Variables panel"
+        expr, ok = QInputDialog.getText(self, "Drive by expression",
+                                        f"Expression (variables: {names}).\nLeave empty to stop driving it:",
+                                        text=current)
+        if ok:
+            self._run(lambda: self.session.execute_dict({"command": "bind_parameter", "feature_id": feature_id,
+                                                         "param": param, "expression": expr.strip()}))
 
     # --- sketching --------------------------------------------------------
     def new_sketch(self) -> None:

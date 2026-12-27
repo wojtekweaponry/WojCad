@@ -18,6 +18,11 @@ class Document:
         self.properties: dict[str, str] = {"author": "", "description": ""}
         self.features: list[Feature] = []
         self._next_id = 1
+        # Parametric variables: name -> expression text (may refer to other variables).
+        self.variables: dict[str, str] = {}
+        # Feature parameters driven by expressions: feature id -> {param -> expression}.
+        # For sketches, a param named "constraint:<id>" drives that dimension.
+        self.bindings: dict[str, dict[str, str]] = {}
 
     # --- history ----------------------------------------------------------
     def new_feature_id(self) -> str:
@@ -57,6 +62,7 @@ class Document:
                 f"'{feature.name}' cannot be deleted because it is used by "
                 + ", ".join(f"'{u.name}'" for u in users) + ".")
         self.features.remove(feature)
+        self.bindings.pop(feature_id, None)
 
     def consumed_ids(self) -> set[str]:
         """Bodies taken over by a later feature that has a shape (e.g. cut into)."""
@@ -88,6 +94,8 @@ class Document:
     def to_dict(self) -> dict[str, Any]:
         return {"name": self.name, "units": self.units, "properties": dict(self.properties),
                 "next_feature_id": self._next_id,
+                "variables": dict(self.variables),
+                "bindings": {k: dict(v) for k, v in self.bindings.items() if v},
                 "features": [f.to_dict() for f in self.features]}
 
     def load_dict(self, data: dict[str, Any]) -> None:
@@ -102,6 +110,9 @@ class Document:
             next_id = int(data.get("next_feature_id", 1))
             name = str(data.get("name", self.name))
             props = {str(k): str(v) for k, v in dict(data.get("properties", {})).items()}
+            variables = {str(k): str(v) for k, v in dict(data.get("variables", {})).items()}
+            bindings = {str(fid): {str(p): str(e) for p, e in dict(b).items()}
+                        for fid, b in dict(data.get("bindings", {})).items()}
         except (KeyError, TypeError, ValueError) as exc:
             raise DocumentError(f"The document data is malformed: {exc}") from exc
         ids = [f.id for f in features]
@@ -109,4 +120,5 @@ class Document:
             raise DocumentError("The document contains duplicate feature ids.")
         numeric = [int(i[1:]) + 1 for i in ids if i[1:].isdigit()]
         self.features, self.units, self.name, self.properties = features, units, name, props
+        self.variables, self.bindings = variables, bindings
         self._next_id = max([next_id, *numeric])

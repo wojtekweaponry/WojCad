@@ -230,3 +230,60 @@ class ConstraintPanel(QWidget):
             self._on_remove()
         else:
             super().keyPressEvent(event)
+
+
+class VariablesPanel(QWidget):
+    """Named variables (e.g. width = 40, thick = width / 8). Features and sketch
+    dimensions can be driven by them (Model tree right-click > Drive by Expression)."""
+
+    setRequested = Signal(str, str)        # name, expression ("" name = ask for a new one)
+    deleteRequested = Signal(str)
+
+    def __init__(self, parent=None):
+        from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QTableWidget
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        self._table = QTableWidget(0, 3)
+        self._table.setHorizontalHeaderLabels(["Name", "Expression", "Value"])
+        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.verticalHeader().setVisible(False)
+        self._table.horizontalHeader().setStretchLastSection(True)
+        self._error = QLabel("")
+        self._error.setWordWrap(True)
+        self._error.setStyleSheet("color: #c01e1e")
+        buttons = QHBoxLayout()
+        add, edit, remove = QPushButton("Add..."), QPushButton("Edit..."), QPushButton("Delete")
+        for b in (add, edit, remove):
+            buttons.addWidget(b)
+        layout.addWidget(self._table, 1)
+        layout.addWidget(self._error)
+        layout.addLayout(buttons)
+        add.clicked.connect(lambda: self.setRequested.emit("", ""))
+        edit.clicked.connect(self._edit)
+        self._table.cellDoubleClicked.connect(lambda *_: self._edit())
+        remove.clicked.connect(lambda: self.selected_name() and self.deleteRequested.emit(self.selected_name()))
+
+    def show_variables(self, variables: dict) -> None:
+        from forgecad.core.expressions import evaluate_all
+        from PySide6.QtWidgets import QTableWidgetItem
+        try:
+            values, error = evaluate_all(variables), ""
+        except Exception as exc:   # shown to the user; the table must still render
+            values, error = {}, str(exc)
+        self._error.setText(error)
+        self._table.setRowCount(len(variables))
+        for row, (name, expr) in enumerate(variables.items()):
+            value = values.get(name)
+            for col, text in enumerate((name, expr, "" if value is None else f"{value:.6g}")):
+                self._table.setItem(row, col, QTableWidgetItem(text))
+
+    def selected_name(self) -> str:
+        row = self._table.currentRow()
+        item = self._table.item(row, 0) if row >= 0 else None
+        return item.text() if item else ""
+
+    def _edit(self) -> None:
+        row = self._table.currentRow()
+        if row >= 0:
+            self.setRequested.emit(self._table.item(row, 0).text(), self._table.item(row, 1).text())

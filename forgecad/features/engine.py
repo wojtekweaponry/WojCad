@@ -86,6 +86,7 @@ class RecomputeReport:
 def recompute(document: "Document", kernel: "GeometryKernel",
               cache: ResultCache | None = None) -> RecomputeReport:
     report = RecomputeReport()
+    binding_errors = apply_bindings(document)
     ctx = ComputeContext(document, kernel)
     seen: set[str] = set()
     prints: dict[str, str] = {}
@@ -93,6 +94,11 @@ def recompute(document: "Document", kernel: "GeometryKernel",
         if feature.suppressed:
             feature.status, feature.message = FeatureStatus.SUPPRESSED, ""
             feature.result, feature.signature, feature.result_is_stale = None, None, False
+            seen.add(feature.id)
+            continue
+
+        if feature.id in binding_errors:
+            _mark_failed(feature, binding_errors[feature.id], report)
             seen.add(feature.id)
             continue
 
@@ -140,6 +146,46 @@ def recompute(document: "Document", kernel: "GeometryKernel",
             _mark_failed(feature, f"Unexpected internal error ({type(exc).__name__}). "
                                   "Details were written to the log.", report)
     return report
+
+
+def apply_bindings(document: "Document") -> dict[str, str]:
+    """Evaluate the document's variables and write bound values into feature
+    parameters (and sketch dimensions). Returns {feature id: error message} for
+    features whose bound values could not be applied; those are marked failed."""
+    from forgecad.core.expressions import evaluate, evaluate_all
+    bindings = getattr(document, "bindings", {})
+    if not bindings:
+        return {}
+    errors: dict[str, str] = {}
+    try:
+        values = evaluate_all(document.variables)
+    except ForgeCadError as exc:
+        return {fid: f"Variables: {exc}" for fid in bindings}
+    for fid, params in bindings.items():
+        feature = document.find(fid)
+        if feature is None or not params:
+            continue
+        try:
+            plain, dims = {}, {}
+            for param, expr in params.items():
+                value = evaluate(expr, values)
+                if param.startswith("constraint:"):
+                    dims[param.split(":", 1)[1]] = value
+                else:
+                    plain[param] = value
+            current = feature.params_to_dict()
+            changed = {k: v for k, v in plain.items() if current.get(k) != v}
+            if changed:
+                feature.set_params(changed)
+            sketch = getattr(feature, "sketch", None)
+            for cid, value in dims.items():
+                if sketch is None or cid not in sketch.constraints:
+                    raise ForgeCadError(f"the bound dimension {cid} no longer exists")
+                if sketch.constraints[cid].value != value:
+                    sketch.set_constraint_value(cid, value)
+        except ForgeCadError as exc:
+            errors[fid] = f"Bound value could not be applied: {exc}"
+    return errors
 
 
 def _mark_failed(feature, message: str, report: RecomputeReport) -> None:

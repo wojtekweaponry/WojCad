@@ -256,3 +256,23 @@ def test_slot_tool_and_fillet_corner_in_window(app, fake_kernel, monkeypatch):
     assert len(win.session.document.find(sid).sketch.arcs) == 3
     win.session.document.dirty = False
     win.close()
+
+
+def test_variables_panel_and_binding(app, fake_kernel, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 10.0, 10.0))
+    eid = win.session.execute(CreateExtrude(sketch_id=sid, distance=5.0))["feature_id"]
+    texts = iter([("depth", True), ("12", True), ("depth / 2", True)])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: next(texts))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a, **k: (a[3][0], True))
+    win.variables.setRequested.emit("", "")
+    assert win.session.document.variables == {"depth": "12"}
+    assert win.variables._table.rowCount() == 1 and win.variables._table.item(0, 2).text() == "12"
+    win._bind_parameter(eid)
+    assert win.session.document.bindings[eid] == {"distance": "depth / 2"}
+    assert win.session.document.find(eid).result.native["volume"] == pytest.approx(600.0)
+    win.session.document.dirty = False
+    win.close()
