@@ -7,7 +7,11 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
-## Unreleased
+## 0.6.0 - 2026-12-27
+
+All automated tests pass on Windows and Linux CI with real OCCT and Qt (340
+tests). New menu actions are exercised headless; using them on a real screen
+is still to do, like the 3D viewport.
 
 ### Changed
 - ForgeCAD is now free software under the GNU AGPL, version 3 or later

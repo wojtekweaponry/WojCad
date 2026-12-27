@@ -172,7 +172,7 @@ Linux). This is the least-proven part of the release - see Known limitations.
   the program. No kerf compensation yet; always dry-run in your controller.
 - AI/scripting: command catalogue and JSON script runner.
 
-## Known limitations (0.5.0)
+## Known limitations (0.6.0)
 
 - Interactive viewport and 3D picking not yet verified on a real screen.
 - Push/pull moves flat faces and offsets curved ones (cylinders, cones);
