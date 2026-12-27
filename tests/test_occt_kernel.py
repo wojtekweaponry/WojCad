@@ -959,3 +959,43 @@ def test_edit_hole_refusals_on_occt(occt_kernel):
     for face, changes in cases:
         with pytest.raises(KernelError):
             occt_kernel.edit_hole(body, face, changes)
+
+
+def _two_flange(s):
+    """55 x 35 base (2 mm), a 25 mm wide flange bent about Y and a 35 mm wide one bent about X,
+    both inner radius 3, stopping short of the corner (relief)."""
+    base_sk = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=base_sk, x1=5, y1=-40, x2=60, y2=-5)
+    base = _run(s, command="create_extrude", sketch_id=base_sk, distance=2)["feature_id"]
+
+    def section(plane, offset, lines, arcs, width, target):
+        sid = _run(s, command="create_sketch", plane=plane, offset=offset)["feature_id"]
+        for a, b in lines:
+            _run(s, command="sketch_add_line", sketch_id=sid, x1=a[0], y1=a[1], x2=b[0], y2=b[1])
+        for c, st, en in arcs:
+            _run(s, command="sketch_add_arc", sketch_id=sid, cx=c[0], cy=c[1], sx=st[0], sy=st[1], ex=en[0], ey=en[1])
+        return _run(s, command="create_extrude", sketch_id=sid, distance=width, operation="add", target=target)["feature_id"]
+
+    body = section("XZ", 10, [((5, 0), (8, 0)), ((8, 0), (8, 2)), ((8, 2), (5, 2)), ((2, 5), (2, 30)),
+                              ((2, 30), (0, 30)), ((0, 30), (0, 5))],
+                   [((5, 5), (2, 5), (5, 2)), ((5, 5), (0, 5), (5, 0))], 25, base)
+    return section("YZ", 15, [((-8, 0), (-5, 0)), ((-8, 0), (-8, 2)), ((-8, 2), (-5, 2)), ((-2, 5), (-2, 25)),
+                              ((-2, 25), (0, 25)), ((0, 25), (0, 5))],
+                   [((-5, 5), (-5, 2), (-2, 5)), ((-5, 5), (-5, 0), (0, 5))], 35, body)
+
+
+def test_flat_pattern_with_flanges_on_two_sides_on_occt(occt_kernel, tmp_path):
+    from forgecad.cam.profile import region_area
+    s = Session(occt_kernel)
+    body = _two_flange(s)
+    k = 0.33
+    p = occt_kernel.flat_pattern(s.document.find(body).result, {"select": "plane", "normal": "Z", "value": 2.0}, k)
+    assert p["area"] == pytest.approx(1925 + 625 + 700 + 60 * math.pi / 2 * (3 + 2 * k), rel=1e-9)
+    assert region_area(p["outline"])[0] == pytest.approx(p["area"], rel=1e-9)
+    assert [b["direction"] for b in p["bends"]] == ["UP", "UP"]
+    (a0, a1), (b0, b1) = (b["line"][1:] for b in p["bends"])
+    da, db = (a1[0] - a0[0], a1[1] - a0[1]), (b1[0] - b0[0], b1[1] - b0[1])
+    assert abs(da[0] * db[0] + da[1] * db[1]) < 1e-9                  # the two bend lines are square
+    assert sorted([math.hypot(*da), math.hypot(*db)]) == pytest.approx([25, 35])
+    report = s.export_flat_pattern(body, {"select": "plane", "normal": "Z", "value": 2.0}, str(tmp_path / "f.dxf"), k)
+    assert report["bends"] == 2

@@ -10,6 +10,7 @@ layer must come back with the same number of curves and total length.
 """
 from __future__ import annotations
 
+import math
 import os
 
 from forgecad.cam.profile import region_area
@@ -73,8 +74,14 @@ def write_flat_pattern(pattern: dict, path: str, title: str = "") -> dict:
         add(b["line"], "BEND")
         (xa, ya), (xb, yb) = b["line"][1], b["line"][2]
         note = f"{b['direction']} {_fmt(b['angle'])}° R{_fmt(b['inner_radius'])}"
-        msp.add_text(note, height=height, rotation=90.0, dxfattribs={"layer": "BEND_NOTES"}).set_placement(
-            ((xa + xb) / 2 - 0.6 * height, (ya + yb) / 2), align=ezdxf.enums.TextEntityAlignment.BOTTOM_CENTER)
+        angle = math.degrees(math.atan2(yb - ya, xb - xa))
+        if angle <= -90 or angle > 90:          # keep text readable (never upside down)
+            angle -= 180 if angle > 90 else -180
+        rad = math.radians(angle)
+        side = (-math.sin(rad), math.cos(rad))   # beside the line, on the text's "up" side
+        mid = ((xa + xb) / 2 + 0.5 * height * side[0], (ya + yb) / 2 + 0.5 * height * side[1])
+        msp.add_text(note, height=height, rotation=angle, dxfattribs={"layer": "BEND_NOTES"}).set_placement(
+            mid, align=ezdxf.enums.TextEntityAlignment.BOTTOM_CENTER)
     x0, y0, x1, y1 = bounds(outline)
     info = (f"{title + ' - ' if title else ''}FLAT PATTERN  T={_fmt(t)}  K={_fmt(pattern['k_factor'])}  "
             f"{_fmt(x1 - x0)} x {_fmt(y1 - y0)} mm")

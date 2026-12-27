@@ -2,20 +2,21 @@
 # Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
 # Copyright (C) Pliable contributors (https://github.com/DesignWeaver3D/Pliable)
 #
-# The face-chain helpers (_shared, _order, _common_direction) and the way each face of
-# the chain is unrolled (arc length along the cross-section, position along the common
-# direction, cylinder angles taken within the face's range) are ported from Pliable's
-# core/src/pliable/unwrap_unrolling.py (_strip_unrolling), AGPL-3.0-or-later, commit
-# 0b5429c. ForgeCAD adds: finding the sheet's side from one face, the thickness and
-# inner radii, unrolling bends at the neutral layer (K-factor), mapping the outline and
-# holes as lines and arcs, bend lines, and the exact volume cross-check.
-"""Flat patterns of bent sheet-metal parts (press-brake bends: every bend runs in
-one direction, constant thickness).
+# The scheme of unrolling a side of the sheet face by face (flat faces rigidly, bends by
+# arc length across the bend and position along it) and the _shared helper come from
+# Pliable's core/src/pliable/unwrap_unrolling.py (_strip_unrolling), AGPL-3.0-or-later,
+# commit 0b5429c. ForgeCAD adds: finding the sheet's side from one face, branched
+# (tree) unfolding with bends in any direction, the thickness and inner radii,
+# unrolling bends at the neutral layer (K-factor), mapping the outline and holes as
+# lines and arcs, bend lines, and the exact volume cross-check.
+"""Flat patterns of bent sheet-metal parts (constant thickness, straight bends;
+a base flange may have flanges on several sides, each with further bends).
 
 `flat_pattern(shape, seed_face, k)` starts from any face on one side of the sheet,
 collects that side (flat faces and bend cylinders joined tangentially along
-straight edges), measures the thickness T, and unrolls the side with every bend
-at its neutral radius R_inner + K x T. It returns the outline (with holes) as 2D
+straight edges, which must form a tree: corners joined all round need relief),
+measures the thickness T, and unfolds every face about the edge it shares with
+the face before it, with each bend at its neutral radius R_inner + K x T. It returns the outline (with holes) as 2D
 lines and arcs seen from the picked side, a bend line per bend, and the flat area.
 
 Trusted only when the part's volume equals, exactly up to rounding,
@@ -35,7 +36,6 @@ from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.ShapeAnalysis import ShapeAnalysis_Surface
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_REVERSED, TopAbs_VERTEX
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS
@@ -114,41 +114,8 @@ def _shared(f1, f2):
     return [e for e in _edges(f1) if any(e.IsSame(o) for o in e2)]
 
 
-def _order(faces):
-    """Indices of the faces as a chain (each joined to the next by a shared edge), or an error."""
-    n = len(faces)
-    if n == 1:
-        return [0]
-    neighbours = {i: [j for j in range(n) if j != i and _shared(faces[i], faces[j])] for i in range(n)}
-    ends = [i for i in range(n) if len(neighbours[i]) == 1]
-    if any(len(v) == 0 or len(v) > 2 for v in neighbours.values()) or len(ends) != 2:
-        raise KernelError("This side of the part does not form a single chain of flanges and bends "
-                          "(branching flanges are not supported yet).")
-    order, previous = [ends[0]], None
-    while len(order) < n:
-        current = order[-1]
-        following = [j for j in neighbours[current] if j != previous]
-        if not following:
-            break
-        previous = current
-        order.append(following[0])
-    if len(order) != n:
-        raise KernelError("This side of the part does not form a single chain of flanges and bends.")
-    return order
 
 
-def _common_direction(faces):
-    for face in faces:
-        if _kind(face) == GeomAbs_Cylinder:
-            return _xyz(BRepAdaptor_Surface(face).Cylinder().Axis().Direction())
-    for face in faces:
-        for edge in _edges(face):
-            curve = BRepAdaptor_Curve(edge)
-            if curve.GetType() == GeomAbs_Line:
-                v = _sub(_xyz(curve.Value(curve.LastParameter())), _xyz(curve.Value(curve.FirstParameter())))
-                if _norm(v) > TOL:
-                    return _scale(v, 1 / _norm(v))
-    raise KernelError("Could not find the direction the bends run in.")
 
 
 # --- ForgeCAD: the sheet side, thickness and radii --------------------------------------
@@ -267,114 +234,174 @@ def _inner_radius(shape, cyl_face, t: float) -> tuple[float, bool]:
 
 
 # --- unrolling ---------------------------------------------------------------------------
-def _angle_in_range(analysis, point, u0, u1) -> float:
-    u = analysis.ValueOfUV(gp_Pnt(*point), TOL).X()
-    for k in (-2, -1, 0, 1, 2):
-        if u0 - 1e-7 <= u + 2 * math.pi * k <= u1 + 1e-7:
-            return u + 2 * math.pi * k
-    return min((u0, u1), key=lambda e: abs(((u - e + math.pi) % (2 * math.pi)) - math.pi))
+
+
+def _occurrence(face, edge):
+    """The edge as it occurs in the face (with the face's orientation of it)."""
+    ex = TopExp_Explorer(face, TopAbs_EDGE)
+    while ex.More():
+        e = TopoDS.Edge_s(ex.Current())
+        if e.IsSame(edge):
+            return e
+        ex.Next()
+    raise KernelError("Internal error: an edge is not on its face.")
+
+
+def _line_frame(face, edge):
+    """(start point A, unit direction e, unit direction into the face) of a straight
+    boundary edge of a face. The face lies to the left of its oriented boundary seen
+    from outside the material, so the inward direction is normal x tangent."""
+    occ = _occurrence(face, edge)
+    curve = BRepAdaptor_Curve(occ)
+    t0, t1 = curve.FirstParameter(), curve.LastParameter()
+    a, b = _xyz(curve.Value(t0)), _xyz(curve.Value(t1))
+    tangent = _sub(b, a)
+    if occ.Orientation() == TopAbs_REVERSED:
+        tangent = _scale(tangent, -1.0)
+    tangent = _scale(tangent, 1 / _norm(tangent))
+    mid = _scale(_add(a, b), 0.5)
+    if _kind(face) == GeomAbs_Plane:
+        n = _outward(face)
+    else:
+        cyl = BRepAdaptor_Surface(face).Cylinder()
+        c, ax = _xyz(cyl.Location()), _xyz(cyl.Axis().Direction())
+        rel = _sub(mid, c)
+        radial = _sub(rel, _scale(ax, _dot(rel, ax)))
+        n = _scale(radial, 1 / _norm(radial))
+        if face.Orientation() == TopAbs_REVERSED:
+            n = _scale(n, -1.0)
+    inward = _cross(n, tangent)
+    inward = _scale(inward, 1 / _norm(inward))
+    e = _scale(_sub(b, a), 1 / _norm(_sub(b, a)))
+    return a, e, inward
+
+
+def _shared_line(f1, f2):
+    lines = [e for e in _shared(f1, f2) if BRepAdaptor_Curve(e).GetType() == GeomAbs_Line]
+    return lines
 
 
 def flat_pattern(shape, seed, k_factor: float) -> dict:
     if not 0.0 <= k_factor <= 1.0:
         raise KernelError("The K-factor must be between 0 and 1 (typically 0.3 to 0.5).")
     faces = sheet_side(shape, seed)
-    faces = [faces[i] for i in _order(faces)]
     t = thickness(shape, faces)
-    d = _common_direction(faces)
+    n = len(faces)
+    links = {}
+    for i in range(n):
+        for j in range(i + 1, n):
+            shared = _shared_line(faces[i], faces[j])
+            if len(shared) > 1:
+                raise KernelError("Two faces of the sheet meet along more than one bend edge; cannot unfold.")
+            if shared:
+                links[(i, j)] = links[(j, i)] = shared[0]
+    if len(links) // 2 != n - 1:
+        raise KernelError("This side of the part closes on itself (a tube or a box with joined corners); "
+                          "it needs a seam or corner relief before it can be unfolded.")
+    root = 0 if _kind(faces[0]) == GeomAbs_Plane else next(
+        (i for i, f in enumerate(faces) if _kind(f) == GeomAbs_Plane), None)
+    if root is None:
+        raise KernelError("Pick a flat face of the sheet.")
 
-    def flat(p):
-        return _sub(p, _scale(d, _dot(p, d)))
-
-    heights = [_dot(p, d) for f in faces for p in _vertices(f)]
-    vmid = (min(heights) + max(heights)) / 2
-
-    pieces, x = [], 0.0
-    for index, face in enumerate(faces):
-        prev = _shared(face, faces[index - 1]) if index > 0 else []
-        nxt = _shared(face, faces[index + 1]) if index + 1 < len(faces) else []
-        if _kind(face) == GeomAbs_Plane:
-            n = _outward(face)
-            if abs(_dot(n, d)) > 1e-6:
-                raise KernelError("A flange is not parallel to the bend direction; bends must all run one way.")
-            verts = [flat(p) for p in _vertices(face)]
-            if prev:
-                start = flat(_vertices(prev[0])[0])
-            elif nxt:
-                far = flat(_vertices(nxt[0])[0])
-                start = max(verts, key=lambda p: _norm(_sub(p, far)))
-            else:
-                start = max(verts, key=lambda p: _norm(_sub(p, verts[0])))
-            end = flat(_vertices(nxt[0])[0]) if nxt else max(verts, key=lambda p: _norm(_sub(p, start)))
-            length = _norm(_sub(end, start))
-            unit = _scale(_sub(end, start), 1 / length) if length > TOL else _cross(d, n)
-            if not nxt and not prev:          # a flat plate: full width along the face, measured from its edge
-                ext = [_dot(_sub(p, start), unit) for p in verts]
-                length = max(ext) - min(ext)
-                start = _add(start, _scale(unit, min(ext)))
-            pieces.append({"kind": "plane", "face": face, "x0": x, "start": start, "unit": unit, "normal": n,
-                           "length": length})
-        else:
-            cyl = BRepAdaptor_Surface(face).Cylinder()
-            if abs(abs(_dot(_xyz(cyl.Axis().Direction()), d)) - 1) > 1e-9:
-                raise KernelError("A bend's axis is not parallel to the others; bends must all run one way.")
-            u0, u1, _v0, _v1 = BRepTools.UVBounds_s(face)
-            analysis = ShapeAnalysis_Surface(BRep_Tool.Surface_s(face))
-            ua, ub = u0, u1
-            if prev:
-                ua = _angle_in_range(analysis, _vertices(prev[0])[0], u0, u1)
-                ub = u1 if abs(ua - u0) <= abs(ua - u1) else u0
-            elif nxt:
-                ub = _angle_in_range(analysis, _vertices(nxt[0])[0], u0, u1)
-                ua = u1 if abs(ub - u0) <= abs(ub - u1) else u0
-            r_in, inside = _inner_radius(shape, face, t)
-            r_neutral = r_in + k_factor * t
-            sweep = abs(ub - ua)
-            pieces.append({"kind": "bend", "face": face, "x0": x, "ua": ua, "sign": 1.0 if ub >= ua else -1.0,
-                           "analysis": analysis, "u0": u0, "u1": u1, "radius": cyl.Radius(), "r_in": r_in,
-                           "r_neutral": r_neutral, "inside": inside, "angle": math.degrees(sweep),
-                           "length": r_neutral * sweep})
-        x += pieces[-1]["length"]
-
-    # Seen from the picked side: x along the unrolled strip, y along the bend direction.
-    ref = next((p for p in pieces if p["kind"] == "plane"), None)
-    mirror = ref is not None and _dot(_cross(ref["unit"], d), ref["normal"]) < 0
-
-    def to2d(piece, p):
-        if piece["kind"] == "plane":
-            u = piece["x0"] + _dot(_sub(flat(p), piece["start"]), piece["unit"])
-        else:
-            ang = _angle_in_range(piece["analysis"], p, piece["u0"], piece["u1"])
-            u = piece["x0"] + piece["sign"] * (ang - piece["ua"]) * piece["r_neutral"]
-        return (-u if mirror else u, _dot(p, d) - vmid)
+    # Root: its own plane, seen from outside the material.
+    n_root = _outward(faces[root])
+    # X runs along the picked face's longest straight edge.
+    straight = [e for e in _edges(faces[root]) if BRepAdaptor_Curve(e).GetType() == GeomAbs_Line]
+    a0 = e0 = None
+    if straight:
+        longest = max(straight, key=lambda e: _norm(_sub(*(_vertices(e)[:2]))) if len(_vertices(e)) >= 2 else 0.0)
+        a0, e0, _inw = _line_frame(faces[root], longest)
+    if a0 is None:
+        u = _cross(n_root, (1.0, 0.0, 0.0)) if abs(n_root[0]) < 0.9 else _cross(n_root, (0.0, 1.0, 0.0))
+        e0 = _scale(u, 1 / _norm(u))
+        a0 = _vertices(faces[root])[0] if _vertices(faces[root]) else (0.0, 0.0, 0.0)
+    v0 = _cross(n_root, e0)
+    maps = {root: ("root", a0, e0, v0)}
+    infos = {}
+    order, queue = [root], [root]
+    while queue:
+        i = queue.pop(0)
+        for j in range(n):
+            if j in maps or (i, j) not in links:
+                continue
+            edge = links[(i, j)]
+            # The shared edge as drawn in the parent's flat layout.
+            a3, e3, inward_child = _line_frame(faces[j], edge)
+            p0, p1 = _map_point(maps[i], infos.get(i), a3), _map_point(maps[i], infos.get(i), _add(a3, e3))
+            e2 = _sub(p1, p0)
+            e2 = _scale(e2, 1 / _norm(e2))
+            _ap, _ep, inward_parent = _line_frame(faces[i], edge)
+            inside = _map_point(maps[i], infos.get(i), _add(a3, _scale(inward_parent, 1e-3)))
+            n2 = (-e2[1], e2[0])
+            if _dot(n2, _sub(p0, inside)) < 0:
+                n2 = (-n2[0], -n2[1])
+            maps[j] = ("child", a3, e3, inward_child, p0, e2, n2)
+            if _kind(faces[j]) == GeomAbs_Cylinder:
+                cyl = BRepAdaptor_Surface(faces[j]).Cylinder()
+                r_in, inside_bend = _inner_radius(shape, faces[j], t)
+                u0, u1, _v0, _v1 = BRepTools.UVBounds_s(faces[j])
+                infos[j] = {"axis_point": _xyz(cyl.Location()), "axis": _xyz(cyl.Axis().Direction()),
+                            "radius": cyl.Radius(), "r_in": r_in, "inside": inside_bend,
+                            "r_neutral": r_in + k_factor * t, "sweep": u1 - u0}
+            order.append(j)
+            queue.append(j)
 
     outline, bends = [], []
-    for index, piece in enumerate(pieces):
-        face = piece["face"]
-        joined = (_shared(face, faces[index - 1]) if index > 0 else []) + \
-                 (_shared(face, faces[index + 1]) if index + 1 < len(faces) else [])
+    for i in order:
+        face = faces[i]
+        joined = [links[(i, j)] for j in range(n) if (i, j) in links]
+        to2d = (lambda m, inf: lambda _piece, p: _map_point(m, inf, p))(maps[i], infos.get(i))
+        piece = {"kind": "plane" if _kind(face) == GeomAbs_Plane else "bend"}
         for edge in _edges(face):
-            if any(edge.IsSame(j) for j in joined) or BRep_Tool.Degenerated_s(edge):
+            if any(edge.IsSame(jn) for jn in joined) or BRep_Tool.Degenerated_s(edge):
                 continue
             outline.append(_map_edge(piece, edge, to2d))
-        if piece["kind"] == "bend":
-            ys = [_dot(p, d) - vmid for p in _vertices(face)]
-            xc = piece["x0"] + piece["length"] / 2
-            xc = -xc if mirror else xc
-            bends.append({"line": ("line", (xc, min(ys)), (xc, max(ys))), "angle": piece["angle"],
-                          "inner_radius": piece["r_in"], "direction": "UP" if piece["inside"] else "DOWN",
-                          "allowance": piece["length"]})
+        if i in infos:
+            info = infos[i]
+            _tag, a3, e3, _inw, p0, e2, n2 = maps[i]
+            ss = [_dot(_sub(p, a3), e3) for p in _vertices(face)]
+            half = info["r_neutral"] * info["sweep"] / 2
+            ends = [(p0[0] + s * e2[0] + half * n2[0], p0[1] + s * e2[1] + half * n2[1]) for s in (min(ss), max(ss))]
+            bends.append({"line": ("line", ends[0], ends[1]), "angle": math.degrees(info["sweep"]),
+                          "inner_radius": info["r_in"], "direction": "UP" if info["inside"] else "DOWN",
+                          "allowance": info["r_neutral"] * info["sweep"]})
 
-    flat_area = sum(_area(p["face"]) * (p["r_neutral"] / p["radius"] if p["kind"] == "bend" else 1.0)
-                    for p in pieces)
-    theta_h = sum(_area(p["face"]) / p["radius"] for p in pieces if p["kind"] == "bend")
+    flat_area = sum(_area(faces[i]) * (infos[i]["r_neutral"] / infos[i]["radius"] if i in infos else 1.0)
+                    for i in range(n))
+    theta_h = sum(_area(faces[i]) / infos[i]["radius"] for i in infos)
     expected = t * flat_area + t * t * (0.5 - k_factor) * theta_h
     volume = _volume(shape)
     if abs(volume - expected) > 1e-6 * max(1.0, volume):
         raise KernelError("This part is not plain bent sheet of one thickness (its volume does not match the "
                           f"unfolded sheet: {volume:.4f} vs {expected:.4f} mm^3), so no flat pattern is given.")
     return {"outline": outline, "bends": bends, "thickness": t, "k_factor": k_factor, "area": flat_area,
-            "faces": len(faces)}
+            "faces": n}
+
+
+def _map_point(m, info, p):
+    """A 3D point of a face to the flat layout, by the face's placement `m`."""
+    if m[0] == "root":
+        _tag, a0, e0, v0 = m
+        d = _sub(p, a0)
+        return (_dot(d, e0), _dot(d, v0))
+    _tag, a3, e3, inward, p0, e2, n2 = m
+    d = _sub(p, a3)
+    s = _dot(d, e3)
+    if info is None:                               # flat face: distance into the face from the shared edge
+        tt = _dot(d, inward)
+    else:                                          # bend: arc length at the neutral radius from the shared edge
+        c, ax = info["axis_point"], info["axis"]
+
+        def radial(q):
+            rel = _sub(q, c)
+            return _sub(rel, _scale(ax, _dot(rel, ax)))
+        ra, rp = radial(a3), radial(p)
+        sense = 1.0 if _dot(_cross(ra, inward), ax) >= 0 else -1.0
+        phi = math.atan2(sense * _dot(_cross(ra, rp), ax), _dot(ra, rp))
+        if phi < -1e-9:
+            phi += 2 * math.pi
+        tt = info["r_neutral"] * max(phi, 0.0)
+    return (p0[0] + s * e2[0] + tt * n2[0], p0[1] + s * e2[1] + tt * n2[1])
 
 
 def _map_edge(piece, edge, to2d):

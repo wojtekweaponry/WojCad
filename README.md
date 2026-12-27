@@ -184,6 +184,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - One document per window; millimetres in the UI (inch honoured in export).
 - Native CAD import depends on cadmpeg's early support for each format.
 - Linux needs X11 or XWayland for the viewport.
+- Flat patterns need straight bends and corner relief where flanges meet;
+  K-factor is one value per part.
 - G-code has no kerf compensation and no router (Z / tool-radius) mode;
   drawings show overall dimensions only.
 

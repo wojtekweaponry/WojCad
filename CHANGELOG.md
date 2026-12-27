@@ -18,6 +18,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
   Pliable); refused when the filler does not exactly fill the old cut. The
   edit is a feature in the history, so its values can be changed later.
   Real-kernel tests with exact volumes; GUI test.
+- Flat patterns of branched sheet parts: a base flange can now carry flanges
+  on several sides, with bends in different directions, each unfolded about
+  the edge it shares with the face before it. Sides that close on themselves
+  (tubes, boxes with joined corners) are refused with a message asking for a
+  seam or corner relief. Bend labels now run along their bend line. Real-
+  kernel test: a base with flanges on two sides (exact area, square bend
+  lines). The blank's X axis runs along the picked face's longest edge.
 
 ## 0.6.0 - 2026-12-27
 
