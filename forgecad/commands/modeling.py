@@ -460,6 +460,36 @@ class CreatePattern(Command):
 
 @register_command
 @dataclass
+class EditHole(Command):
+    """Change an existing hole found from any one of its faces: diameter, through/blind
+    depth, head (none / counterbore / countersink). Zero or "keep" leaves a value."""
+
+    name = "edit_hole"
+    label = "Edit hole"
+    target: str = ""
+    face: dict = field(default_factory=lambda: {"select": "cylinder"})
+    diameter: float = 0.0
+    depth: float = 0.0
+    through: str = "keep"
+    head: str = "keep"
+    head_diameter: float = 0.0
+    head_depth: float = 0.0
+    head_angle: float = 90.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "face", "diameter", "depth", "through", "head",
+                                                "head_diameter", "head_depth", "head_angle")}
+        feature = create_feature("edit_hole", document.new_feature_id(), document.unique_name("Edit hole"), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateMoveBody(Command):
     """Move and/or rotate a body: rotate `angle` degrees about `axis` (X/Y/Z through the
     origin), then translate by dx, dy, dz (mm)."""

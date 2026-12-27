@@ -7,6 +7,18 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## Unreleased
+
+### Added
+- Edit hole (Selection > Edit Hole..., Ctrl+H; command `edit_hole`): pick any
+  face of an existing hole, including on imported parts, and change its
+  diameter, through or blind depth, and head (none, counterbore, countersink).
+  The dialog starts with the hole's measured values. The hole is filled with
+  an exact solid of its own profile and cut again (rebuild ported from
+  Pliable); refused when the filler does not exactly fill the old cut. The
+  edit is a feature in the history, so its values can be changed later.
+  Real-kernel tests with exact volumes; GUI test.
+
 ## 0.6.0 - 2026-12-27
 
 All automated tests pass on Windows and Linux CI with real OCCT and Qt (340

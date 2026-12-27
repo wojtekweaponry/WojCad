@@ -10,6 +10,8 @@ verified by hand (see README, "Verifying Milestone 1").
 """
 import os
 
+import math
+
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -356,5 +358,33 @@ def test_flat_pattern_from_one_pick(app, fake_kernel, monkeypatch, tmp_path):
     win._picked = [(base, Shape("top"))]
     win.export_flat_pattern_selection()
     assert shown[0]["size"] == pytest.approx((40.0, 30.0)) and (tmp_path / "flat.dxf").exists()
+    win.session.document.dirty = False
+    win.close()
+
+
+def test_edit_hole_from_one_pick(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    from forgecad.ui import dialogs
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "cylinder", "radius": 5.0}))
+    monkeypatch.setattr(dialogs.EditHoleDialog, "exec", lambda self: 1)
+    seen = {}
+    real_init = dialogs.EditHoleDialog.__init__
+
+    def spy(self, info, parent=None):
+        seen.update(info)
+        real_init(self, info, parent)
+        self.diameter.setValue(6.0)
+    monkeypatch.setattr(dialogs.EditHoleDialog, "__init__", spy)
+    win._picked = [(base, Shape("wall"))]
+    win.edit_hole_selection()
+    assert seen["diameter"] == 10.0
+    body = win.session.document.bodies()[0]
+    assert body.name.startswith("Edit hole")
+    assert body.signature.volume == pytest.approx(12000 + math.pi * 25 * 10 - math.pi * 9 * 10)
     win.session.document.dirty = False
     win.close()

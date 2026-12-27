@@ -399,3 +399,34 @@ class CutSettingsDialog(_FormDialog):
         return CutSettings(feed=self.feed.value(), pierce_delay=self.pierce.value(), lead_in=self.lead.value(),
                            torch_on=self.torch_on.text().strip().upper(),
                            torch_off=self.torch_off.text().strip().upper())
+
+
+class EditHoleDialog(_FormDialog):
+    """Change a hole found from one picked face; starts with its current values."""
+
+    def __init__(self, info: dict, parent=None):
+        from PySide6.QtWidgets import QComboBox
+        super().__init__("Edit hole", parent)
+        self.diameter = self._spin("Diameter (mm)", info.get("diameter", 6.0), 0.001)
+        self.kind = QComboBox()
+        self.kind.addItems(["Through", "Blind"])
+        self.kind.setCurrentIndex(0 if info.get("through", True) else 1)
+        self._form.addRow("Through or blind", self.kind)
+        self.depth = self._spin("Blind depth (mm)", info.get("depth", 10.0), 0.001)
+        stage = (info.get("stages") or [{}])[0]
+        self.head = QComboBox()
+        self.head.addItems(["None (plain)", "Counterbore", "Countersink"])
+        self.head.setCurrentIndex({"counterbore": 1, "countersink": 2}.get(stage.get("type"), 0))
+        self._form.addRow("Head", self.head)
+        d = info.get("diameter", 6.0)
+        self.head_diameter = self._spin("Head diameter (mm)", stage.get("diameter", round(d * 1.8, 2)), 0.001)
+        self.head_depth = self._spin("Counterbore depth (mm)", stage.get("depth", round(d, 2)), 0.001)
+        self.head_angle = self._spin("Countersink angle (degrees)", stage.get("angle", 90.0), 1.0)
+        self._finish()
+
+    def values(self) -> dict:
+        head = ["none", "counterbore", "countersink"][self.head.currentIndex()]
+        return {"diameter": self.diameter.value(), "through": "yes" if self.kind.currentIndex() == 0 else "no",
+                "depth": self.depth.value() if self.kind.currentIndex() == 1 else 0.0, "head": head,
+                "head_diameter": self.head_diameter.value(), "head_depth": self.head_depth.value(),
+                "head_angle": self.head_angle.value()}

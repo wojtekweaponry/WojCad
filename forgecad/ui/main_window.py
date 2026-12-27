@@ -223,6 +223,7 @@ class MainWindow(QMainWindow):
         self.act_sel_pushpull = a("&Push/Pull Selected Faces...", self.pushpull_selection, "Ctrl+P")
         self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
         self.act_sel_info = a("Hole / Boss &Info", self.feature_info_selection, "I")
+        self.act_sel_edit_hole = a("&Edit Hole...", self.edit_hole_selection, "Ctrl+H")
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
@@ -239,7 +240,7 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
         select_menu.addSeparator()
-        select_menu.addActions([self.act_sel_info, self.act_sel_remove_feature])
+        select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_remove_feature])
         select_menu.addSeparator()
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
@@ -462,7 +463,7 @@ class MainWindow(QMainWindow):
                     self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet, self.act_sel_chamfer,
                     self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch, self.act_sel_upto,
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
-                    self.act_measure, self.act_sel_flat):
+                    self.act_measure, self.act_sel_flat, self.act_sel_edit_hole):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
@@ -1006,6 +1007,21 @@ class MainWindow(QMainWindow):
         path = self._dxf_save_path("Export flat pattern", "_flat")
         if path:
             self._dxf_done(self._run(lambda: self.session.export_flat_pattern(body_id, rule, path, k)))
+
+    def edit_hole_selection(self) -> None:
+        found = self._picked_feature()
+        if not found:
+            return
+        body_id, feature = found
+        if feature["kind"] != "hole":
+            self._say("That is a boss, not a hole.")
+            return
+        from forgecad.ui.dialogs import EditHoleDialog
+        dialog = EditHoleDialog(feature["info"], self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        params = {"command": "edit_hole", "target": body_id, "face": self._picked_rules("face")[1], **dialog.values()}
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def feature_info_selection(self) -> None:
         found = self._picked_feature()

@@ -56,7 +56,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from forgecad.core.errors import KernelError
-from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_face_selector, face_matches, check_revolve_input, edge_matches,
+from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_hole_changes, check_face_selector, face_matches, check_revolve_input, edge_matches,
                                        revolve_volume)
 from forgecad.kernel.types import (CircleLoop, PathLoop, Plane, PolyLoop, Pt2, Region, Seg, Shape,
                                    ShapeDiagnosis, ShapeSignature)
@@ -449,6 +449,26 @@ class OcctKernel(GeometryKernel):
         found = TopTools_IndexedMapOfShape()
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
+
+    def edit_hole(self, shape: Shape, face: dict, changes: dict) -> Shape:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_pliable as pl
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one face of the hole (the rule matches {len(chosen)} faces).")
+        topology = ff.Topology(shape.native)
+        found = ff.require_feature(topology, face_id=topology.face_id(chosen[0][0]))
+        if found.is_boss:
+            raise KernelError("That is a boss, not a hole.")
+        info = found.info
+        kw = check_hole_changes(info.diameter, info.depth, info.through, info.pass_length, changes)
+        filler, new_cut = ff.rebuild_cutters(shape.native, info, **kw)
+        before, fill_volume = pl.volume_of(shape.native), pl.volume_of(filler)
+        filled = self.boolean("union", shape, [Shape(filler)])
+        if abs(pl.volume_of(filled.native) - before - fill_volume) > 1e-6 * max(1.0, before):
+            raise KernelError("This hole does not match its own description closely enough to rebuild "
+                              "(a thread or an unusual shape?); refusing to change it.")
+        return self.boolean("subtract", filled, [Shape(new_cut)])
 
     def flat_pattern(self, shape: Shape, face: dict, k_factor: float) -> dict:
         from forgecad.kernel import occt_sheet

@@ -498,6 +498,87 @@ class MoveBodyFeature(Feature):
         return shape
 
 
+@register_feature
+class EditHoleFeature(Feature):
+    """Direct edit of an existing hole, found from any one of its faces (also on
+    imported solids): new diameter, depth or through, and head. Zero / "keep"
+    leaves a value as it is."""
+
+    type_name = "edit_hole"
+    display_type = "Edit hole"
+    produces_body = True
+    HEADS = (("keep", "Keep"), ("none", "None (plain)"), ("counterbore", "Counterbore"), ("countersink", "Countersink"))
+    THROUGH = (("keep", "Keep"), ("yes", "Through"), ("no", "Blind"))
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.face = "", {}
+        self.diameter = self.depth = 0.0
+        self.through, self.head = "keep", "keep"
+        self.head_diameter, self.head_depth, self.head_angle = 0.0, 0.0, 90.0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        specs = [ParamSpec("diameter", "Diameter (mm, 0 = keep)", "length", 0.0),
+                 ParamSpec("through", "Through", "choice", options=self.THROUGH),
+                 ParamSpec("depth", "Blind depth (mm, 0 = keep)", "length", 0.0),
+                 ParamSpec("head", "Head", "choice", options=self.HEADS)]
+        if self.head in ("counterbore", "countersink"):
+            specs.append(ParamSpec("head_diameter", "Head diameter (mm)", "length", 0.0))
+        if self.head == "counterbore":
+            specs.append(ParamSpec("head_depth", "Counterbore depth (mm)", "length", 0.0))
+        if self.head == "countersink":
+            specs.append(ParamSpec("head_angle", "Countersink angle (degrees)", "angle", 1.0, 179.0))
+        return specs
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body that holds the hole.")
+        face = _check_faces(merged.get("face"))
+        values = {k: require_number(merged, k) for k in ("diameter", "depth", "head_diameter", "head_depth",
+                                                           "head_angle")}
+        if values["diameter"] < 0 or values["depth"] < 0:
+            raise FeatureError("Diameter and depth cannot be negative (0 keeps the current value).")
+        if merged.get("through") not in dict(self.THROUGH) or merged.get("head") not in dict(self.HEADS):
+            raise FeatureError("Unknown through or head choice.")
+        if merged["through"] == "no" and values["depth"] <= 0:
+            raise FeatureError("A blind hole needs a depth.")
+        self.target, self.face = merged["target"], face
+        self.through, self.head = merged["through"], merged["head"]
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "face": dict(self.face), "diameter": self.diameter, "depth": self.depth,
+                "through": self.through, "head": self.head, "head_diameter": self.head_diameter,
+                "head_depth": self.head_depth, "head_angle": self.head_angle}
+
+    def changes(self) -> dict:
+        out: dict[str, Any] = {}
+        if self.diameter > 0:
+            out["diameter"] = self.diameter
+        if self.through != "keep":
+            out["through"] = self.through == "yes"
+        if self.depth > 0 and self.through != "yes":
+            out["depth"] = self.depth
+        if self.head == "none":
+            out["head"] = "none"
+        elif self.head == "counterbore":
+            out["head"] = {"type": "counterbore", "diameter": self.head_diameter, "depth": self.head_depth}
+        elif self.head == "countersink":
+            out["head"] = {"type": "countersink", "diameter": self.head_diameter, "angle": self.head_angle}
+        return out
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        return ctx.kernel.edit_hole(_body(ctx, self.target).result, self.face, self.changes())
+
+
 HOLE_KINDS = ("simple", "counterbore", "countersink")
 
 

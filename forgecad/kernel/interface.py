@@ -237,6 +237,13 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def edit_hole(self, shape: Shape, face: dict, changes: dict) -> Shape:
+        """Rebuild the hole that the one face matched by `face` belongs to, with
+        `changes`: "diameter", "depth" (blind), "through" (bool), "head" ("none",
+        {"type": "counterbore", "diameter", "depth"} or {"type": "countersink",
+        "diameter", "angle"}). Missing keys keep the hole's current values."""
+
+    @abstractmethod
     def flat_pattern(self, shape: Shape, face: dict, k_factor: float) -> dict:
         """Flat pattern of a bent sheet part, seen from the side of the one face
         matched by `face`: {"outline": 2D curves, "bends": [{"line", "angle",
@@ -353,3 +360,51 @@ class GeometryKernel(ABC):
     def export_stl(self, shape: Shape, path: str, linear_deflection: float,
                    angular_deflection: float) -> None:
         """Triangulate and write a binary STL in millimetres."""
+
+
+def check_hole_changes(diameter: float, depth: float, through: bool, pass_length: float, changes: dict) -> dict:
+    """Validate hole edits against the hole's current values; returns the keyword
+    changes for the rebuild (diameter, depth, through, stages, end_stages)."""
+    if not isinstance(changes, dict):
+        raise KernelError("Hole changes must be given as named values.")
+    unknown = set(changes) - {"diameter", "depth", "through", "head"}
+    if unknown:
+        raise KernelError(f"Unknown hole change(s): {', '.join(sorted(unknown))}.")
+    d = float(changes.get("diameter") or diameter)
+    if not math.isfinite(d) or d <= 0:
+        raise KernelError("The hole diameter must be a positive number.")
+    thru = bool(changes["through"]) if changes.get("through") is not None else through
+    if thru:
+        length = pass_length if not through else depth
+    else:
+        length = float(changes.get("depth") or (depth if not through else 0.0))
+        if not math.isfinite(length) or length <= 0:
+            raise KernelError("Give the depth of the blind hole.")
+        if length >= pass_length - 1e-3:
+            raise KernelError(f"A blind hole must stop short of the far side ({pass_length:.3f} mm away).")
+    kw = {"diameter": d, "depth": length, "through": thru}
+    head = changes.get("head")
+    if head is not None:
+        if head == "none":
+            kw["stages"] = []
+        elif isinstance(head, dict) and head.get("type") == "counterbore":
+            hd, hdepth = float(head.get("diameter", 0)), float(head.get("depth", 0))
+            if hd <= d + 1e-3:
+                raise KernelError("The counterbore must be wider than the hole.")
+            if not 0 < hdepth < length - 1e-3:
+                raise KernelError("The counterbore depth must be more than 0 and less than the hole's depth.")
+            kw["stages"] = [{"type": "counterbore", "diameter": hd, "depth": hdepth}]
+        elif isinstance(head, dict) and head.get("type") == "countersink":
+            hd, angle = float(head.get("diameter", 0)), float(head.get("angle", 90))
+            if hd <= d + 1e-3:
+                raise KernelError("The countersink must be wider than the hole.")
+            if not 1 <= angle <= 179:
+                raise KernelError("The countersink angle must be between 1 and 179 degrees.")
+            height = (hd - d) / 2 / math.tan(math.radians(angle) / 2)
+            if height >= length - 1e-3:
+                raise KernelError("The countersink would be deeper than the hole.")
+            kw["stages"] = [{"type": "countersink", "diameter": hd, "angle": angle, "depth": height}]
+        else:
+            raise KernelError('The hole head must be "none", a counterbore or a countersink.')
+    return kw
+

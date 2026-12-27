@@ -925,3 +925,37 @@ def test_flat_pattern_refuses_non_sheet_on_occt(occt_kernel):
     plate = s.document.find(base).result          # a plain plate unfolds to itself
     p = occt_kernel.flat_pattern(plate, {"select": "plane", "normal": "Z", "value": 10.0}, 0.33)
     assert p["area"] == pytest.approx(1200) and p["thickness"] == pytest.approx(10) and not p["bends"]
+
+
+# --- editing holes without history (rebuild ported from Pliable) ------------------
+def test_edit_hole_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((20, 15),))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="counterbore", size="M6")["feature_id"]
+    eid = _run(s, command="edit_hole", target=hid, face={"select": "plane", "normal": "Z", "value": 3.6},
+               head="countersink", head_diameter=12, head_angle=90)["feature_id"]
+    f = s.document.find(eid)
+    assert f.status is FeatureStatus.OK, f.message
+    cone = math.pi * 2.7 / 3 * (36 + 6 * 3.3 + 3.3 ** 2)
+    assert f.signature.volume == pytest.approx(12000 - cone - math.pi * 3.3 ** 2 * 7.3, rel=1e-9)
+    found = s.find_feature(eid, {"select": "cone"})
+    assert found["info"]["kind"] == "countersink" and found["info"]["diameter"] == pytest.approx(6.6)
+    _run(s, command="set_feature_params", feature_id=eid,
+         params={"diameter": 8.0, "head": "none", "through": "no", "depth": 6.0})
+    f = s.document.find(eid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - math.pi * 16 * 6, rel=1e-9)
+
+
+def test_edit_hole_refusals_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((20, 15),))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, size="M6")["feature_id"]
+    body = s.document.find(hid).result
+    cases = [({"select": "plane", "normal": "Z", "value": 10.0}, {"diameter": 8}),       # not a hole face
+             ({"select": "cylinder"}, {"head": {"type": "counterbore", "diameter": 5, "depth": 2}}),   # narrower
+             ({"select": "cylinder"}, {"through": False, "depth": 12}),                    # deeper than the plate
+             ({"select": "cylinder"}, {"head": {"type": "countersink", "diameter": 30, "angle": 60}})]   # too deep
+    for face, changes in cases:
+        with pytest.raises(KernelError):
+            occt_kernel.edit_hole(body, face, changes)

@@ -179,6 +179,17 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def edit_hole(self, shape, face, changes):
+        """Stand-in: the box loses (or gains) the difference between a Ø10 through hole and the new one."""
+        from forgecad.kernel.interface import check_hole_changes
+        x0, y0, z0, x1, y1, z1 = shape.native["bbox"]
+        kw = check_hole_changes(10.0, z1 - z0, True, z1 - z0, changes)
+        old = math.pi * 25 * (z1 - z0)
+        new = math.pi * (kw["diameter"] / 2) ** 2 * kw["depth"]
+        native = dict(shape.native)
+        native["volume"] = shape.native["volume"] + old - new
+        return Shape(native)
+
     def flat_pattern(self, shape, face, k_factor):
         """Stand-in: a box seen from its top is a flat plate, no bends."""
         x0, y0, z0, x1, y1, z1 = shape.native["bbox"]

@@ -47,7 +47,7 @@ Add a row here in the same commit as the copied code.
 | File(s) in ForgeCAD | Source | Licence | Notes |
 |---|---|---|---|
 | forgecad/kernel/occt_pliable.py | Pliable, core/src/pliable/pushpull_upto.py, pushpull_curved.py and pushpull.py (_curved_prism), commit 0b5429c (https://github.com/DesignWeaver3D/Pliable) | AGPL-3.0-or-later | Push/pull up to a flat or curved face; push/pull of curved faces. Adapted to OCCT 7.9; reverse (remove) case and stricter volume checks added. |
-| forgecad/kernel/occt_features.py | Pliable, core/src/pliable/holes.py, splitwalls.py, feature_finder.py and (reduced) topology.py, commit 0b5429c | AGPL-3.0-or-later | Hole and round-boss recognition without history. Joined into one file; Hole wall record simplified; copy-cutter and selection helpers left out. |
+| forgecad/kernel/occt_features.py | Pliable, core/src/pliable/holes.py, splitwalls.py, feature_finder.py, hole_rebuild.py and (reduced) topology.py, commit 0b5429c | AGPL-3.0-or-later | Hole and round-boss recognition and hole rebuilding without history. Joined into one file; Hole wall record simplified; copy-cutter and selection helpers left out. |
 | forgecad/kernel/occt_sheet.py (face-chain helpers and unrolling scheme) | Pliable, core/src/pliable/unwrap_unrolling.py (_shared, _order, _common_direction, _strip_unrolling), commit 0b5429c | AGPL-3.0-or-later | ForgeCAD adds the sheet side search, thickness and inner radii, neutral-layer (K-factor) unrolling, outline mapping, bend lines and the exact volume check. |
 | forgecad/sketch/slvs_backend.py (tangent and symmetric constructions) | Pliable, core/src/pliable/sketch/solver.py, commit 0b5429c | AGPL-3.0-or-later | Same constructions, rewritten for ForgeCAD's sketch model. |
 
