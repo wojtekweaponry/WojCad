@@ -10,6 +10,14 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Clean up split faces: STEP / IGES imports now join faces that lie on one
+  surface but were split by the exporting system (cylinders, cones, spheres,
+  tori and planes, compared by the surfaces themselves, not just how the file
+  describes them); the import report says how many faces went away. Kept only
+  when the solid stays valid and its volume and area are unchanged. Model >
+  Clean Up Faces does the same to any body (and refuses when there is nothing
+  to join). `ImportFile(..., merge=False)` keeps the faces as they are.
+  Ported from Pliable. Real-kernel tests on a split spherical cavity.
 - Better measuring (Selection > Measure, M): each picked face, edge or point
   is described (flat face width / height / normal, cylinder or fillet radius
   and sweep, cone angles, arc angle and centre, and the hole it belongs to

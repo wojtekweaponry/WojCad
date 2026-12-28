@@ -679,6 +679,29 @@ class EditHole(Command):
 
 @register_command
 @dataclass
+class CreateMergeFaces(Command):
+    """Join faces of a body that lie on one surface but are split (imported or fused parts)."""
+
+    name = "merge_faces"
+    label = "Clean up faces"
+    target: str = ""
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        body = document.find(self.target)
+        if body is not None and body.result is not None and kernel.merge_faces(body.result)[1] <= 0:
+            raise CommandError("No split faces to join: every face of this body already stands on its own surface.")
+        feature = create_feature("merge_faces", document.new_feature_id(), document.unique_name("Clean faces"),
+                                 {"target": self.target})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateMoveBody(Command):
     """Move and/or rotate a body: rotate `angle` degrees about `axis` (X/Y/Z through the
     origin), then translate by dx, dy, dz (mm)."""
@@ -1016,6 +1039,7 @@ class ImportFile(Command):
     path: str = ""
     heal: str = "auto"
     tolerance: float = 0.01
+    merge: bool = True
 
     def validate(self, document) -> None:
         from forgecad.exchange.importer import FORMATS, HEAL_POLICIES
@@ -1032,7 +1056,7 @@ class ImportFile(Command):
 
     def apply(self, document, kernel) -> dict[str, Any]:
         from forgecad.exchange.importer import import_geometry
-        shape, report = import_geometry(kernel, self.path, self.heal, float(self.tolerance))
+        shape, report = import_geometry(kernel, self.path, self.heal, float(self.tolerance), bool(self.merge))
         feature = create_feature(
             "imported_body", document.new_feature_id(), document.unique_name("Import"),
             {"source": os.path.basename(self.path), "brep": kernel.serialize(shape),

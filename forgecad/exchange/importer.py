@@ -60,7 +60,9 @@ def _better(after: ShapeDiagnosis, before: ShapeDiagnosis) -> bool:
 
 
 def import_geometry(kernel: GeometryKernel, path: str, heal: str = "auto",
-                    tolerance: float = DEFAULT_TOLERANCE) -> tuple[Shape, ImportReport]:
+                    tolerance: float = DEFAULT_TOLERANCE, merge: bool = True) -> tuple[Shape, ImportReport]:
+    """Read a file, repair it per `heal`, and (with `merge`) join faces that lie on one
+    surface but were split by the exporting system."""
     if heal not in HEAL_POLICIES:
         raise ExchangeError(f"Unknown repair policy '{heal}'. Use auto, always or never.")
     if not tolerance > 0:
@@ -102,6 +104,16 @@ def import_geometry(kernel: GeometryKernel, path: str, heal: str = "auto",
                 shape, report.healed = repaired, True
         except KernelError as exc:
             report.notes.append(f"The repair pass failed ({exc}).")
+
+    if merge and fmt != "stl" and report.final.valid and report.final.solids > 0:
+        try:
+            joined, removed = kernel.merge_faces(shape)
+            if removed > 0:
+                shape = joined
+                report.notes.append(f"Joined split faces: {removed} fewer face{'s' if removed != 1 else ''} "
+                                    "(same surfaces, volume and area unchanged).")
+        except KernelError as exc:
+            report.notes.append(f"Split faces were left as they were ({exc}).")
 
     final = report.final
     if not final.valid:

@@ -499,6 +499,42 @@ class MoveBodyFeature(Feature):
         return shape
 
 
+@register_feature
+class MergeFacesFeature(Feature):
+    """Join faces of a body that lie on one surface but are split (imported STEP, fused
+    pieces). Fails when nothing could be joined, so the tree never holds a no-op."""
+
+    type_name = "merge_faces"
+    display_type = "Clean up faces"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.removed = 0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        target = {**self.params_to_dict(), **params}.get("target")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("Choose the body to clean up.")
+        self.target = target
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.removed = ctx.kernel.merge_faces(_body(ctx, self.target).result)
+        if self.removed <= 0:
+            raise FeatureError("No split faces to join: every face already stands on its own surface.")
+        return shape
+
+
 THREAD_SIZES = (("custom", "Custom pitch"), ("M3", "M3 x 0.5"), ("M4", "M4 x 0.7"), ("M5", "M5 x 0.8"),
                 ("M6", "M6 x 1"), ("M8", "M8 x 1.25"), ("M10", "M10 x 1.5"), ("M12", "M12 x 1.75"),
                 ("M14", "M14 x 2"), ("M16", "M16 x 2"), ("M20", "M20 x 2.5"))

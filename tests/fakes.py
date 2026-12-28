@@ -452,6 +452,15 @@ class FakeKernel(GeometryKernel):
                               open_shells=n.get("open_shells", 0), free_faces=n.get("free_faces", 0),
                               faces=n["faces"], max_tolerance=n.get("tolerance", 1e-7))
 
+    def merge_faces(self, shape):
+        """Shapes marked with "split_faces" lose that many faces."""
+        n = dict(shape.native)
+        split = int(n.pop("split_faces", 0) or 0)
+        if not split:
+            return shape, 0
+        n["faces"] = n.get("faces", split + 1) - split
+        return Shape(n), split
+
     def heal(self, shape, tolerance) -> Shape:
         """Fixes shapes marked "healable"; gaps up to "gap" mm close when tolerance allows."""
         self.heal_calls += 1

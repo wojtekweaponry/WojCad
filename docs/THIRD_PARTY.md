@@ -55,6 +55,7 @@ Add a row here in the same commit as the copied code.
 | forgecad/kernel/occt_relations.py | Pliable, core/src/pliable/relations.py (without the edge-chain helpers), symmetric.py, opsgeom.py (planar_normal), commit 0b5429c | AGPL-3.0-or-later | Related faces and symmetric push/pull counterparts. |
 | forgecad/kernel/occt_threads.py | Pliable, core/src/pliable/shared/helix.py, tools/helical_sweep.py, tools/thread_hole.py, hole_bore.py, commit 0b5429c | AGPL-3.0-or-later | Helical sweeps and threads; tool classes turned into functions; Pappus volume check added. |
 | forgecad/kernel/occt_measure.py | Pliable, core/src/pliable/measure.py, measurebody.py, commit 0b5429c | AGPL-3.0-or-later | Measurement rows (dimension drawing data left out). |
+| forgecad/kernel/occt_samesurface.py | Pliable, core/src/pliable/samesurface.py and mergelimits.py, commit 0b5429c | AGPL-3.0-or-later | Joins faces of one surface that OCCT's own merge leaves split. |
 | forgecad/sketch/slvs_backend.py (tangent and symmetric constructions) | Pliable, core/src/pliable/sketch/solver.py, commit 0b5429c | AGPL-3.0-or-later | Same constructions, rewritten for ForgeCAD's sketch model. |
 
 This file records engineering policy, not legal advice. Before selling or

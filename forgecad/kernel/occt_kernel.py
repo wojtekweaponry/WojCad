@@ -1229,6 +1229,35 @@ class OcctKernel(GeometryKernel):
         if writer.Write(path) != IFSelect_RetDone:
             raise KernelError(f"OCCT could not write the STEP file '{path}'.")
 
+    def merge_faces(self, shape: Shape) -> tuple[Shape, int]:
+        from forgecad.kernel import occt_samesurface as ss
+        native = shape.native
+        before_faces = _count(native, ta.TopAbs_FACE)
+        if before_faces == 0:
+            return shape, 0
+        before = ss._measures(native)
+        work = native
+        try:
+            unify = ShapeUpgrade_UnifySameDomain(native, True, True, True)
+            unify.Build()
+            candidate = unify.Shape()
+            if not candidate.IsNull() and ss.is_valid(candidate) and _same_measures(ss._measures(candidate), before):
+                work = candidate
+        except Exception:  # an optional clean-up: the shape stays as it was
+            work = native
+        try:
+            merged = ss.merge_same_surface(work)
+        except Exception:
+            merged = None
+        if merged is not None and ss.is_valid(merged.shape) and _same_measures(ss._measures(merged.shape), before):
+            work = merged.shape
+        removed = before_faces - _count(work, ta.TopAbs_FACE)
+        if removed <= 0:
+            return shape, 0
+        if not BRepCheck_Analyzer(work).IsValid():
+            raise KernelError("Joining split faces gave an invalid shape.")
+        return Shape(work), removed
+
     def import_step(self, path: str) -> Shape:
         return self._read_xstep(STEPControl_Reader(), path, "STEP")
 
@@ -1349,3 +1378,15 @@ def _check_offset(path, result: list, distance: float, join: str) -> None:
         if d < distance - 1e-6 or (join == "round" and d > distance + 1e-6):
             raise KernelError("The offset outline is not the requested distance from the original; refusing it.")
 
+
+def _count(shape, kind) -> int:
+    seen = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, kind, seen)
+    return seen.Extent()
+
+
+def _same_measures(after, before, rel: float = 1e-6) -> bool:
+    """Volume and area of a joined shape against the original (the kernel's integrals of
+    fused shapes are only about 1e-7 exact)."""
+    return (abs(after[0] - before[0]) <= rel * max(abs(before[0]), 1e-9)
+            and abs(after[1] - before[1]) <= rel * max(before[1], 1e-9))

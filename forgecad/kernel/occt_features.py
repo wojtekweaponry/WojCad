@@ -79,6 +79,10 @@ class Topology:
         i = self._edges.FindIndex(edge)
         return i - 1 if i > 0 else None
 
+    def edges(self):
+        """(edge id, edge) for every edge."""
+        return [(i, self.edge(i)) for i in range(self._edges.Extent())]
+
     def edge_faces(self, edge) -> list:
         if not self._anc.Contains(edge):
             return []

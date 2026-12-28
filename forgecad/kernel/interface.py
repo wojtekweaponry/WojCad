@@ -393,6 +393,13 @@ class GeometryKernel(ABC):
         """Repair imported geometry: fix defects, sew loose faces within `tolerance`
         (mm), and turn closed shells into solids. May return the shape unchanged."""
 
+    @abstractmethod
+    def merge_faces(self, shape: Shape) -> tuple[Shape, int]:
+        """Join faces that lie on one surface but are split (typical of imported STEP and of
+        parts fused from pieces). Returns the new shape and how many faces went away; the
+        shape is returned unchanged with 0 when nothing could be joined. Volume and area
+        must be unchanged."""
+
     # --- persistence and exchange ----------------------------------------
     @abstractmethod
     def serialize(self, shape: Shape) -> str:

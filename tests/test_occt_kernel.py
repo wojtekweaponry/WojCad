@@ -1230,3 +1230,50 @@ def test_measure_report_on_occt(occt_kernel):
     assert rows["Mass"] == pytest.approx(rows["Volume"] * 2.7e-3) and rows["Size (X x Y x Z)"] == "40 x 30 x 10"
     from forgecad.core.measure_text import format_report
     assert "Center distance: 22.361 mm" in format_report(two)
+
+
+# --- joining split faces (Pliable samesurface.py) ----------------------------------------
+def _split_sphere_cavity():
+    """Two slabs, each with half a spherical cavity whose frame starts a quarter turn apart:
+    the kernel's own face merge leaves the two halves split."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    z, y = gp_Dir(0, 0, 1), gp_Dir(0, 1, 0)
+    lower = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, 0), gp_Pnt(10, 10, 4)).Shape(),
+                            BRepPrimAPI_MakeSphere(gp_Ax2(gp_Pnt(0, 0, 4), z), 3).Shape()).Shape()
+    upper = BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, 4), gp_Pnt(10, 10, 8)).Shape(),
+                            BRepPrimAPI_MakeSphere(gp_Ax2(gp_Pnt(0, 0, 4), z, y), 3).Shape()).Shape()
+    return Shape(BRepAlgoAPI_Fuse(lower, upper).Shape())
+
+
+def test_merge_faces_joins_a_split_sphere_on_occt(occt_kernel):
+    from OCP.TopAbs import TopAbs_FACE
+    shape = _split_sphere_cavity()
+    exact = 20 * 20 * 8 - 4 / 3 * math.pi * 27
+    merged, removed = occt_kernel.merge_faces(shape)
+    before = occt_kernel._count(shape.native, TopAbs_FACE)
+    # split sides and two sphere halves -> a box with one spherical cavity: 6 + 1 faces
+    assert occt_kernel._count(merged.native, TopAbs_FACE) == 7 and removed == before - 7 > 0
+    assert occt_kernel._volume(merged.native) == pytest.approx(exact, rel=1e-9)
+    assert occt_kernel.check(merged) == []
+    again, none = occt_kernel.merge_faces(merged)
+    assert none == 0 and again is merged
+
+
+def test_import_joins_split_faces_and_clean_up_command_on_occt(occt_kernel, tmp_path):
+    from OCP.TopAbs import TopAbs_FACE
+    from forgecad.commands.modeling import CreateMergeFaces, ImportFile
+    path = str(tmp_path / "split.step")
+    occt_kernel.export_step(_split_sphere_cavity(), path, "mm")
+    s = Session(occt_kernel)
+    joined = s.execute(ImportFile(path))
+    assert "Joined split faces" in joined["report"]
+    assert occt_kernel._count(s.document.find(joined["feature_id"]).result.native, TopAbs_FACE) == 7
+    raw = s.execute(ImportFile(path, merge=False))["feature_id"]
+    assert occt_kernel._count(s.document.find(raw).result.native, TopAbs_FACE) > 7
+    fid = s.execute(CreateMergeFaces(raw))["feature_id"]
+    feature = s.document.find(fid)
+    assert feature.status == FeatureStatus.OK and occt_kernel._count(feature.result.native, TopAbs_FACE) == 7
+    with pytest.raises(CommandError, match="No split faces"):
+        s.execute(CreateMergeFaces(fid))

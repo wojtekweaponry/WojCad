@@ -508,3 +508,32 @@ def test_measure_selection_and_body(app, fake_kernel, monkeypatch):
     assert said[-1] == "Measure - Together: Distance: 10 mm"
     win.session.document.dirty = False
     win.close()
+
+
+def test_clean_up_faces_action(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import CreateMergeFaces
+    from forgecad.core.errors import CommandError
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    sid = s.execute(CreateSketch(plane="XY"))["feature_id"]
+    s.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    box = s.document.find(s.execute(CreateExtrude(sid, 10.0))["feature_id"]).result
+    brep = fake_kernel.serialize(Shape({**box.native, "faces": 14, "split_faces": 7}))
+    from forgecad.features.base import create_feature
+    feature = create_feature("imported_body", s.document.new_feature_id(), "Import", {"brep": brep, "source": "x.step"})
+    s.document.add_feature(feature)
+    from forgecad.features.engine import recompute
+    recompute(s.document, fake_kernel)
+    monkeypatch.setattr("forgecad.ui.main_window.QInputDialog.getItem", lambda *a, **k: ("Import", True))
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.merge_faces()
+    assert said[-1] == "Joined split faces: 7 fewer."
+    clean = [b for b in s.document.bodies() if b.type_name == "merge_faces"][0]
+    assert clean.type_name == "merge_faces" and clean.result.native["faces"] == 7
+    with pytest.raises(CommandError):
+        s.execute(CreateMergeFaces(clean.id))
+    s.document.dirty = False
+    win.close()

@@ -296,12 +296,15 @@ class MainWindow(QMainWindow):
         self.act_circular = a("Circular P&attern...", lambda: self.pattern("circular"))
         self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
         self.act_move_body = a("M&ove / Rotate Body...", self.move_body)
-        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
+        self.act_merge_faces = a("Clean &Up Faces...", self.merge_faces)
+        self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
+        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut, self.act_helical])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
-        model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_move_body])
+        model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_move_body,
+                               self.act_merge_faces])
         model_menu.addSeparator()
         model_menu.addAction(self.act_boolean)
         model_menu.addSeparator()
@@ -1304,6 +1307,22 @@ class MainWindow(QMainWindow):
             return
         from forgecad.commands.modeling import CreateMoveBody
         self._after_create(self._run(lambda: self.session.execute(CreateMoveBody(target, *values, axis, angle))))
+
+    def merge_faces(self) -> None:
+        bodies = self.session.document.bodies()
+        if not bodies:
+            return
+        names = [f.name for f in bodies]
+        choice, ok = QInputDialog.getItem(self, "Clean up faces", "Body:", names, len(names) - 1, False)
+        if not ok:
+            return
+        from forgecad.commands.modeling import CreateMergeFaces
+        result = self._run(lambda: self.session.execute(CreateMergeFaces(bodies[names.index(choice)].id)))
+        self._after_create(result)
+        if result:
+            feature = self.session.document.find(result["feature_id"])
+            if feature is not None and getattr(feature, "removed", 0):
+                self._say(f"Joined split faces: {feature.removed} fewer.")
 
     def toggle_construction(self) -> None:
         feature = self.session.document.find(self._active_sketch)
