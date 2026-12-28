@@ -446,6 +446,12 @@ class GeometryKernel(ABC):
         (mm), and turn closed shells into solids. May return the shape unchanged."""
 
     @abstractmethod
+    def mesh_to_features(self, shape: Shape, tolerance: float = 0.01) -> tuple[Shape, list[str], list[str]]:
+        """Rebuild the facet strips of a mesh-made solid (STL) as true cylindrical holes,
+        bosses and rounds. Returns (shape, rebuilt, left as facets); each rebuild keeps
+        the solid valid and its volume within the faceting error."""
+
+    @abstractmethod
     def merge_faces(self, shape: Shape) -> tuple[Shape, int]:
         """Join faces that lie on one surface but are split (typical of imported STEP and of
         parts fused from pieces). Returns the new shape and how many faces went away; the

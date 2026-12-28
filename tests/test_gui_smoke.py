@@ -605,3 +605,25 @@ def test_live_rules_menu_feeds_push_pull(app, fake_kernel, monkeypatch):
     assert "rules" not in pp.params_to_dict()
     s.document.dirty = False
     win.close()
+
+
+def test_rebuild_from_mesh_action(app, fake_kernel, monkeypatch):
+    from forgecad.features.base import create_feature
+    from forgecad.features.engine import recompute
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    box = s.document.find(s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})["feature_id"])
+    brep = fake_kernel.serialize(Shape({**box.result.native, "mesh_features": 3}))
+    s.document.add_feature(create_feature("imported_body", s.document.new_feature_id(), "Import",
+                                          {"brep": brep, "source": "part.stl"}))
+    recompute(s.document, fake_kernel)
+    monkeypatch.setattr("forgecad.ui.main_window.QInputDialog.getItem", lambda *a, **k: ("Import", True))
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.mesh_to_features()
+    assert said[-1] == "Rebuilt: 3 x round R1."
+    s.document.dirty = False
+    win.close()

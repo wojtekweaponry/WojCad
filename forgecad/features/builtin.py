@@ -630,6 +630,51 @@ class PlaneCutFeature(Feature):
 
 
 @register_feature
+class MeshToFeaturesFeature(Feature):
+    """Rebuild facet strips of a mesh-made body (STL) as true holes, bosses and rounds."""
+
+    type_name = "mesh_to_features"
+    display_type = "Mesh to features"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.tolerance = 0.01
+        self.rebuilt: list[str] = []
+        self.skipped: list[str] = []
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("tolerance", "Fitting tolerance (mm)", "length", 1e-6, 10.0)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        target = merged.get("target")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("Choose the body to rebuild.")
+        tolerance = require_number(merged, "tolerance")
+        if not 0 < tolerance <= 10:
+            raise FeatureError("The fitting tolerance must be between 0 and 10 mm.")
+        self.target, self.tolerance = target, tolerance
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "tolerance": self.tolerance}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.rebuilt, self.skipped = ctx.kernel.mesh_to_features(_body(ctx, self.target).result,
+                                                                        self.tolerance)
+        if not self.rebuilt:
+            raise FeatureError("No facet strips fit a cylinder within the tolerance; nothing was rebuilt.")
+        return shape
+
+
+@register_feature
 class MergeFacesFeature(Feature):
     """Join faces of a body that lie on one surface but are split (imported STEP, fused
     pieces). Fails when nothing could be joined, so the tree never holds a no-op."""

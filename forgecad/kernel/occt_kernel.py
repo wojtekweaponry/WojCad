@@ -1333,6 +1333,15 @@ class OcctKernel(GeometryKernel):
         if writer.Write(path) != IFSelect_RetDone:
             raise KernelError(f"OCCT could not write the STEP file '{path}'.")
 
+    def mesh_to_features(self, shape: Shape, tolerance: float = 0.01) -> tuple[Shape, list[str], list[str]]:
+        from forgecad.kernel import occt_meshfeat as mf
+        if not tolerance > 0:
+            raise KernelError("The fitting tolerance must be greater than zero.")
+        result, done, skipped = mf.recognise(shape.native, tolerance)
+        if done and not BRepCheck_Analyzer(result).IsValid():
+            raise KernelError("Rebuilding features from the mesh gave an invalid shape.")
+        return (Shape(result) if done else shape), done, skipped
+
     def merge_faces(self, shape: Shape) -> tuple[Shape, int]:
         from forgecad.kernel import occt_samesurface as ss
         native = shape.native

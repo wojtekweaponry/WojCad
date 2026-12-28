@@ -729,6 +729,28 @@ class CreatePlaneCut(Command):
 
 @register_command
 @dataclass
+class CreateMeshToFeatures(Command):
+    """Rebuild the facet strips of a mesh-made body (STL) as true holes, bosses and rounds."""
+
+    name = "mesh_to_features"
+    label = "Mesh to features"
+    target: str = ""
+    tolerance: float = 0.01
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("mesh_to_features", document.new_feature_id(),
+                                 document.unique_name("Mesh to features"),
+                                 {"target": self.target, "tolerance": self.tolerance})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateMergeFaces(Command):
     """Join faces of a body that lie on one surface but are split (imported or fused parts)."""
 

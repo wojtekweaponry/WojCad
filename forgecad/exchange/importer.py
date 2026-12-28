@@ -108,6 +108,17 @@ def import_geometry(kernel: GeometryKernel, path: str, heal: str = "auto",
         except KernelError as exc:
             report.notes.append(f"The repair pass failed ({exc}).")
 
+    if merge and fmt == "stl" and report.final.valid and report.final.solids > 0:
+        try:
+            rebuilt, done, skipped = kernel.mesh_to_features(shape)
+            if done:
+                shape = rebuilt
+                report.notes.append("Rebuilt from the mesh as true geometry: " + _tally(done) + ".")
+            if skipped:
+                report.notes.append("Left as facets (no clean fit): " + _tally(skipped) + ".")
+        except KernelError as exc:
+            report.notes.append(f"Holes and rounds were left as facets ({exc}).")
+
     if merge and fmt != "stl" and report.final.valid and report.final.solids > 0:
         try:
             joined, removed = kernel.merge_faces(shape)
@@ -131,3 +142,11 @@ def import_geometry(kernel: GeometryKernel, path: str, heal: str = "auto",
         report.notes.append(f"Largest geometric tolerance is {final.max_tolerance:.3g} mm, above "
                             f"{tolerance:g} mm; check fits and small features carefully.")
     return shape, report
+
+
+def _tally(items: list[str]) -> str:
+    """"hole R3.3", "hole R3.3", "round R5" -> "2 x hole R3.3, round R5"."""
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item] = counts.get(item, 0) + 1
+    return ", ".join(f"{n} x {k}" if n > 1 else k for k, n in counts.items())

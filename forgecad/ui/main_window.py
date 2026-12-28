@@ -306,16 +306,19 @@ class MainWindow(QMainWindow):
         self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
         self.act_move_body = a("M&ove / Rotate Body...", self.move_body)
         self.act_merge_faces = a("Clean &Up Faces...", self.merge_faces)
+        self.act_mesh_features = a("Rebuild Holes and Rounds from &Mesh...", self.mesh_to_features)
+        self.act_mesh_features.setStatusTip("Turn the facet strips of an STL body back into true holes, bosses and rounds")
         self.act_scale_body = a("Sc&ale Body...", self.scale_body)
         self.act_plane_cut = a("Cut With &Plane...", self.plane_cut)
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
-        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut]
+        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut, self.act_mesh_features]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut, self.act_helical])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_move_body,
-                               self.act_scale_body, self.act_plane_cut, self.act_merge_faces])
+                               self.act_scale_body, self.act_plane_cut, self.act_merge_faces,
+                               self.act_mesh_features])
         model_menu.addSeparator()
         model_menu.addAction(self.act_boolean)
         model_menu.addSeparator()
@@ -1364,6 +1367,21 @@ class MainWindow(QMainWindow):
         from forgecad.commands.modeling import CreatePlaneCut
         self._after_create(self._run(lambda: self.session.execute(
             CreatePlaneCut(target, plane, offset, keep.split()[0]))))
+
+    def mesh_to_features(self) -> None:
+        target = self._pick_body("Rebuild holes and rounds from mesh")
+        if target is None:
+            return
+        from forgecad.commands.modeling import CreateMeshToFeatures
+        result = self._run(lambda: self.session.execute(CreateMeshToFeatures(target)))
+        self._after_create(result)
+        if result:
+            feature = self.session.document.find(result["feature_id"])
+            if feature is not None and getattr(feature, "rebuilt", None):
+                from forgecad.exchange.importer import _tally
+                self._say("Rebuilt: " + _tally(feature.rebuilt) + ".")
+                if feature.skipped:
+                    self._say("Left as facets: " + _tally(feature.skipped) + ".")
 
     def merge_faces(self) -> None:
         bodies = self.session.document.bodies()

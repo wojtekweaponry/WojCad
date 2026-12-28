@@ -10,6 +10,19 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Mesh to features: STL imports now come back with real holes, counterbores,
+  blind holes, bosses and rounds instead of strips of flat facets. Facet
+  strips are fitted to cylinders (diameters snapped to 0.001 mm when the file
+  allows it) and rebuilt; each rebuild must keep the solid valid, replace the
+  strip by one face without reshaping its neighbours, and change the volume
+  by no more than the faceting error. The import report lists what was
+  rebuilt and what was left as facets. Model > Rebuild Holes and Rounds from
+  Mesh does it for any body; `ImportFile(..., merge=False)` skips it.
+  On a test part exported to a coarse STL and read back, 86 facets became the
+  original 12 faces and the volume matched the CAD original to 1e-4 mm³; hole
+  recognition, Edit Hole and Resize Fillet work on the result.
+  Not yet: cones (countersinks, chamfered holes stay as facets), spheres, tori,
+  and very large meshes may hit the 3-minute limit.
 - Live rules (Selection > Live Rules): "Coplanar faces move together" (on
   by default) and "Equal holes / bosses change together". The rules are kept
   with each push/pull and applied to the body as it is whenever the edit

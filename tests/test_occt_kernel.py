@@ -1456,3 +1456,51 @@ def test_live_rule_equal_holes_on_occt(occt_kernel):
     single = _run(s, command="edit_hole", target=hid, face=wall, diameter=9.0)["feature_id"]
     assert _vol(s, occt_kernel, single) == pytest.approx(
         12000 - math.pi * 4.5 ** 2 * 10 - 2 * math.pi * 3.3 ** 2 * 10, rel=1e-7)
+
+
+# --- mesh to features ------------------------------------------------------------------------
+def _holes_and_rounds(s):
+    base, top = _plate_marks(s)
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, size="M6")["feature_id"]
+    return _run(s, command="create_fillet", target=hid, size=5.0, edges={"select": "parallel", "axis": "Z"})["feature_id"]
+
+
+def test_stl_import_rebuilds_holes_and_rounds_on_occt(occt_kernel, tmp_path):
+    from OCP.TopAbs import TopAbs_FACE
+    from forgecad.commands.modeling import ImportFile
+    from forgecad.exchange.stl import export_stl
+    s = Session(occt_kernel)
+    part = s.document.find(_holes_and_rounds(s)).result
+    exact = 12000 - 2 * math.pi * 3.3 ** 2 * 10 - 4 * (1 - math.pi / 4) * 25 * 10
+    assert export_stl(occt_kernel, [part], str(tmp_path / "part.stl"), "coarse").ok
+    t = Session(occt_kernel)
+    out = t.execute(ImportFile(str(tmp_path / "part.stl")))
+    body = t.document.find(out["feature_id"]).result
+    assert "2 x hole R3.3" in out["report"] and "4 x round R5" in out["report"]
+    assert occt_kernel._count(body.native, TopAbs_FACE) == 12          # as the CAD original
+    assert occt_kernel._volume(body.native) == pytest.approx(exact, abs=2e-3)
+    # the rebuilt geometry is ordinary geometry: hole recognition and fillet resizing work
+    found = t.find_feature(out["feature_id"], {"select": "cylinder", "radius": 3.3,
+                                               "within": [6.6, 6.6, -0.1, 13.4, 13.4, 10.1]})
+    assert found["summary"].startswith("Hole: Ø6.6 mm through")
+    rounds = _run(t, command="resize_round", target=out["feature_id"],
+                  face={"select": "cylinder", "radius": 5.0, "within": [-0.1, -0.1, -0.1, 5.1, 5.1, 10.1]}, size=3.0)
+    assert t.document.find(rounds["feature_id"]).status == FeatureStatus.OK
+    # without merging, the facets stay; the command rebuilds them later
+    raw = t.execute(ImportFile(str(tmp_path / "part.stl"), merge=False))["feature_id"]
+    assert occt_kernel._count(t.document.find(raw).result.native, TopAbs_FACE) > 50
+    fid = _run(t, command="mesh_to_features", target=raw)["feature_id"]
+    f = t.document.find(fid)
+    assert f.status == FeatureStatus.OK and sorted(f.rebuilt) == ["hole R3.3"] * 2 + ["round R5"] * 4
+
+
+def test_mesh_to_features_leaves_what_it_cannot_fit_on_occt(occt_kernel, tmp_path):
+    from forgecad.exchange.stl import export_stl
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((20, 15),))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="countersink", size="M6")["feature_id"]
+    assert export_stl(occt_kernel, [s.document.find(hid).result], str(tmp_path / "cs.stl"), "coarse").ok
+    mesh = occt_kernel.import_stl(str(tmp_path / "cs.stl"))
+    shape, done, skipped = occt_kernel.mesh_to_features(mesh)
+    # a countersink's cone is not recognised yet: the hole under it must not be forced
+    assert done == [] and skipped == ["hole R3.3"] and shape is mesh

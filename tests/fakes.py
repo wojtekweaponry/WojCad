@@ -481,6 +481,14 @@ class FakeKernel(GeometryKernel):
     def equal_holes(self, shape, face):
         return [face, {**face, "copy": 1}]
 
+    def mesh_to_features(self, shape, tolerance=0.01):
+        """Shapes marked with "mesh_features": n get n rounds back."""
+        n = dict(shape.native)
+        count = int(n.pop("mesh_features", 0) or 0)
+        if not count:
+            return shape, [], []
+        return Shape(n), ["round R1"] * count, []
+
     def merge_faces(self, shape):
         """Shapes marked with "split_faces" lose that many faces."""
         n = dict(shape.native)
