@@ -114,7 +114,7 @@ class MainWindow(QMainWindow):
         self.props.paramsEdited.connect(
             lambda fid, params: self._run(lambda: self.session.execute(SetFeatureParams(fid, params))))
         self.canvas.rectangleDrawn.connect(self._on_rectangle_drawn)
-        self.canvas.lineDrawn.connect(lambda *a: self._sketch_cmd(AddLine, *a))
+        self.canvas.lineDrawn.connect(lambda *a: self._sketch_cmd(AddLine, *a, self.act_auto_constrain.isChecked()))
         self.canvas.arcDrawn.connect(lambda *a: self._sketch_cmd(AddArc, *a))
         self.canvas.polygonDrawn.connect(
             lambda cx, cy, vx, vy: self._sketch_cmd(AddPolygon, cx, cy, vx, vy, self.canvas.polygon_sides))
@@ -210,6 +210,9 @@ class MainWindow(QMainWindow):
         self.act_export_sketch_dxf = a("E&xport Sketch as DXF...", self.export_sketch_dxf)
         self.act_sketch_offset = a("&Offset Loops...", self.offset_sketch)
         self.act_project = a("&Project Picked Faces / Edges", self.project_into_sketch, "Shift+P")
+        self.act_sketch_mirror = a("&Mirror Selection (across the selected construction line)", self.mirror_sketch)
+        self.act_auto_constrain = a("&Auto-Constrain While Drawing", lambda: None, None, True)
+        self.act_auto_constrain.setChecked(True)
         self.act_construction_project = a("Project as Construction Geometry", lambda: None, None, True)
         self.act_sketch_gcode = a("Export Sketch as Cutting &G-code...", lambda: self.export_gcode("sketch"))
         tools = QActionGroup(self)
@@ -221,6 +224,7 @@ class MainWindow(QMainWindow):
             tools.addAction(act)
         self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,
                                 self.act_fillet_corner, self.act_project, self.act_construction_project,
+                                self.act_sketch_mirror, self.act_auto_constrain,
                                 self.act_construction, self.act_import_dxf, self.act_export_sketch_dxf,
                                 self.act_sketch_gcode, self.act_sketch_offset,
                                 self.act_finish]
@@ -642,9 +646,9 @@ class MainWindow(QMainWindow):
         if c is None or not c.is_dimension:
             return
         unit = "degrees" if c.type == "angle" else "mm"
-        value, ok = QInputDialog.getDouble(self, "Dimension", f"{c.label().split(' ')[0]} ({unit}):",
-                                           abs(c.value) if c.type != "angle" else c.value, -1e6, 1e6, 4)
-        if ok:
+        value = self._value("Dimension", f"{c.label().split(' ')[0]} ({unit}):",
+                            abs(c.value) if c.type != "angle" else c.value)
+        if value is not None:
             self._sketch_cmd(SetConstraintValue, constraint_id, value)
 
     def constrain(self, kind: str) -> None:
@@ -676,9 +680,8 @@ class MainWindow(QMainWindow):
                 current = measure(sk, ctype, tuple(refs))
                 unit = "degrees" if ctype == "angle" else "mm"
                 shown = current if ctype == "angle" else abs(current)
-                value, ok = QInputDialog.getDouble(self, "Dimension", f"{ctype.replace('_', ' ').capitalize()} ({unit}):",
-                                                   shown, -1e6, 1e6, 4)
-                if not ok:
+                value = self._value("Dimension", f"{ctype.replace('_', ' ').capitalize()} ({unit}):", shown)
+                if value is None:
                     return
             if self._run(lambda: self.session.execute(AddConstraint(self._active_sketch, ctype, list(refs), value))) is None:
                 return
@@ -740,8 +743,8 @@ class MainWindow(QMainWindow):
         if len(points) != 1:
             self._say("Select one corner point where two lines meet, then choose Fillet Corner.")
             return
-        radius, ok = QInputDialog.getDouble(self, "Fillet corner", "Radius (mm):", 2.0, 0.0001, 1e6, 4)
-        if ok:
+        radius = self._value("Fillet corner", "Radius (mm):", 2.0, 0.0001)
+        if radius is not None:
             self._sketch_cmd(FilletCorner, points[0], radius)
 
     def _choose_polygon(self) -> None:
@@ -765,9 +768,8 @@ class MainWindow(QMainWindow):
         feature = self.session.document.find(self._active_sketch)
         if feature is None or circle_id not in feature.sketch.circles:
             return
-        diameter, ok = QInputDialog.getDouble(self, "Circle", "Diameter (mm):",
-                                              2 * feature.sketch.circles[circle_id].radius, 0.0001, 1e6, 4)
-        if ok:
+        diameter = self._value("Circle", "Diameter (mm):", 2 * feature.sketch.circles[circle_id].radius, 0.0001)
+        if diameter is not None:
             self._sketch_cmd(SetCircleRadius, circle_id, diameter / 2)
 
     def _on_rectangle_drawn(self, x1: float, y1: float, x2: float, y2: float) -> None:
@@ -985,8 +987,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Selected: " + "; ".join(names) + extra, 15000)
 
     def _value(self, title: str, label: str, value: float, low: float = -1e6) -> float | None:
-        number, ok = QInputDialog.getDouble(self, title, label, value, low, 1e6, 4)
-        return number if ok else None
+        """Ask for a length (units like 1.5in or 3/8\" can be typed)."""
+        from forgecad.ui.widgets import ask_length
+        return ask_length(self, title, label, value, low)
 
     def _pick_sketch(self, title: str, prompt: str, exclude: tuple = ()) -> str | None:
         sketches = [f for f in self.session.document.features if isinstance(f, SketchFeature) and f.id not in exclude]
@@ -1332,6 +1335,22 @@ class MainWindow(QMainWindow):
         if result:
             self._enter_sketch(result["feature_id"])
             self.canvas.set_tool("rectangle")
+
+    def mirror_sketch(self) -> None:
+        feature = self.session.document.find(self._active_sketch) if self._active_sketch else None
+        if feature is None:
+            return
+        sk = feature.sketch
+        sel = self.canvas.selected_ids()
+        axes = [i for i in sel if i in sk.lines and i in sk.construction]
+        items = [i for i in sel if i not in axes and (i in sk.lines or i in sk.arcs or i in sk.circles)]
+        if len(axes) != 1 or not items:
+            self._say("Select the entities to mirror and one construction line to mirror them across.")
+            return
+        from forgecad.commands.modeling import MirrorSketch
+        result = self._run(lambda: self.session.execute(MirrorSketch(self._active_sketch, items, axes[0])))
+        if result:
+            self._say(f"Mirrored {len(result['entity_ids'])} entit{'y' if len(result['entity_ids']) == 1 else 'ies'}.")
 
     def project_into_sketch(self) -> None:
         """Bring the faces' outlines and edges picked in the 3D view into the open sketch."""

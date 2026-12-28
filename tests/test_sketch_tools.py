@@ -301,3 +301,59 @@ def test_new_tools_as_commands(fake_kernel):
     assert len(sk().lines[v].__dict__) and sk().points[sk().lines[v].p2].y == pytest.approx(5.0)
     with pytest.raises(CommandError):
         s.execute_dict({"command": "sketch_extend", "sketch_id": sid, "line_id": "nope"})
+
+
+def test_inferred_constraints_while_drawing():
+    sk = Sketch()
+    a = sk.add_line(0, 0, 40, 1, auto_constrain=True)          # 1.4 degrees off: made horizontal
+    pa, pb = sk.points[sk.lines[a].p1], sk.points[sk.lines[a].p2]
+    assert pa.y == pytest.approx(pb.y) and [c.type for c in sk.constraints.values()] == ["horizontal"]
+    b = sk.add_line(pb.x, pb.y, pb.x + 0.5, pb.y + 30, auto_constrain=True)   # nearly vertical
+    assert sk.points[sk.lines[b].p2].x == pytest.approx(sk.points[sk.lines[b].p1].x)
+    c = sk.add_line(sk.points[sk.lines[b].p2].x, sk.points[sk.lines[b].p2].y, 10, 10, auto_constrain=True)
+    kinds = [k.type for k in sk.constraints.values()]
+    assert kinds == ["horizontal", "vertical"]                  # a free slant: nothing implied
+    # square to a joined slanted line
+    sk2 = Sketch()
+    s1 = sk2.add_line(0, 0, 30, 20, auto_constrain=True)
+    s2 = sk2.add_line(30, 20, 30 - 20 * 0.99, 20 + 30, auto_constrain=True)
+    assert [k.type for k in sk2.constraints.values()] == ["perpendicular"]
+    a1, b1 = sk2.points[sk2.lines[s1].p1], sk2.points[sk2.lines[s1].p2]
+    p, q = sk2.points[sk2.lines[s2].p1], sk2.points[sk2.lines[s2].p2]
+    assert (b1.x - a1.x) * (q.x - p.x) + (b1.y - a1.y) * (q.y - p.y) == pytest.approx(0.0, abs=1e-6)
+    # an end landing on another line stays on it
+    sk3 = Sketch()
+    sk3.add_line(0, 0, 0, 40)
+    t = sk3.add_line(20, 13, 0, 13.0, auto_constrain=True)
+    assert sorted(k.type for k in sk3.constraints.values()) == ["horizontal", "point_on_line"]
+    del c, s1, t
+
+
+def test_mirror_half_profile_closes():
+    sk = Sketch()
+    axis = sk.add_line(0, -5, 0, 50)
+    sk.construction.add(axis)
+    sk.add_line(0, 0, 20, 0)
+    sk.add_line(20, 0, 20, 30)
+    sk.add_tangent_arc(list(sk.lines)[-1], 10, 40)
+    sk.add_line(10, 40, 0, 40)
+    half = [i for i in list(sk.lines) + list(sk.arcs) if i != axis]
+    new = sk.mirror(half, axis)
+    assert len(new) == 4
+    region, = extract_regions(sk)
+    assert region.area == pytest.approx(2 * (20 * 30 + math.pi * 100 / 4 + 10 * 10), rel=1e-9)
+    with pytest.raises(ProfileError):
+        sk.mirror(half, "c1")
+
+
+def test_length_entry_with_units():
+    from forgecad.core.expressions import ExpressionError, parse_length
+    assert parse_length("3/8in") == pytest.approx(9.525)
+    assert parse_length('3/8"') == pytest.approx(9.525)
+    assert parse_length("1 1/2 in") == pytest.approx(38.1)
+    assert parse_length("10 + 2in") == pytest.approx(60.8)
+    assert parse_length("2cm") == pytest.approx(20.0)
+    assert parse_length("w / 2", {"w": 40}) == pytest.approx(20.0)
+    for bad in ("", "1 1/0 in", "abc"):
+        with pytest.raises(ExpressionError):
+            parse_length(bad)

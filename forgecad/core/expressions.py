@@ -152,3 +152,30 @@ def evaluate_all(variables: Mapping[str, str]) -> dict[str, float]:
     for name in variables:
         visit(name, [])
     return values
+
+
+_TRAILING_UNIT = re.compile(r'^(?P<body>.*?)\s*(?P<unit>mm|cm|m|in|inch|inches|"|deg|°)\s*$', re.IGNORECASE)
+_TRAILING_FACTOR = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "inch": 25.4, "inches": 25.4, '"': 25.4,
+                    "deg": 1.0, "°": 1.0}
+
+
+def parse_length(text: str, values: Mapping[str, float] | None = None) -> float:
+    """A typed length in mm. A unit at the end applies to the whole entry, so
+    ``3/8in``, ``3/8"`` and ``1 1/2 in`` mean 3/8 and 1.5 inches; units inside an
+    expression apply to their own number (``10 + 2in``). Variables may be used."""
+    text = text.strip()
+    if not text:
+        raise ExpressionError("Type a number, such as 12.5, 1/2in or 3/8\".")
+    m = _TRAILING_UNIT.match(text)
+    # a unit after a plain number or fraction (3/8in, 1 1/2") covers all of it; in a sum
+    # (10 + 2in) each unit covers its own number
+    if m and re.fullmatch(r"[\d.\s/]+", m.group("body").strip() or "x"):
+        body = m.group("body").strip()
+        mixed = re.fullmatch(r"(\d+)\s+(\d+)\s*/\s*(\d+)", body)        # 1 1/2
+        if mixed:
+            whole, num, den = (int(g) for g in mixed.groups())
+            if den == 0:
+                raise ExpressionError("Division by zero.")
+            return (whole + num / den) * _TRAILING_FACTOR[m.group("unit").lower()]
+        return evaluate(body, values or {}) * _TRAILING_FACTOR[m.group("unit").lower()]
+    return evaluate(re.sub(r'(\d)\s*"', r"\1in", text), values or {})

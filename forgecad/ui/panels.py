@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
+from forgecad.ui.widgets import LengthSpinBox
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -116,7 +117,7 @@ class PropertyEditor(QWidget):
         values = feature.params_to_dict()
         for spec in feature.param_specs():
             if spec.kind in ("length", "angle"):
-                editor = QDoubleSpinBox()
+                editor = LengthSpinBox()
                 editor.setDecimals(4)
                 editor.setRange(spec.minimum if spec.minimum is not None else -1e6,
                                 spec.maximum if spec.maximum is not None else 1e6)

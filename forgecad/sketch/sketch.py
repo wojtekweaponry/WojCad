@@ -118,12 +118,117 @@ class Sketch:
         if math.hypot(x1 - x2, y1 - y2) < MIN_SIZE:
             raise ProfileError("A line must have a length greater than zero.")
         lid = self.add_line_between(self.add_point(x1, y1, reuse=True), self.add_point(x2, y2, reuse=True))
-        if auto_constrain and (y1 == y2 or x1 == x2):
-            kind = "horizontal" if y1 == y2 else "vertical"
-            self._add_constraint_raw(kind, (lid,))
-            if cs.analyze(self).redundant:          # e.g. already fixed by other constraints
-                self.constraints.popitem()
+        if auto_constrain:
+            self.infer_constraints(lid)
         return lid
+
+    INFER_DEG = 3.0     # how close to horizontal, vertical, square or parallel counts
+
+    def infer_constraints(self, line_id: str) -> list[str]:
+        """What a drawn line evidently means (like Solid Edge's IntelliSketch): within
+        INFER_DEG of horizontal or vertical it becomes exactly that; otherwise square or
+        parallel to a line it joins; an end landing on another line or circle stays on it.
+        Constraints the sketch already implies are not added. Returns their kinds."""
+        ln = self.lines[line_id]
+        added: list[str] = []
+
+        def angle_of(lid):
+            l2 = self.lines[lid]
+            a, b = self.points[l2.p1], self.points[l2.p2]
+            return math.degrees(math.atan2(b.y - a.y, b.x - a.x))
+
+        def near(deg, target):
+            d = (deg - target) % 180.0
+            return min(d, 180.0 - d) <= self.INFER_DEG
+
+        def try_add(kind, refs):
+            try:
+                self.add_constraint(kind, refs)
+            except ProfileError:
+                return False          # redundant or conflicting: the sketch already says enough
+            added.append(kind)
+            return True
+
+        deg = angle_of(line_id)
+        if near(deg, 0.0):
+            try_add("horizontal", (line_id,))
+        elif near(deg, 90.0):
+            try_add("vertical", (line_id,))
+        else:
+            for other in [o for o, l2 in self.lines.items() if o != line_id
+                          and {l2.p1, l2.p2} & {ln.p1, ln.p2}]:
+                rel = angle_of(other) - deg
+                if near(rel, 90.0) and try_add("perpendicular", (line_id, other)):
+                    break
+                if near(rel, 0.0) and try_add("parallel", (line_id, other)):
+                    break
+        # an end that lies on another line or circle (not at its ends) stays there
+        for pid in (ln.p1, ln.p2):
+            p = self.points[pid]
+            if sum(1 for l2 in self.lines.values() if pid in (l2.p1, l2.p2)) > 1:
+                continue
+            for other, l2 in self.lines.items():
+                if other == line_id or pid in (l2.p1, l2.p2):
+                    continue
+                a, b = self.points[l2.p1], self.points[l2.p2]
+                t = _project_t((a.x, a.y), (b.x, b.y), (p.x, p.y))
+                foot = (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+                if 1e-6 < t < 1 - 1e-6 and math.dist(foot, (p.x, p.y)) < 1e-6:
+                    try_add("point_on_line", (pid, other))
+                    break
+            else:
+                for cid, c in list(self.circles.items()) + list(self.arcs.items()):
+                    centre = self.points[c.center]
+                    r = c.radius if cid in self.circles else math.dist(
+                        (centre.x, centre.y), (self.points[c.start].x, self.points[c.start].y))
+                    if pid not in (getattr(c, "start", None), getattr(c, "end", None)) and abs(
+                            math.dist((centre.x, centre.y), (p.x, p.y)) - r) < 1e-6:
+                        try_add("point_on_circle", (pid, cid))
+                        break
+        return added
+
+    def mirror(self, entity_ids, axis_id: str) -> list[str]:
+        """Mirrored copies of lines, arcs and circles across line `axis_id` (which can be
+        construction geometry). Points on the axis are shared, so a half profile
+        mirrored becomes one closed outline. Returns the new ids."""
+        if axis_id not in self.lines:
+            raise ProfileError("Mirror needs a line to mirror across.")
+        a, b = self.points[self.lines[axis_id].p1], self.points[self.lines[axis_id].p2]
+        dx, dy = b.x - a.x, b.y - a.y
+        length2 = dx * dx + dy * dy
+
+        def m(x, y):
+            t = ((x - a.x) * dx + (y - a.y) * dy) / length2
+            fx, fy = a.x + dx * t, a.y + dy * t
+            return 2 * fx - x, 2 * fy - y
+
+        snapshot = self.to_dict()
+        out: list[str] = []
+        try:
+            for eid in entity_ids:
+                if eid == axis_id:
+                    continue
+                if eid in self.lines:
+                    ln = self.lines[eid]
+                    p, q = self.points[ln.p1], self.points[ln.p2]
+                    out.append(self.add_line(*m(p.x, p.y), *m(q.x, q.y)))
+                elif eid in self.circles:
+                    c = self.circles[eid]
+                    centre = self.points[c.center]
+                    out.append(self.add_circle(*m(centre.x, centre.y), c.radius))
+                elif eid in self.arcs:
+                    arc = self.arcs[eid]
+                    c, s, e = (self.points[i] for i in (arc.center, arc.start, arc.end))
+                    # a mirror turns counter-clockwise into clockwise: swap the ends
+                    mc = m(c.x, c.y)
+                    out.append(self._arc_exact(mc[0], mc[1], m(e.x, e.y), m(s.x, s.y)))
+                else:
+                    raise ProfileError(f"'{eid}' is not a line, arc or circle of this sketch.")
+            self._check_geometry()
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+        return out
 
     def add_rectangle(self, x1: float, y1: float, x2: float, y2: float) -> list[str]:
         """Axis-aligned rectangle from two opposite corners. Returns the 4 line ids."""

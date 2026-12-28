@@ -28,6 +28,17 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def no_unexpected_dialogs(monkeypatch):
+    """A modal dialog no test answered would wait forever offscreen: fail instead.
+    Tests that drive a dialog patch its exec (or the helper that opens it) themselves."""
+    from PySide6.QtWidgets import QDialog
+
+    def refuse(self, *args, **kwargs):
+        raise AssertionError(f"Unexpected dialog opened: {type(self).__name__} '{self.windowTitle()}'")
+    monkeypatch.setattr(QDialog, "exec", refuse)
+
+
 def test_milestone_workflow_through_the_window(app, fake_kernel, tmp_path):
     from forgecad.commands.modeling import CreateExtrude, CreateSketch
 
@@ -135,11 +146,11 @@ def test_constraints_through_the_window(app, fake_kernel, monkeypatch):
     sk = win.session.document.find(sid).sketch
     win.canvas._selected = {sk.lines[ids[0]].p1}
     win.constrain("origin")
-    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (20.0, True))
+    monkeypatch.setattr("forgecad.ui.widgets.ask_length", lambda *a, **k: 20.0)
     win.canvas._selected = {ids[0]}
     win.constrain("dimension")
     win.canvas._selected = {ids[1]}
-    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (8.0, True))
+    monkeypatch.setattr("forgecad.ui.widgets.ask_length", lambda *a, **k: 8.0)
     win.constrain("dimension")
     sk = win.session.document.find(sid).sketch
     assert sk.analysis().state == "full"
@@ -227,7 +238,7 @@ def test_picked_faces_drive_direct_edits(app, fake_kernel, monkeypatch):
     base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
     top = {"select": "plane", "normal": "Z", "value": 10.0, "within": [0, 0, 10, 40, 30, 10]}
     monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", dict(top)))
-    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (5.0, True))
+    monkeypatch.setattr("forgecad.ui.widgets.ask_length", lambda *a, **k: 5.0)
     win._on_pick([(base, Shape(None))])
     assert "flat face, Z = 10" in win.statusBar().currentMessage()
     win.pushpull_selection()
@@ -256,7 +267,7 @@ def test_slot_tool_and_fillet_corner_in_window(app, fake_kernel, monkeypatch):
     sk = win.session.document.find(sid).sketch
     assert len(sk.arcs) == 2
     win.canvas._selected = {sk.lines[ids[0]].p1}
-    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (3.0, True))
+    monkeypatch.setattr("forgecad.ui.widgets.ask_length", lambda *a, **k: 3.0)
     win.fillet_corner()
     assert len(win.session.document.find(sid).sketch.arcs) == 3
     win.session.document.dirty = False
@@ -706,5 +717,39 @@ def test_project_picked_into_open_sketch(app, fake_kernel, monkeypatch):
     win.project_into_sketch()
     sk = win.session.document.find(other).sketch
     assert said[-1] == "Projected 4 curve(s) into the sketch." and len(sk.construction) == 4
+    win.session.document.dirty = False
+    win.close()
+
+
+def test_length_boxes_take_units_and_mirror_action(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddLine, CreateSketch
+    from forgecad.ui.widgets import LengthSpinBox
+    box = LengthSpinBox()
+    box.setDecimals(4)
+    box.setRange(-1e6, 1e6)
+    box.setSuffix(" mm")
+    box.lineEdit().setText('3/8"')
+    box.interpretText()
+    assert box.value() == pytest.approx(9.525)
+    box.lineEdit().setText("10 + 2in")
+    box.interpretText()
+    assert box.value() == pytest.approx(60.8)
+    box.lineEdit().setText("nonsense")
+    box.interpretText()
+    assert box.value() == pytest.approx(60.8)                 # a bad entry keeps the last value
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win._enter_sketch(sid)
+    axis = win.session.execute(AddLine(sid, 0.0, -5.0, 0.0, 50.0))["entity_ids"][0]
+    win.session.document.find(sid).sketch.construction.add(axis)
+    half = win.session.execute(AddLine(sid, 0.0, 0.0, 20.0, 10.0))["entity_ids"][0]
+    win.canvas._selected = {axis, half}
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.mirror_sketch()
+    assert said[-1] == "Mirrored 1 entity." and len(win.session.document.find(sid).sketch.lines) == 3
+    # drawing with auto-constrain on gives a nearly horizontal line its constraint
+    win.canvas.lineDrawn.emit(0.0, 30.0, 40.0, 30.5)
+    assert any(c.type == "horizontal" for c in win.session.document.find(sid).sketch.constraints.values())
     win.session.document.dirty = False
     win.close()

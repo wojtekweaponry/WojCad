@@ -3,6 +3,7 @@
 """Small numeric-entry dialogs. They only collect values; commands validate them."""
 from __future__ import annotations
 
+from forgecad.ui.widgets import LengthSpinBox
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFormLayout)
 
@@ -14,7 +15,7 @@ class _FormDialog(QDialog):
         self._form = QFormLayout(self)
 
     def _spin(self, label: str, value: float, minimum: float = -1e6) -> QDoubleSpinBox:
-        spin = QDoubleSpinBox()
+        spin = LengthSpinBox()
         spin.setDecimals(4)
         spin.setRange(minimum, 1e6)
         spin.setValue(value)

@@ -10,6 +10,17 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Sketching: lines drawn within 3 degrees of horizontal or vertical become
+  exactly that; slanted lines become square or parallel to a line they join;
+  an end landing on a line or circle stays on it (Sketch > Auto-Constrain
+  While Drawing, on by default; constraints the sketch already implies are
+  skipped). Sketch > Mirror Selection copies lines, arcs and circles across a
+  selected construction line (`sketch_mirror`); a half profile mirrored
+  closes into one outline.
+- Every number box and prompt takes units and sums: `1.5in`, `3/8"`,
+  `1 1/2 in`, `2cm`, `10 + 2in`, or variables; plain numbers are mm.
+- GUI tests now fail instead of hanging when a dialog opens that the test did
+  not expect.
 - Two more live rules (Selection > Live Rules): "Concentric faces move
   together" (on by default; for Stretch: holes and bosses on the axis of a
   moved round face go with it) and "Symmetric faces follow" (for push/pull

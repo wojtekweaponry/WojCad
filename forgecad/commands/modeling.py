@@ -227,6 +227,26 @@ class AddTangentArc(Command):
 
 @register_command
 @dataclass
+class MirrorSketch(Command):
+    """Mirrored copies of sketch entities across a line (often a construction line)."""
+
+    name = "sketch_mirror"
+    label = "Mirror in sketch"
+    sketch_id: str = ""
+    entity_ids: list = field(default_factory=list)
+    axis_id: str = ""
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        if not self.entity_ids:
+            raise CommandError("Choose the sketch entities to mirror.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": _sketch(document, self.sketch_id).sketch.mirror(self.entity_ids, self.axis_id)}
+
+
+@register_command
+@dataclass
 class TrimSketch(Command):
     """Cut away the piece of a line, arc or circle around (x, y) between its crossings."""
 
