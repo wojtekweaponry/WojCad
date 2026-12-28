@@ -227,6 +227,7 @@ class MainWindow(QMainWindow):
         self.act_sel_info = a("Hole / Boss &Info", self.feature_info_selection, "I")
         self.act_sel_edit_hole = a("&Edit Hole...", self.edit_hole_selection, "Ctrl+H")
         self.act_sel_edit_cut = a("Edit &Pocket / Slot...", self.edit_cut_selection, "Ctrl+K")
+        self.act_sel_thread = a("&Thread Hole...", self.thread_hole_selection)
         self.act_sel_resize_round = a("Resize &Fillet / Chamfer...", self.resize_round_selection, "Ctrl+R")
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
@@ -248,7 +249,7 @@ class MainWindow(QMainWindow):
         select_menu.addAction(self.act_related)
         select_menu.addSeparator()
         select_menu.addAction(self.act_sel_related)
-        select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_edit_cut,
+        select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_edit_cut,
                                 self.act_sel_resize_round,
                                 self.act_sel_remove_feature])
         select_menu.addSeparator()
@@ -283,6 +284,7 @@ class MainWindow(QMainWindow):
         self.act_extrude = a("&Extrude...", self.extrude, "E")
         self.act_cut = a("&Cut (Pocket)...", lambda: self.extrude(operation="cut"), "Shift+E")
         self.act_revolve = a("&Revolve...", self.revolve, "Shift+R")
+        self.act_helical = a("&Helical Sweep (spring, coil)...", self.helical_sweep)
         self.act_revolved_cut = a("Revolved C&ut...", lambda: self.revolve(operation="cut"))
         self.act_boolean = a("&Boolean...", self.boolean)
         self.act_hole = a("&Hole...", self.hole)
@@ -295,7 +297,7 @@ class MainWindow(QMainWindow):
         self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
         self.act_move_body = a("M&ove / Rotate Body...", self.move_body)
         self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror]
-        model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut])
+        model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut, self.act_helical])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
@@ -475,12 +477,13 @@ class MainWindow(QMainWindow):
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
                     self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch,
                     self.act_sel_resize_round, self.act_sel_edit_cut, self.act_sel_related,
-                    self.act_sel_symmetric):
+                    self.act_sel_symmetric, self.act_sel_thread):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
         self.act_extrude.setEnabled(has_sketch)
         self.act_revolve.setEnabled(has_sketch)
+        self.act_helical.setEnabled(has_sketch)
         self.act_cut.setEnabled(has_sketch and has_body)
         self.act_revolved_cut.setEnabled(has_sketch and has_body)
         self.act_boolean.setEnabled(len(doc.bodies()) >= 2)
@@ -802,6 +805,50 @@ class MainWindow(QMainWindow):
         self._active_sketch = ""
         self._after_create(self._run(lambda: self.session.execute(
             CreateRevolve(target.id, axis, angle, reverse, op, body))))
+
+    def helical_sweep(self) -> None:
+        target = self._target_sketch("")
+        if target is None:
+            QMessageBox.information(self, APP_NAME, "Draw the profile in a sketch first (in a plane through the axis).")
+            return
+        from forgecad.ui.dialogs import HelicalSweepDialog
+        sk = target.sketch
+        lines = [(lid, f"Line {lid}" + (" (construction)" if lid in sk.construction else "")) for lid in sk.lines]
+        bodies = [(f.id, f.name) for f in self.session.document.bodies()]
+        dialog = HelicalSweepDialog(target.name, lines, self, bodies)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        params = {"command": "create_helical_sweep", "sketch_id": target.id, **dialog.value()}
+        self._active_sketch = ""
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
+
+    def thread_hole_selection(self) -> None:
+        found = self._picked_feature()
+        if not found:
+            return
+        body_id, feature = found
+        if feature["kind"] != "hole":
+            self._say("That is a boss, not a hole.")
+            return
+        from forgecad.features.builtin import THREAD_SIZES
+        labels = [label for _v, label in THREAD_SIZES[1:]] + ["Custom pitch"]
+        d = feature["info"]["diameter"]
+        # Suggest the size whose ISO tap drill (major - pitch) is closest to this hole.
+        from forgecad.features.builtin import COARSE_PITCH
+        guess = min(range(len(THREAD_SIZES) - 1), key=lambda i: abs(
+            float(THREAD_SIZES[i + 1][0][1:]) - COARSE_PITCH[THREAD_SIZES[i + 1][0]] - d))
+        choice, ok = QInputDialog.getItem(self, "Thread hole", f"Thread for this Ø{d:g} mm hole:", labels, guess, False)
+        if not ok:
+            return
+        params = {"command": "thread_hole", "target": body_id, "face": self._picked_rules("face")[1]}
+        if choice == "Custom pitch":
+            pitch = self._value("Thread hole", "Pitch (mm):", 1.0, 0.001)
+            if pitch is None:
+                return
+            params.update(size="custom", pitch=pitch)
+        else:
+            params["size"] = THREAD_SIZES[labels.index(choice) + 1][0]
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def boolean(self) -> None:
         bodies = [(f.id, f.name) for f in self.session.document.bodies()]

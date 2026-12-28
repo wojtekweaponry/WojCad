@@ -179,6 +179,21 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def helical_sweep(self, plane, regions, axis_point, axis_dir, pitch, turns, left=False):
+        """Stand-in: a box of the coil's volume (area x 2 pi x 10 x turns), 20 wide."""
+        if not regions:
+            raise KernelError("Nothing to sweep: the profile has no closed regions.")
+        volume = sum(r.area for r in regions) * 2 * math.pi * 10 * turns
+        h = pitch * turns
+        return Shape({"volume": volume, "bbox": [-10, -10, 0, 10, 10, h], "area": 0.0, "solids": 1, "faces": 6})
+
+    def thread_hole(self, shape, face, pitch, depth=0.0, length=0.0, left=False):
+        if face.get("select") != "cylinder":
+            raise KernelError("Pick the round wall of a hole.")
+        native = dict(shape.native)
+        native["volume"] = shape.native["volume"] - pitch * 10
+        return Shape(native)
+
     def related_faces(self, shape, face):
         """Stand-in: a box face facing X has one parallel face (the opposite end)."""
         if face.get("select") != "plane" or face.get("normal") != "X":

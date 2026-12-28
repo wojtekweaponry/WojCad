@@ -499,6 +499,129 @@ class MoveBodyFeature(Feature):
         return shape
 
 
+THREAD_SIZES = (("custom", "Custom pitch"), ("M3", "M3 x 0.5"), ("M4", "M4 x 0.7"), ("M5", "M5 x 0.8"),
+                ("M6", "M6 x 1"), ("M8", "M8 x 1.25"), ("M10", "M10 x 1.5"), ("M12", "M12 x 1.75"),
+                ("M14", "M14 x 2"), ("M16", "M16 x 2"), ("M20", "M20 x 2.5"))
+COARSE_PITCH = {"M3": 0.5, "M4": 0.7, "M5": 0.8, "M6": 1.0, "M8": 1.25, "M10": 1.5, "M12": 1.75, "M14": 2.0,
+                "M16": 2.0, "M20": 2.5}
+
+
+@register_feature
+class HelicalSweepFeature(Feature):
+    """Wind a sketch profile along a helix about the sketch X or Y axis or a line in the
+    sketch: springs, coils, thread forms; new body, added to or cut from a body."""
+
+    type_name = "helical_sweep"
+    display_type = "Helical sweep"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.sketch_id, self.axis = "", "Y"
+        self.pitch, self.turns, self.left = 5.0, 3.0, False
+        self.operation, self.target = "new", ""
+
+    def dependencies(self) -> list[str]:
+        return [self.sketch_id] + ([self.target] if self.target else [])
+
+    def consumes(self) -> list[str]:
+        return [self.target] if self.target else []
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("pitch", "Pitch (mm per turn)", "length", 1e-3),
+                ParamSpec("turns", "Turns", "length", 1e-3, 500.0),
+                ParamSpec("left", "Left-handed", "bool")]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        sketch_id, axis = merged.get("sketch"), merged.get("axis")
+        if not isinstance(sketch_id, str) or not sketch_id:
+            raise FeatureError("A helical sweep needs a sketch.")
+        if not isinstance(axis, str) or not axis:
+            raise FeatureError("A helical sweep needs an axis: X, Y or a line in the sketch.")
+        pitch, turns = require_number(merged, "pitch"), require_number(merged, "turns")
+        if pitch <= 0 or not 0 < turns <= 500:
+            raise FeatureError("The pitch must be above 0 and the turns between 0 and 500.")
+        operation, target = _check_operation(merged)
+        self.sketch_id, self.axis, self.pitch, self.turns = sketch_id, axis, pitch, turns
+        self.left, self.operation, self.target = require_bool(merged, "left"), operation, target
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"sketch": self.sketch_id, "axis": self.axis, "pitch": self.pitch, "turns": self.turns,
+                "left": self.left, "operation": self.operation, "target": self.target}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        source = _sketch_source(ctx, self.sketch_id, "swept")
+        sk, plane = source.sketch, source.plane()
+        if self.axis == "X":
+            point, direction = (0.0, 0.0), (1.0, 0.0)
+        elif self.axis == "Y":
+            point, direction = (0.0, 0.0), (0.0, 1.0)
+        elif self.axis in sk.lines:
+            a, b = sk.points[sk.lines[self.axis].p1], sk.points[sk.lines[self.axis].p2]
+            point, direction = (a.x, a.y), (b.x - a.x, b.y - a.y)
+        else:
+            raise FeatureError(f"The axis '{self.axis}' is not a line in '{source.name}'.")
+        o, x, y = plane.origin, plane.x_dir, plane.y_dir
+        p3 = tuple(o[i] + point[0] * x[i] + point[1] * y[i] for i in range(3))
+        d3 = tuple(direction[0] * x[i] + direction[1] * y[i] for i in range(3))
+        regions = [r for r in extract_regions(sk)]
+        tool = ctx.kernel.helical_sweep(plane, regions, p3, d3, self.pitch, self.turns, self.left)
+        return _apply_operation(ctx, self, tool)
+
+
+@register_feature
+class ThreadHoleFeature(Feature):
+    """Direct edit: a modeled thread (helical groove) cut into the bore of an existing round
+    hole, found from any of its faces; standard metric coarse sizes or a custom pitch."""
+
+    type_name = "thread_hole"
+    display_type = "Thread"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.face = "", {}
+        self.size, self.pitch, self.depth, self.length, self.left = "M8", 1.25, 0.0, 0.0, False
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        specs = [ParamSpec("size", "Size", "choice", options=THREAD_SIZES)]
+        if self.size == "custom":
+            specs.append(ParamSpec("pitch", "Pitch (mm)", "length", 1e-3))
+        return specs + [ParamSpec("depth", "Thread depth (mm, 0 = ISO)", "length", 0.0),
+                        ParamSpec("length", "Thread length (mm, 0 = whole bore)", "length", 0.0),
+                        ParamSpec("left", "Left-handed", "bool")]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body that holds the hole.")
+        face = _check_faces(merged.get("face"))
+        if merged.get("size") not in dict(THREAD_SIZES):
+            raise FeatureError("Unknown thread size.")
+        values = {k: require_number(merged, k) for k in ("pitch", "depth", "length")}
+        if values["pitch"] <= 0 or values["depth"] < 0 or values["length"] < 0:
+            raise FeatureError("The pitch must be above 0; depth and length 0 or more.")
+        self.target, self.face, self.size, self.left = merged["target"], face, merged["size"], require_bool(merged, "left")
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "face": dict(self.face), "size": self.size, "pitch": self.pitch,
+                "depth": self.depth, "length": self.length, "left": self.left}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        pitch = COARSE_PITCH.get(self.size, self.pitch)
+        return ctx.kernel.thread_hole(_body(ctx, self.target).result, self.face, pitch, self.depth, self.length,
+                                      self.left)
+
+
 @register_feature
 class EditCutFeature(Feature):
     """Direct edit of a straight-walled cut (square pocket, slot...) found from one wall or

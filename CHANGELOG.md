@@ -10,6 +10,16 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Helical sweep (Model > Helical Sweep; command `create_helical_sweep`): wind
+  a sketch profile along a helix about the sketch X or Y axis or a sketch line
+  (springs, coils, thread forms), as a new body or added to / cut from one.
+  The coil's volume must equal area x 2 pi x centroid radius x turns, which
+  also catches overlapping turns. Ported from Pliable.
+- Thread hole (Selection > Thread Hole; command `thread_hole`): a modeled
+  ISO-profile groove cut into the bore of an existing hole picked by any of
+  its faces, M3 to M20 coarse or a custom pitch, left or right hand, any
+  length. Ported from Pliable. Real-kernel tests: a spring's exact volume,
+  overlap refusal, an M8 thread in a 6.75 mm tap hole; GUI test.
 - Select Related Faces (Selection menu, Ctrl+L): from one picked face, add the
   coplanar, parallel, equal-radius, coaxial or symmetric faces; the next
   Selection action (push/pull, remove, resize...) works on all of them until

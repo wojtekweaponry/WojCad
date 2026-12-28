@@ -450,6 +450,84 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def helical_sweep(self, plane: Plane, regions: Sequence[Region], axis_point: tuple, axis_dir: tuple,
+                      pitch: float, turns: float, left: bool = False) -> Shape:
+        from forgecad.kernel import occt_threads as th
+        if not regions:
+            raise KernelError("Nothing to sweep: the profile has no closed regions.")
+        if not (math.isfinite(pitch) and pitch > 0 and math.isfinite(turns) and 0 < turns <= 500):
+            raise KernelError("The pitch must be above 0 and the turns between 0 and 500.")
+        if math.hypot(*axis_dir) < 1e-9:
+            raise KernelError("The axis needs a direction.")
+        axis = gp_Ax1(gp_Pnt(*axis_point), gp_Dir(*axis_dir))
+        n = plane.normal
+        d = [c / math.hypot(*axis_dir) for c in axis_dir]
+        if abs(sum(a * b for a, b in zip(n, d))) > 1e-9:
+            raise KernelError("The sketch plane must contain the axis direction (e.g. an XZ sketch for a Z axis).")
+        result, expected = None, 0.0
+        for region in regions:
+            face = self._face(plane, region)
+            expected += th.pappus_volume(face, axis, turns)
+            for piece in th.coil(face, axis, pitch, turns, left):
+                result = piece if result is None else th.apply(result, piece, True)
+        shape = Shape(result)
+        problems = self.check(shape)
+        if problems:
+            raise KernelError("The coil is not a valid solid: " + "; ".join(problems[:3]))
+        got = self.signature(shape).volume
+        if abs(got - expected) > 1e-4 * max(1.0, expected):
+            raise KernelError(f"The coil's volume ({got:.4f} mm^3) differs from the exact value ({expected:.4f}); "
+                              "the turns probably overlap - use a larger pitch.")
+        return shape
+
+    def thread_hole(self, shape: Shape, face: dict, pitch: float, depth: float = 0.0, length: float = 0.0,
+                    left: bool = False) -> Shape:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_threads as th
+        if not (math.isfinite(pitch) and pitch > 0):
+            raise KernelError("The thread pitch must be greater than zero.")
+        if depth < 0 or length < 0:
+            raise KernelError("Depth and length cannot be negative.")
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one face of the hole (the rule matches {len(chosen)} faces).")
+        topology = ff.Topology(shape.native)
+        found = ff.require_feature(topology, face_id=topology.face_id(chosen[0][0]), reach=False)
+        if found.is_boss:
+            raise KernelError("That is a boss, not a hole.")
+        info = found.info
+        wall = None
+        for i in info.faces:
+            f = topology.face(i)
+            surf = BRepAdaptor_Surface(f)
+            if surf.GetType() == GeomAbs_Cylinder and abs(surf.Cylinder().Radius() - info.diameter / 2) < 1e-6:
+                u0, u1, _v0, _v1 = BRepTools.UVBounds_s(f)
+                if u1 - u0 >= th.FULL_TURN:
+                    wall = f
+                    break
+        if wall is None:
+            raise KernelError("This hole's bore is not one whole round wall, so it cannot be threaded.")
+        axis_dir = BRepAdaptor_Surface(wall).Cylinder().Axis().Direction()
+        if info.through:
+            open_low = open_high = True
+        else:
+            open_low = info.direction.Dot(axis_dir) > 0
+            open_high = not open_low
+        pieces = th.thread_groove(wall, pitch, depth if depth > 1e-9 else th.DEPTH_RATIO * pitch, length, left,
+                                  open_low, open_high)
+        before = self.signature(shape).volume
+        result = shape.native
+        for piece in pieces:
+            result = th.apply(result, piece, False)
+        out = Shape(result)
+        problems = self.check(out)
+        if problems:
+            raise KernelError("The threaded solid is not valid: " + "; ".join(problems[:3]))
+        removed = before - self.signature(out).volume
+        if not 0 < removed <= sum(abs(th._volume(p)) for p in pieces) + 1e-6:
+            raise KernelError("The thread did not cut the hole as expected; check the pitch and length.")
+        return out
+
     def _rules_for(self, topology, ids) -> dict:
         rules = [self.selector_for(Shape(topology.face(i)))[1] for i in ids]
         return rules[0] if len(rules) == 1 else {"any": rules}

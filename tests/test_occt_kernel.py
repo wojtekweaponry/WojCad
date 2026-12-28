@@ -1177,3 +1177,32 @@ def test_symmetric_push_pull_on_occt(occt_kernel):
     bad = _run(s, command="create_push_pull", target=moved, faces={"select": "plane", "normal": "X", "value": 120.0},
                distance=5.0, symmetric=True)["feature_id"]
     assert s.document.find(bad).status is FeatureStatus.FAILED      # no twin across any origin plane
+
+
+# --- helical sweeps and threads (ported from Pliable) --------------------------------
+def test_helical_sweep_spring_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XZ")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=10, cy=0, radius=1)
+    hid = _run(s, command="create_helical_sweep", sketch_id=sid, axis="Y", pitch=4, turns=3.5)["feature_id"]
+    f = s.document.find(hid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(math.pi * 2 * math.pi * 10 * 3.5, rel=1e-5)
+    assert f.signature.bbox[5] - f.signature.bbox[2] == pytest.approx(3.5 * 4 + 2, abs=1e-3)
+    _run(s, command="set_feature_params", feature_id=hid, params={"pitch": 1.5})        # coils would overlap
+    assert s.document.find(hid).status is FeatureStatus.FAILED
+
+
+def test_thread_hole_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((20, 15),))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, size="M8", diameter=6.75)["feature_id"]
+    before = s.document.find(hid).signature.volume
+    tid = _run(s, command="thread_hole", target=hid, face={"select": "cylinder"}, size="M8")["feature_id"]
+    f = s.document.find(tid)
+    assert f.status is FeatureStatus.OK, f.message
+    removed = before - f.signature.volume
+    # An ISO groove over the 10 mm bore: about 0.33 mm^2 of profile in the wall at ~3.6 mm radius, 8 turns.
+    assert 40 < removed < 90
+    with pytest.raises(KernelError):
+        occt_kernel.thread_hole(s.document.find(hid).result, {"select": "plane", "normal": "Z", "value": 10.0}, 1.25)

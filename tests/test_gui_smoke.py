@@ -465,3 +465,27 @@ def test_select_related_feeds_the_next_action(app, fake_kernel, monkeypatch):
     assert win.session.document.features[-1].name.startswith("Symmetric")
     win.session.document.dirty = False
     win.close()
+
+
+def test_helical_and_thread_actions(app, fake_kernel, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    from forgecad.commands.modeling import AddCircle, AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    from forgecad.ui import dialogs
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XZ"))["feature_id"]
+    win.session.execute(AddCircle(sid, 10.0, 0.0, 1.0))
+    monkeypatch.setattr(dialogs.HelicalSweepDialog, "exec", lambda self: 1)
+    win.helical_sweep()
+    assert win.session.document.features[-1].type_name == "helical_sweep"
+    sid2 = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid2, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid2, 10.0))["feature_id"]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "cylinder", "radius": 5.0}))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a, **k: ("M6 x 1", True))
+    win._picked = [(base, Shape("wall"))]
+    win.thread_hole_selection()
+    last = win.session.document.features[-1]
+    assert last.type_name == "thread_hole" and last.size == "M6"
+    win.session.document.dirty = False
+    win.close()

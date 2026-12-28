@@ -433,3 +433,27 @@ class EditHoleDialog(_FormDialog):
                 "depth": self.depth.value() if self.kind.currentIndex() == 1 else 0.0, "head": head,
                 "head_diameter": self.head_diameter.value(), "head_depth": self.head_depth.value(),
                 "head_angle": self.head_angle.value()}
+
+
+class HelicalSweepDialog(_FormDialog, _OperationMixin):
+    """Wind a sketch profile along a helix: axis, pitch, turns, hand, operation."""
+
+    def __init__(self, sketch_name: str, lines, parent=None, bodies=()):
+        super().__init__(f"Helical sweep of {sketch_name}", parent)
+        self.axis = QComboBox()
+        self.axis.addItem("Sketch Y axis", "Y")
+        self.axis.addItem("Sketch X axis", "X")
+        for line_id, text in lines:
+            self.axis.addItem(text, line_id)
+        self._form.addRow("Axis", self.axis)
+        self.pitch = self._spin("Pitch (per turn)", 5.0, 0.001)
+        self.turns = self._spin("Turns", 3.0, 0.001)
+        self.left = QCheckBox("Left-handed")
+        self._form.addRow(self.left)
+        self._operation_rows(list(bodies), "new")
+        self._finish()
+
+    def value(self) -> dict:
+        op, target = self.operation_value()
+        return {"axis": self.axis.currentData(), "pitch": self.pitch.value(), "turns": self.turns.value(),
+                "left": self.left.isChecked(), "operation": op, "target": target}

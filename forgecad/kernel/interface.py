@@ -237,6 +237,19 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def helical_sweep(self, plane: Plane, regions: Sequence[Region], axis_point: tuple, axis_dir: tuple,
+                      pitch: float, turns: float, left: bool = False) -> Shape:
+        """Wind each region (lying in a plane through the axis) along a helix about the
+        axis: a coil, spring or thread form. Volume checked against Pappus for helices."""
+
+    @abstractmethod
+    def thread_hole(self, shape: Shape, face: dict, pitch: float, depth: float = 0.0, length: float = 0.0,
+                    left: bool = False) -> Shape:
+        """Cut a modeled thread (helical groove) into the bore of the round hole that the
+        one face matched by `face` belongs to. depth 0 = ISO depth for the pitch, length
+        0 = the whole bore."""
+
+    @abstractmethod
     def related_faces(self, shape: Shape, face: dict) -> list[dict]:
         """Faces related to the one face matched by `face`: [{"id": "coplanar" |
         "parallel" | "equal_radius" | "coaxial" | "symmetric", "label", "count",

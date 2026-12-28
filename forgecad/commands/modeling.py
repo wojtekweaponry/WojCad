@@ -501,6 +501,64 @@ class CreatePattern(Command):
 
 @register_command
 @dataclass
+class CreateHelicalSweep(Command):
+    """Wind a sketch profile along a helix about "X", "Y" (sketch axes) or a line id in the
+    sketch: pitch (mm per turn), turns, left-handed; operation new / add / cut."""
+
+    name = "create_helical_sweep"
+    label = "Helical sweep"
+    sketch_id: str = ""
+    axis: str = "Y"
+    pitch: float = 5.0
+    turns: float = 3.0
+    left: bool = False
+    operation: str = "new"
+    target: str = ""
+
+    def validate(self, document) -> None:
+        sk = _sketch(document, self.sketch_id).sketch
+        if self.axis not in ("X", "Y") and self.axis not in sk.lines:
+            raise CommandError("The axis must be X, Y or a line in the sketch.")
+        _check_target(document, self.operation, self.target)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature(
+            "helical_sweep", document.new_feature_id(), document.unique_name("Helical sweep"),
+            {"sketch": self.sketch_id, "axis": self.axis, "pitch": self.pitch, "turns": self.turns,
+             "left": self.left, "operation": self.operation, "target": self.target if self.operation != "new" else ""})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class ThreadHole(Command):
+    """Cut a modeled thread into the bore of the hole picked by one face: size "M3".."M20"
+    (ISO coarse) or "custom" with pitch; depth 0 = ISO depth; length 0 = whole bore."""
+
+    name = "thread_hole"
+    label = "Thread hole"
+    target: str = ""
+    face: dict = field(default_factory=lambda: {"select": "cylinder"})
+    size: str = "M8"
+    pitch: float = 1.25
+    depth: float = 0.0
+    length: float = 0.0
+    left: bool = False
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "face", "size", "pitch", "depth", "length", "left")}
+        feature = create_feature("thread_hole", document.new_feature_id(), document.unique_name("Thread"), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class EditCut(Command):
     """Edit a straight-walled cut (square pocket, slot...) picked by one wall or its floor:
     move (dx, dy, dz), grow every wall, grow_length / grow_width at each end or side,
