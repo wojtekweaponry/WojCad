@@ -337,6 +337,21 @@ class GeometryKernel(ABC):
         does. Returns (shape, value before)."""
 
     @abstractmethod
+    def count_faces(self, shape: Shape, faces: dict) -> int:
+        """How many faces of the shape the face rule matches."""
+
+    @abstractmethod
+    def face_hint(self, shape: Shape, faces: dict) -> dict | None:
+        """What the first face the rule matches is like (kind, outward direction or
+        axis, radius, centre, area), to find it again after an earlier change moved
+        it; None when nothing matches."""
+
+    @abstractmethod
+    def refind_face(self, shape: Shape, hint: dict) -> dict:
+        """A face rule for the face most like `hint` (same kind, direction and size,
+        nearest centre). Raises when no face is like it."""
+
+    @abstractmethod
     def equal_holes(self, shape: Shape, face: dict) -> list[dict]:
         """One face rule per hole whose wall has the same radius as the hole wall matched
         by `face` (that hole first), for editing them all alike."""

@@ -1696,3 +1696,29 @@ def test_driving_angle_on_occt(occt_kernel):
     b2 = _box(t)
     para = _run(t, command="create_dimension", target=b2, kind="angle", faces=[_z(10.0), _z(0.0)], value=90.0)["feature_id"]
     assert t.document.find(para).status == FeatureStatus.FAILED and "parallel" in t.document.find(para).message
+
+
+# --- stable face references ------------------------------------------------------------------
+def test_edits_follow_faces_moved_upstream_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=0.0, y1=0.0, x2=40.0, y2=30.0)
+    base = _run(s, command="create_extrude", sketch_id=sid, distance=10.0)["feature_id"]
+    top = {"select": "plane", "normal": "Z", "value": 10.0, "within": [-0.1, -0.1, 9.9, 40.1, 30.1, 10.1]}
+    pp = _run(s, command="create_push_pull", target=base, faces=top, distance=5.0)["feature_id"]
+    pushed_top = {**top, "value": 15.0, "within": [-0.1, -0.1, 14.9, 40.1, 30.1, 15.1]}
+    dim = _run(s, command="create_dimension", target=pp, faces=[pushed_top, _z(0.0)], value=18.0)["feature_id"]
+    assert _vol(s, occt_kernel, dim) == pytest.approx(40 * 30 * 18)
+    # the base gets taller: the push/pull's face is no longer at z = 10, but it is found again
+    _run(s, command="set_feature_params", feature_id=base, params={"distance": 20.0})
+    f = s.document.find(pp)
+    assert f.status == FeatureStatus.OK and "faces" in f.reattached
+    assert _vol(s, occt_kernel, pp) == pytest.approx(40 * 30 * 25)
+    d = s.document.find(dim)
+    assert d.status == FeatureStatus.OK and _vol(s, occt_kernel, dim) == pytest.approx(40 * 30 * 18)
+    # a face that is really gone is reported, not guessed
+    gone = {"select": "cylinder", "radius": 3.0}
+    with pytest.raises(KernelError):
+        occt_kernel.refind_face(s.document.find(base).result, {"kind": "cylinder", "radius": 3.0, "axis": [0, 0, 1],
+                                                                "hole": True, "centre": [5, 5, 5], "area": 1.0})
+    assert occt_kernel.count_faces(s.document.find(base).result, gone) == 0

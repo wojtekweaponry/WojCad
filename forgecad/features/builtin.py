@@ -64,6 +64,23 @@ class SketchFeature(Feature):
                                     self.sketch.arc_tuples())
 
 
+def _attached(ctx: ComputeContext, feature: Feature, body: Shape, rule: dict, slot: str = "faces") -> dict:
+    """The face rule to use on `body` now. When an earlier change has moved the face
+    so the rule matches nothing, the face is found again from what it was like last
+    time (kind, direction, size, place); `feature.reattached` lists such slots."""
+    hints = feature.__dict__.setdefault("_hints", {})
+    if ctx.kernel.count_faces(body, rule) == 0 and slot in hints:
+        new_rule = ctx.kernel.refind_face(body, hints[slot])
+        feature.__dict__.setdefault("reattached", set()).add(slot)
+        rule = new_rule
+    else:
+        feature.__dict__.setdefault("reattached", set()).discard(slot)
+    hint = ctx.kernel.face_hint(body, rule)
+    if hint is not None:
+        hints[slot] = hint
+    return rule
+
+
 def _rules_for(kind: str, rules) -> list[str]:
     """The live rules that mean something for this kind of edit ("offset" or "move")."""
     from forgecad.kernel.interface import RULES_FOR
@@ -879,8 +896,10 @@ class DrivingDimensionFeature(Feature):
         return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
-        shape, self.before = ctx.kernel.drive_dimension(_body(ctx, self.target).result, self.kind, self.faces,
-                                                        self.value, _rules_for("offset", self.rules))
+        body = _body(ctx, self.target).result
+        faces = [_attached(ctx, self, body, rule, f"face{i}") for i, rule in enumerate(self.faces)]
+        shape, self.before = ctx.kernel.drive_dimension(body, self.kind, faces, self.value,
+                                                        _rules_for("offset", self.rules))
         return shape
 
 
@@ -1255,10 +1274,10 @@ class StretchFeature(Feature):
     def compute(self, ctx: ComputeContext) -> Shape | None:
         move = {k: getattr(self, k) for k in ("dx", "dy", "dz", "rx", "ry", "rz")}
         body = _body(ctx, self.target).result
-        faces, self.live_added = self.faces, 0
+        faces, self.live_added = _attached(ctx, self, body, self.faces), 0
         rules = _rules_for("move", self.rules)
         if rules:
-            faces, self.live_added = ctx.kernel.live_faces(body, self.faces, rules)
+            faces, self.live_added = ctx.kernel.live_faces(body, faces, rules)
         return ctx.kernel.stretch(body, faces, move, self.band, self.continuity)
 
 
@@ -1345,7 +1364,8 @@ class EditHoleFeature(Feature):
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         shape = _body(ctx, self.target).result
-        holes = ctx.kernel.equal_holes(shape, self.face) if self.all_equal else [self.face]
+        face = _attached(ctx, self, shape, self.face, "face")
+        holes = ctx.kernel.equal_holes(shape, face) if self.all_equal else [face]
         for face in holes:          # each hole is found by its own wall, which earlier edits leave alone
             shape = ctx.kernel.edit_hole(shape, face, self.changes())
         self.hole_count = len(holes)
@@ -1578,12 +1598,12 @@ class PushPullFeature(Feature):
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         body = _body(ctx, self.target).result
-        faces, self.live_added = self.faces, 0
+        faces, self.live_added = _attached(ctx, self, body, self.faces), 0
         rules = _rules_for("offset", self.rules)
         if rules:
             # live rules are applied to the body as it is now, so faces that became
             # coplanar or equal upstream move along too
-            faces, self.live_added = ctx.kernel.live_faces(body, self.faces, rules)
+            faces, self.live_added = ctx.kernel.live_faces(body, faces, rules)
         if self.up_to:
             shape, self.face_count = ctx.kernel.push_pull_up_to(body, faces, self.up_to)
         else:

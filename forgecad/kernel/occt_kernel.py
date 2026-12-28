@@ -634,6 +634,65 @@ class OcctKernel(GeometryKernel):
         cos = max(-1.0, min(1.0, sum(x * y for x, y in zip(na2, nb))))
         return 180.0 - math.degrees(math.acos(cos))
 
+    def count_faces(self, shape: Shape, faces: dict) -> int:
+        check_face_selector(faces)
+        try:
+            return len(self._select_faces(shape, faces))
+        except KernelError:              # the selection reports "nothing matches" by raising
+            return 0
+
+    def _describe_face(self, shape: Shape, face) -> dict | None:
+        from forgecad.kernel import occt_relations as rel
+        surf = BRepAdaptor_Surface(face)
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, props)
+        c = props.CentreOfMass()
+        hint = {"centre": [c.X(), c.Y(), c.Z()], "area": props.Mass()}
+        kind = surf.GetType()
+        if kind == GeomAbs_Plane:
+            hint.update(kind="plane", normal=list(self._outward(shape, face)))
+        elif kind == GeomAbs_Cylinder:
+            key = rel._cylinder_key(face)
+            d = surf.Cylinder().Axis().Direction()
+            hint.update(kind="cylinder", radius=key[0], axis=[d.X(), d.Y(), d.Z()], hole=not key[3])
+        else:
+            return None
+        return hint
+
+    def face_hint(self, shape: Shape, faces: dict) -> dict | None:
+        try:
+            found = self._select_faces(shape, faces)
+        except KernelError:
+            return None
+        return self._describe_face(shape, found[0][0]) if found else None
+
+    def refind_face(self, shape: Shape, hint: dict) -> dict:
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE, found)
+        best, best_score = None, None
+        for i in range(1, found.Extent() + 1):
+            face = TopoDS.Face_s(found.FindKey(i))
+            desc = self._describe_face(shape, face)
+            if desc is None or desc["kind"] != hint.get("kind"):
+                continue
+            if desc["kind"] == "plane":
+                if sum(a * b for a, b in zip(desc["normal"], hint["normal"])) < 1 - 1e-9:
+                    continue                          # it must still face the same way
+            else:
+                if desc["hole"] != hint["hole"] or abs(abs(sum(a * b for a, b in zip(desc["axis"], hint["axis"]))) - 1) > 1e-9:
+                    continue
+            # nearest centre; a radius change counts as distance too
+            score = math.dist(desc["centre"], hint["centre"])
+            if desc["kind"] == "cylinder":
+                score += abs(desc["radius"] - hint["radius"])
+            if best_score is None or score < best_score - 1e-9:
+                best, best_score = face, score
+            elif best_score is not None and abs(score - best_score) <= 1e-9:
+                best = None if best is not None and not best.IsSame(face) else best   # a tie: not sure which
+        if best is None:
+            raise KernelError("The face this edit was made on is gone, and no face like it was found.")
+        return self.selector_for(Shape(best))[1]
+
     def equal_holes(self, shape: Shape, face: dict) -> list[dict]:
         from forgecad.kernel import occt_features as ff
         from forgecad.kernel import occt_relations as rel

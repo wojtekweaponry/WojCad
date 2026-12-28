@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Edits follow their faces: when an earlier change moves the face a
+  push/pull, stretch, driving dimension or hole edit was made on, so that its
+  face rule matches nothing, the face is found again from what it was like
+  (kind, outward direction, size, nearest place) instead of failing. A face
+  that is really gone (or two equally likely candidates) is still reported.
+  Test: making the base block taller keeps the push/pull on its top face and
+  the driving dimension at its value.
 - Angle dimensions on the solid: pick two flat faces that are not parallel
   and Driving Dimension (Shift+D) asks for the angle between them, inside the
   material (a 45 degree chamfer reads 135). The first face turns about the line

@@ -495,6 +495,15 @@ class FakeKernel(GeometryKernel):
         n["volume"] = n["volume"] * value / before if kind == "distance" else n["volume"]
         return Shape(n), before
 
+    def count_faces(self, shape, faces):
+        return 1
+
+    def face_hint(self, shape, faces):
+        return None
+
+    def refind_face(self, shape, hint):
+        raise KernelError("The analytic test kernel cannot re-find faces.")
+
     def equal_holes(self, shape, face):
         return [face, {**face, "copy": 1}]
 
