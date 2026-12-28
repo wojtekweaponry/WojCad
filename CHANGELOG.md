@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Angle dimensions on the solid: pick two flat faces that are not parallel
+  and Driving Dimension (Shift+D) asks for the angle between them, inside the
+  material (a 45 degree chamfer reads 135). The first face turns about the line
+  where the two planes meet and its flat neighbours meet it again (the face is
+  taken out and the corner cut back along the turned plane). For now the
+  faces must meet along an X, Y or Z line. Test: a chamfer turned from 135 to
+  150 degrees, exact volume.
 - Model > Thin Wall from Sketch: a wall of a given thickness along a sketch's
   lines and arcs (open or closed; centred, left or right), extruded as a new
   body or added to one (`create_thin_extrude`). Exact: the wall's area is its

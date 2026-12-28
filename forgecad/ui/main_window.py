@@ -1140,11 +1140,20 @@ class MainWindow(QMainWindow):
         body_id, faces = items[0][0], [r for _f, r in items]
         kind = "distance" if len(faces) == 2 else "radius"
         body = self.session.document.find(body_id)
-        current = self._run(lambda: self.kernel.dimension_value(body.result, kind, faces))
+        current = None
+        if kind == "distance":
+            try:
+                current = self.kernel.dimension_value(body.result, "distance", faces)
+            except ForgeCadError:
+                kind = "angle"          # two faces that are not parallel: their angle
+        if current is None:
+            current = self._run(lambda: self.kernel.dimension_value(body.result, kind, faces))
         if current is None:
             return
-        label = "Distance between the faces (mm):" if kind == "distance" else "Radius (mm):"
-        value = self._value("Driving dimension", f"{label}\n(now {current[0]:.4g} mm)", round(current[0], 4), 0.0001)
+        label = {"distance": "Distance between the faces (mm):", "radius": "Radius (mm):",
+                 "angle": "Angle between the faces, inside the material (degrees):"}[kind]
+        unit = "degrees" if kind == "angle" else "mm"
+        value = self._value("Driving dimension", f"{label}\n(now {current[0]:.4g} {unit})", round(current[0], 4), 0.0001)
         if value:
             from forgecad.commands.modeling import CreateDimension
             self._after_create(self._run(lambda: self.session.execute(

@@ -1678,3 +1678,21 @@ def test_pattern_along_path_on_occt(occt_kernel):
     bad = _run(s, command="create_pattern", target=peg, kind="path",
                options={"sketch": path, "count": 5, "spacing": total / 3})["feature_id"]
     assert s.document.find(bad).status == FeatureStatus.FAILED and "do not fit" in s.document.find(bad).message
+
+
+def test_driving_angle_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    box = _box(s)
+    edge = {"select": "parallel", "axis": "X", "within": [-1, 29, 9, 41, 31, 11]}
+    wedge = _run(s, command="create_fillet", target=box, size=8.0, chamfer=True, edges=edge)["feature_id"]
+    slope, top = {"select": "plane", "normal": [0.0, 1.0, 1.0]}, _z(10.0)
+    assert occt_kernel.dimension_value(s.document.find(wedge).result, "angle", [slope, top])[0] == pytest.approx(135.0)
+    dim = _run(s, command="create_dimension", target=wedge, kind="angle", faces=[slope, top], value=150.0)["feature_id"]
+    f = s.document.find(dim)
+    assert f.status == FeatureStatus.OK and f.before == pytest.approx(135.0)
+    # the slope turns about the top edge of the chamfer: 30 degrees down from there to the back
+    assert _vol(s, occt_kernel, dim) == pytest.approx(40 * (300 - 0.5 * 8 * 8 * math.tan(math.radians(30))), rel=1e-7)
+    t = Session(occt_kernel)
+    b2 = _box(t)
+    para = _run(t, command="create_dimension", target=b2, kind="angle", faces=[_z(10.0), _z(0.0)], value=90.0)["feature_id"]
+    assert t.document.find(para).status == FeatureStatus.FAILED and "parallel" in t.document.find(para).message

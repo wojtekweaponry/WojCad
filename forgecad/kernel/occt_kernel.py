@@ -436,6 +436,20 @@ class OcctKernel(GeometryKernel):
             if abs(signed) < 1e-9:
                 raise KernelError("The two faces lie in one plane.")
             return abs(signed), (1.0 if signed > 0 else -1.0)
+        if kind == "angle":
+            if len(faces) != 2:
+                raise KernelError("An angle needs two flat faces: the one that turns and the one it is measured from.")
+            normals = []
+            for rule in faces:
+                found = self._select_faces(shape, rule)
+                if not found or rel.planar_normal(found[0][0]) is None:
+                    raise KernelError("Angles are measured between flat faces.")
+                normals.append(self._outward(shape, found[0][0]))
+            cos = max(-1.0, min(1.0, sum(a * b for a, b in zip(*normals))))
+            between = math.degrees(math.acos(cos))
+            if between < 1e-6 or between > 180 - 1e-6:
+                raise KernelError("The two faces are parallel: use a distance.")
+            return 180.0 - between, 1.0
         if kind == "radius":
             if len(faces) != 1:
                 raise KernelError("A radius needs one cylindrical face.")
@@ -453,6 +467,8 @@ class OcctKernel(GeometryKernel):
         from forgecad.kernel import occt_relations as rel
         if not value > 0:
             raise KernelError("The dimension must be greater than zero.")
+        if kind == "angle":
+            return self._drive_angle(shape, faces, value, rules)
         before, gain = self.dimension_value(shape, kind, faces)
         move = (value - before) * gain
         if abs(move) < 1e-9:
@@ -488,6 +504,135 @@ class OcctKernel(GeometryKernel):
         if abs(after - value) > 1e-6 * max(1.0, value):
             raise KernelError(f"The dimension came out at {after:.6g} mm instead of {value:g} mm; refusing it.")
         return result, before
+
+    def _outward(self, shape: Shape, face) -> tuple:
+        """Unit normal of a flat face pointing out of the material (checked by probing)."""
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.TopAbs import TopAbs_IN
+        from forgecad.kernel import occt_relations as rel
+        n = rel.planar_normal(face)
+        v = (n.X(), n.Y(), n.Z())
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, props)
+        c = props.CentreOfMass()
+        probe = gp_Pnt(c.X() + v[0] * 1e-3, c.Y() + v[1] * 1e-3, c.Z() + v[2] * 1e-3)
+        if BRepClass3d_SolidClassifier(shape.native, probe, 1e-7).State() == TopAbs_IN:
+            v = (-v[0], -v[1], -v[2])
+        return v
+
+    def _drive_angle(self, shape: Shape, faces: Sequence[dict], value: float, rules) -> tuple[Shape, float]:
+        """Turn the first face (with its coplanar mates if the rule is on) about the line
+        where it meets the second, until the angle inside the material reads `value`."""
+        if not 0 < value < 180:
+            raise KernelError("An angle between faces is more than 0 and less than 180 degrees.")
+        before, _g = self.dimension_value(shape, "angle", faces)
+        delta = value - before
+        if abs(delta) < 1e-9:
+            return shape, before
+        face_a = self._select_faces(shape, faces[0])[0][0]
+        face_b = self._select_faces(shape, faces[1])[0][0]
+        na, nb = self._outward(shape, face_a), self._outward(shape, face_b)
+        axis = (na[1] * nb[2] - na[2] * nb[1], na[2] * nb[0] - na[0] * nb[2], na[0] * nb[1] - na[1] * nb[0])
+        length = math.sqrt(sum(v * v for v in axis))
+        axis = tuple(v / length for v in axis)
+        which = [i for i in range(3) if abs(abs(axis[i]) - 1.0) < 1e-9]
+        if not which:
+            raise KernelError("Angle dimensions turn a face about an X, Y or Z line for now; "
+                              "these faces meet along a slanted line.")
+        # the hinge: where the two planes meet (a point on that line)
+        pa = BRepAdaptor_Surface(face_a).Plane().Location()
+        pb = BRepAdaptor_Surface(face_b).Plane().Location()
+        da = sum(n * p for n, p in zip(na, (pa.X(), pa.Y(), pa.Z())))
+        db = sum(n * p for n, p in zip(nb, (pb.X(), pb.Y(), pb.Z())))
+        # point = (da (nb x u) + db (u x na)) / |u|^2 with u = na x nb (unnormalised)
+        u = tuple(v * length for v in axis)
+        nbxu = (nb[1] * u[2] - nb[2] * u[1], nb[2] * u[0] - nb[0] * u[2], nb[0] * u[1] - nb[1] * u[0])
+        uxna = (u[1] * na[2] - u[2] * na[1], u[2] * na[0] - u[0] * na[2], u[0] * na[1] - u[1] * na[0])
+        hinge = tuple((da * a + db * b) / (length * length) for a, b in zip(nbxu, uxna))
+        moving, _added = self.live_faces(shape, faces[0], [r for r in rules if r == "coplanar"]) if rules \
+            else (faces[0], 0)
+        key = ("rx", "ry", "rz")[which[0]]
+        last_error = None
+        for sign in (1.0, -1.0):
+            turn = sign * delta * (1.0 if axis[which[0]] > 0 else -1.0)
+            for method in ("replace", "stretch"):
+                try:
+                    if method == "replace":
+                        result = self._tilt_by_replacing(shape, face_a, na, hinge, which[0], turn)
+                    else:
+                        result = self.stretch(shape, moving, {key: turn, "pivot": hinge})
+                except KernelError as exc:
+                    last_error = exc
+                    continue
+                got = self._angle_after(result, face_b, na, turn, which[0], faces[1])
+                if got is not None and abs(got - value) < 1e-6:
+                    return result, before
+        raise KernelError(f"The face could not be turned to {value:g} degrees"
+                          + (f" ({last_error})." if last_error else "."))
+
+    def _tilt_by_replacing(self, shape: Shape, face, na, hinge, axis_index: int, turn: float) -> Shape:
+        """A flat face turned about a hinge line, its flat neighbours re-meeting it: the
+        face is removed (the neighbours extend and close the corner), then the corner is
+        cut back along the turned plane, within the reach of the face's neighbours."""
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeHalfSpace
+        a = math.radians(turn)
+        c, s_ = math.cos(a), math.sin(a)
+        i, j = {0: (1, 2), 1: (2, 0), 2: (0, 1)}[axis_index]
+        n = list(na)
+        n[i], n[j] = c * na[i] - s_ * na[j], s_ * na[i] + c * na[j]
+        algo = BRepAlgoAPI_Defeaturing()
+        algo.SetShape(shape.native)
+        algo.AddFaceToRemove(face)
+        algo.SetRunParallel(False)
+        algo.Build()
+        if not algo.IsDone():
+            raise KernelError("The face could not be taken out to turn it.")
+        filled = algo.Shape()
+        if not BRepCheck_Analyzer(filled).IsValid():
+            raise KernelError("Taking the face out left invalid geometry.")
+        # the cut reaches only as far as the face and its neighbours did
+        box = Bnd_Box()
+        neighbours = TopTools_IndexedDataMapOfShapeListOfShape()
+        TopExp.MapShapesAndAncestors_s(shape.native, ta.TopAbs_EDGE, ta.TopAbs_FACE, neighbours)
+        explorer = TopExp_Explorer(face, ta.TopAbs_EDGE)
+        while explorer.More():
+            for other in neighbours.FindFromKey(explorer.Current()):
+                BRepBndLib.Add_s(other, box)
+            explorer.Next()
+        BRepBndLib.Add_s(face, box)
+        x0, y0, z0, x1, y1, z1 = box.Get()
+        pad = 1e-3
+        reach = BRepPrimAPI_MakeBox(gp_Pnt(x0 - pad, y0 - pad, z0 - pad), gp_Pnt(x1 + pad, y1 + pad, z1 + pad)).Shape()
+        pln = gp_Pln(_pnt(hinge), _dir(n))
+        plane_face = BRepBuilderAPI_MakeFace(pln, -1e5, 1e5, -1e5, 1e5).Face()
+        outside = gp_Pnt(hinge[0] + n[0], hinge[1] + n[1], hinge[2] + n[2])
+        half = BRepPrimAPI_MakeHalfSpace(plane_face, outside).Solid()
+        tool = BRepAlgoAPI_Common(reach, half).Shape()
+        result = BRepAlgoAPI_Cut(filled, tool).Shape()
+        unify = ShapeUpgrade_UnifySameDomain(result, True, True, True)
+        unify.Build()
+        result = Shape(unify.Shape())
+        if self.check(result):
+            raise KernelError("Turning the face gave invalid geometry.")
+        return result
+
+    def _angle_after(self, result: Shape, face_b, na, turn: float, axis_index: int, rule_b) -> float | None:
+        """The angle after turning: the turned face is found by its new normal."""
+        a = math.radians(turn)
+        c, s = math.cos(a), math.sin(a)
+        i, j = {0: (1, 2), 1: (2, 0), 2: (0, 1)}[axis_index]
+        n = list(na)
+        n[i], n[j] = c * na[i] - s * na[j], s * na[i] + c * na[j]
+        candidates = [f for f, *_r in self._select_faces(result, {"select": "plane", "normal": n})]
+        nb = None
+        found_b = self._select_faces(result, rule_b)
+        if not candidates or not found_b:
+            return None
+        nb = self._outward(result, found_b[0][0])
+        na2 = self._outward(result, candidates[0])
+        cos = max(-1.0, min(1.0, sum(x * y for x, y in zip(na2, nb))))
+        return 180.0 - math.degrees(math.acos(cos))
 
     def equal_holes(self, shape: Shape, face: dict) -> list[dict]:
         from forgecad.kernel import occt_features as ff
@@ -849,6 +994,8 @@ class OcctKernel(GeometryKernel):
         from forgecad.kernel.occt_stretch.frame import WORLD_AXES, pivot_point, rigid_move
         from forgecad.kernel.occt_stretch.solve import stretch as run_stretch
         values = {k: float(move.get(k, 0.0)) for k in ("dx", "dy", "dz", "rx", "ry", "rz")}
+        if "pivot" in move:     # tilt about a given point instead of the moved faces' centre
+            values.update(pivot=1, px=float(move["pivot"][0]), py=float(move["pivot"][1]), pz=float(move["pivot"][2]))
         if not all(math.isfinite(v) for v in values.values()) or not math.isfinite(band) or band < 0:
             raise KernelError("The stretch values must be finite numbers (band 0 or more).")
         shift = math.hypot(values["dx"], values["dy"], values["dz"])

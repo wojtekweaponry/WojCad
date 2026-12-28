@@ -825,7 +825,7 @@ class DrivingDimensionFeature(Feature):
     type_name = "dimension"
     display_type = "Driving dimension"
     produces_body = True
-    KINDS = (("distance", "Distance between faces"), ("radius", "Radius"))
+    KINDS = (("distance", "Distance between faces"), ("radius", "Radius"), ("angle", "Angle between faces"))
 
     def __init__(self, feature_id: str, name: str):
         super().__init__(feature_id, name)
@@ -843,6 +843,8 @@ class DrivingDimensionFeature(Feature):
         return [self.target]
 
     def param_specs(self) -> list[ParamSpec]:
+        if self.kind == "angle":
+            return [ParamSpec("value", "Angle (degrees)", "angle", 1e-6, 179.999)]
         label = "Distance (mm)" if self.kind == "distance" else "Radius (mm)"
         return [ParamSpec("value", label, "length", 1e-6)]
 
@@ -857,7 +859,7 @@ class DrivingDimensionFeature(Feature):
         if kind not in dict(self.KINDS):
             raise FeatureError("A driving dimension is a distance or a radius.")
         faces = merged.get("faces")
-        need = 2 if kind == "distance" else 1
+        need = 1 if kind == "radius" else 2
         if not isinstance(faces, list) or len(faces) != need:
             raise FeatureError(f"A {kind} dimension needs {need} face{'s' if need > 1 else ''}.")
         faces = [_check_faces(f) for f in faces]
