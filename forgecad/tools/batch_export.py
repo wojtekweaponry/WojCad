@@ -3,7 +3,7 @@
 """Command-line batch export.
 
     python -m forgecad.tools.batch_export SOURCE_FOLDER OUTPUT_FOLDER
-        [--format step|iges|stl|3mf] [--unit mm|inch] [--recursive] [--overwrite]
+        [--format step|iges|stl|3mf|3dm] [--unit mm|inch] [--recursive] [--overwrite]
         [--quality fine|standard|coarse]
 
 Exit code 0 when every document exported and verified, 1 otherwise.
@@ -18,7 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="forgecad.tools.batch_export", description=__doc__.splitlines()[0])
     parser.add_argument("source")
     parser.add_argument("output")
-    parser.add_argument("--format", default="step", choices=["step", "iges", "stl", "3mf"])
+    parser.add_argument("--format", default="step", choices=["step", "iges", "stl", "3mf", "3dm"])
     parser.add_argument("--unit", choices=["mm", "inch"], help="default: each document's own unit")
     parser.add_argument("--quality", default="fine", choices=["fine", "standard", "coarse"])
     parser.add_argument("--recursive", action="store_true")

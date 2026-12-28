@@ -1310,6 +1310,14 @@ class OcctKernel(GeometryKernel):
             raise KernelError("Joining split faces gave an invalid shape.")
         return Shape(work), removed
 
+    def import_3dm(self, path: str) -> tuple[Shape, str]:
+        from forgecad.kernel import occt_3dm
+        shape, count, skipped, unit = occt_3dm.read_3dm(path)
+        note = f"Rhino model in {unit.lower()}: {count} surface or solid object{'s' if count != 1 else ''} read"
+        if skipped:
+            note += f", {skipped} other object{'s' if skipped != 1 else ''} (meshes, curves, points) skipped"
+        return Shape(shape), note + "."
+
     def import_step(self, path: str) -> Shape:
         return self._read_xstep(STEPControl_Reader(), path, "STEP")
 

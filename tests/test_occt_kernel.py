@@ -1336,3 +1336,54 @@ def test_scale_mirror_offset_plane_cut_and_grid_on_occt(occt_kernel):
     s.undo()
     miss = _run(s, command="create_plane_cut", target=box, plane="XY", offset=20.0, keep="above")["feature_id"]
     assert s.document.find(miss).status == FeatureStatus.FAILED
+
+
+# --- Rhino .3dm (rhino3dm, MIT) ---------------------------------------------------------
+def _rhino_file(path, unit="Millimeters"):
+    import rhino3dm as r
+    model = r.File3dm()
+    model.Settings.ModelUnitSystem = getattr(r.UnitSystem, unit)
+    model.Objects.AddBrep(r.Brep.CreateFromBox(r.BoundingBox(r.Point3d(0, 0, 0), r.Point3d(40, 30, 10))))
+    model.Objects.AddBrep(r.Brep.CreateFromCylinder(r.Cylinder(r.Circle(r.Plane.WorldXY, 5.0), 20.0), True, True))
+    model.Objects.AddBrep(r.Brep.CreateFromSphere(r.Sphere(r.Point3d(100, 0, 0), 6.0)))
+    model.Objects.AddPoint(r.Point3d(1, 2, 3))
+    assert model.Write(str(path), 7)
+    return 12000 + math.pi * 25 * 20 + 4 / 3 * math.pi * 216
+
+
+def _exact_volume(native):
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(native, props, 1e-9)   # adaptive: rational NURBS need it
+    return props.Mass()
+
+
+def test_import_3dm_solids_on_occt(occt_kernel, tmp_path):
+    from forgecad.commands.modeling import ImportFile
+    exact = _rhino_file(tmp_path / "parts.3dm")
+    s = Session(occt_kernel)
+    out = s.execute(ImportFile(str(tmp_path / "parts.3dm")))
+    shape = s.document.find(out["feature_id"]).result
+    d = occt_kernel.diagnose(shape)
+    assert d.valid and d.solids == 3 and d.shells == 0 and d.free_faces == 0
+    assert _exact_volume(shape.native) == pytest.approx(exact, rel=1e-5)
+    assert "3 surface or solid objects read, 1 other object" in out["report"]
+    _rhino_file(tmp_path / "inch.3dm", "Inches")
+    inch = occt_kernel.import_3dm(str(tmp_path / "inch.3dm"))[0]
+    assert _exact_volume(inch.native) == pytest.approx(exact * 25.4 ** 3, rel=1e-5)
+    with pytest.raises(KernelError):
+        occt_kernel.import_3dm(str(tmp_path / "missing.3dm"))
+
+
+def test_export_3dm_meshes_verified_on_occt(occt_kernel, tmp_path):
+    from forgecad.exchange.rhino import read_3dm_meshes
+    s = Session(occt_kernel)
+    _box(s)
+    report = s.export(str(tmp_path / "box.3dm"))
+    assert report.ok, report.problems
+    (name, tris), = read_3dm_meshes(str(tmp_path / "box.3dm"))
+    assert name == "Extrude1" or name.startswith("Extrude")
+    from forgecad.exchange.stl import mesh_stats
+    stats = mesh_stats(tris)
+    assert stats.volume == pytest.approx(12000.0, rel=1e-9) and stats.open_edges == 0

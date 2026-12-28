@@ -31,6 +31,7 @@ replaces the closed-source decision of 2026-11-29.
 | PySide6 / Qt 6 | LGPL-3.0 | Ship Qt as separate shared libraries; include licence texts; provide or offer the Qt/PySide source for the version shipped; allow users to replace them (a PyInstaller "one-folder" build satisfies this, a static or locked build does not). |
 | NumPy | BSD-3-Clause | Include licence. |
 | ezdxf (DXF read/write; pulls in pyparsing MIT, typing_extensions PSF, fonttools MIT) | MIT | Include licence texts. Checked 2026-12-27. |
+| rhino3dm (McNeel's openNURBS bindings; Rhino .3dm read/write; no further dependencies) | MIT | Include licence text. Checked 2026-12-27 (wheel metadata: MIT). |
 | Python | PSF | Include licence. |
 | py-slvs (SolveSpace's constraint solver; optional) | GPL-3.0 | Compatible with ForgeCAD's AGPL-3.0. Used only when ForgeCAD's own solver fails, and only if installed; its results are checked against ForgeCAD's equations. Ship its licence text with builds that include it. Checked 2026-12-27. |
 
@@ -56,6 +57,7 @@ Add a row here in the same commit as the copied code.
 | forgecad/kernel/occt_threads.py | Pliable, core/src/pliable/shared/helix.py, tools/helical_sweep.py, tools/thread_hole.py, hole_bore.py, commit 0b5429c | AGPL-3.0-or-later | Helical sweeps and threads; tool classes turned into functions; Pappus volume check added. |
 | forgecad/kernel/occt_measure.py | Pliable, core/src/pliable/measure.py, measurebody.py, commit 0b5429c | AGPL-3.0-or-later | Measurement rows (dimension drawing data left out). |
 | forgecad/kernel/occt_samesurface.py | Pliable, core/src/pliable/samesurface.py and mergelimits.py, commit 0b5429c | AGPL-3.0-or-later | Joins faces of one surface that OCCT's own merge leaves split. |
+| forgecad/kernel/occt_3dm.py | Pliable, core/src/pliable/files3dm.py (import half), commit 0b5429c | AGPL-3.0-or-later | Adapted to rhino3dm 9, unit scaling and closed shells made solids added. |
 | forgecad/sketch/slvs_backend.py (tangent and symmetric constructions) | Pliable, core/src/pliable/sketch/solver.py, commit 0b5429c | AGPL-3.0-or-later | Same constructions, rewritten for ForgeCAD's sketch model. |
 
 This file records engineering policy, not legal advice. Before selling or

@@ -439,6 +439,11 @@ class GeometryKernel(ABC):
     def export_step(self, shape: Shape, path: str, unit: str) -> None: ...
 
     @abstractmethod
+    def import_3dm(self, path: str) -> tuple[Shape, str]:
+        """Read the surfaces and solids of a Rhino .3dm file (exact NURBS) in mm, with a
+        note on the file's unit and anything skipped."""
+
+    @abstractmethod
     def import_step(self, path: str) -> Shape:
         """Read a STEP file; the returned shape is in millimetres."""
 

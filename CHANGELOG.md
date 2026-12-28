@@ -10,6 +10,17 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Rhino .3dm files (new dependency: rhino3dm, MIT; run
+  `pip install -r requirements.txt`):
+  - Import reads every surface, solid and extrusion as exact NURBS, sews the
+    faces, makes solids of closed shells, and converts the file unit to mm
+    (inch, cm, m, ...). Meshes, curves and points are skipped and counted in
+    the import report. Ported from Pliable, updated for rhino3dm 9.
+  - File > Export Rhino 3DM writes each body as a named closed mesh in mm
+    (rhino3dm cannot write trimmed NURBS), verified by reading it back with
+    rhino3dm (triangle counts, volume, closed). Also in batch export.
+  Real-kernel tests: box + cylinder + sphere import (volume to 1e-5, three
+  solids), inch file scaled, export read back.
 - Tool pack:
   - Chamfer by two distances or by distance and angle; variable-radius fillet
     (start radius to end radius along each edge). Fillet / Chamfer dialogs

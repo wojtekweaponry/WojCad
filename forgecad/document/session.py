@@ -113,6 +113,9 @@ class Session:
         elif fmt == "3mf":
             from forgecad.exchange.threemf import export_3mf
             report = export_3mf(self.kernel, shapes, [f.name for f in bodies], path, quality)
+        elif fmt == "3dm":
+            from forgecad.exchange.rhino import export_3dm
+            report = export_3dm(self.kernel, shapes, [f.name for f in bodies], path, quality)
         else:
             raise ExchangeError(f"Unsupported export format '{fmt}'.")
         if stale:
@@ -216,7 +219,7 @@ class Session:
         return self.export(path, "step", unit)
 
 
-_EXTENSIONS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges", ".stl": "stl", ".3mf": "3mf"}
+_EXTENSIONS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges", ".stl": "stl", ".3mf": "3mf", ".3dm": "3dm"}
 
 
 def format_from_extension(path: str) -> str:
@@ -224,7 +227,7 @@ def format_from_extension(path: str) -> str:
     ext = os.path.splitext(path)[1].lower()
     if ext not in _EXTENSIONS:
         raise ExchangeError(f"Cannot tell the file format from '{os.path.basename(path)}'. "
-                            "Use .step, .stp, .iges, .igs, .stl or .3mf.")
+                            "Use .step, .stp, .iges, .igs, .stl, .3mf or .3dm.")
     return _EXTENSIONS[ext]
 
 

@@ -504,6 +504,9 @@ class FakeKernel(GeometryKernel):
         with open(path, "w", encoding="ascii") as fh:
             fh.write(f"ISO-10303-21;\n/* fake */ {marker}\n{json.dumps(native)}\n")
 
+    def import_3dm(self, path):
+        raise KernelError("The analytic test kernel cannot read .3dm files.")
+
     def import_step(self, path) -> Shape:
         try:
             with open(path, "r", encoding="ascii") as fh:

@@ -24,7 +24,8 @@ from forgecad.kernel.types import Shape, ShapeDiagnosis
 from forgecad.exchange.native import NATIVE_FORMATS
 
 FORMATS = {".step": "step", ".stp": "step", ".iges": "iges", ".igs": "iges", ".stl": "stl",
-           **{ext: "native" for ext in NATIVE_FORMATS}}
+           **{ext: "native" for ext in NATIVE_FORMATS},
+           ".3dm": "3dm"}   # read directly (rhino3dm), not through cadmpeg
 HEAL_POLICIES = ("auto", "always", "never")
 DEFAULT_TOLERANCE = 0.01   # mm; gaps up to this size are closed when sewing
 
@@ -81,6 +82,8 @@ def import_geometry(kernel: GeometryKernel, path: str, heal: str = "auto",
             shape = kernel.import_step(converted)
         elif fmt == "stl":
             shape = kernel.import_stl(path)
+        elif fmt == "3dm":
+            shape, note = kernel.import_3dm(path)
         else:
             shape = kernel.import_step(path) if fmt == "step" else kernel.import_iges(path)
     except KernelError as exc:
