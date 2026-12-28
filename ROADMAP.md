@@ -98,6 +98,11 @@ distances, radii and angles that stay editable in the tree; and edits that
 find their face again when an earlier change moves it. Next: a tangent
 rule, several locked dimensions solved together (needs a small 3D solver),
 and angles about slanted hinge lines.
+
+Since 0.9.0: reference planes (offset, angle through an edge, tangent to a
+cylinder, midway, three points) that sketches and cuts follow; kept
+relationships between faces (keep coplanar, coaxial, offset) stored in the
+tree and re-applied on every recompute.
 Mesh imports (STL) get holes, counterbores, countersinks, bosses and rounds
 rebuilt as real geometry; spheres and tori are next there.
 
@@ -135,6 +140,10 @@ Started in 0.5.0: drawings (HLR views with overall dimensions) and 2D
 profile-cutting G-code. Since then: kerf compensation (0.7.0), sheet-metal
 flat patterns (0.6.0), and 3-axis raster finishing with ForgeCAD's own
 drop-cutter (0.7.0; opencamlib has no wheels for current Python).
+Assemblies started after 0.9.0: parts placed by mate, align and axial
+mates, interference check, STEP export, File > Open Assembly and a
+command-line tool. Next: picking mates by clicking faces in the 3D view, an
+assembly tree with show/hide, and parts that move within limits.
 Next: roughing (step-downs / waterline) and rest machining, router mode with
 tool-radius offset for 2D profiles, pattern along a path, detail dimensions
 and hole callouts on drawings.
