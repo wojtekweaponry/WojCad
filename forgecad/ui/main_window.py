@@ -119,6 +119,11 @@ class MainWindow(QMainWindow):
         self.canvas.polygonDrawn.connect(
             lambda cx, cy, vx, vy: self._sketch_cmd(AddPolygon, cx, cy, vx, vy, self.canvas.polygon_sides))
         self.canvas.slotDrawn.connect(lambda *a: self._sketch_cmd(AddSlot, *a))
+        from forgecad.commands.modeling import AddArc3pt, AddTangentArc, ExtendSketch, TrimSketch
+        self.canvas.arc3Drawn.connect(lambda *a: self._sketch_cmd(AddArc3pt, *a))
+        self.canvas.tangentArcDrawn.connect(lambda eid, end, x, y: self._sketch_cmd(AddTangentArc, eid, x, y, end))
+        self.canvas.trimRequested.connect(lambda eid, x, y: self._sketch_cmd(TrimSketch, eid, x, y))
+        self.canvas.extendRequested.connect(lambda lid, end: self._sketch_cmd(ExtendSketch, lid, end))
         self.canvas.pointMoved.connect(lambda pid, x, y: self._sketch_cmd(MoveSketchPoint, pid, x, y))
         self.canvas.pointEditRequested.connect(self._edit_point)
         self.canvas.circleEditRequested.connect(self._edit_circle)
@@ -189,7 +194,11 @@ class MainWindow(QMainWindow):
         self.act_line = a("&Line", lambda: self.canvas.set_tool("line"), "L", True)
         self.act_rect = a("&Rectangle", lambda: self.canvas.set_tool("rectangle"), "R", True)
         self.act_circle = a("&Circle", lambda: self.canvas.set_tool("circle"), "C", True)
-        self.act_arc = a("&Arc", lambda: self.canvas.set_tool("arc"), "A", True)
+        self.act_arc = a("&Arc (centre, start, end)", lambda: self.canvas.set_tool("arc"), "A", True)
+        self.act_arc3 = a("Arc Through &3 Points", lambda: self.canvas.set_tool("arc3"), None, True)
+        self.act_tangent_arc = a("&Tangent Arc", lambda: self.canvas.set_tool("tangent_arc"), "Shift+T", True)
+        self.act_trim = a("Tri&m", lambda: self.canvas.set_tool("trim"), "X", True)
+        self.act_extend = a("E&xtend", lambda: self.canvas.set_tool("extend"), "Shift+X", True)
         self.act_polygon = a("&Polygon...", self._choose_polygon, None, True)
         self.act_slot = a("Sl&ot", lambda: self.canvas.set_tool("slot"), None, True)
         self.act_fillet_corner = a("Fillet &Corner...", self.fillet_corner)
@@ -204,7 +213,8 @@ class MainWindow(QMainWindow):
         tools = QActionGroup(self)
         self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
                               "circle": self.act_circle, "arc": self.act_arc, "polygon": self.act_polygon,
-                              "slot": self.act_slot}
+                              "slot": self.act_slot, "arc3": self.act_arc3, "tangent_arc": self.act_tangent_arc,
+                              "trim": self.act_trim, "extend": self.act_extend}
         for act in self._tool_actions.values():
             tools.addAction(act)
         self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,

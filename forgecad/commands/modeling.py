@@ -125,6 +125,88 @@ class AddArc(Command):
 
 @register_command
 @dataclass
+class AddArc3pt(Command):
+    """Arc from (x1, y1) through (x2, y2) to (x3, y3)."""
+
+    name = "sketch_add_arc_3pt"
+    label = "Add 3-point arc"
+    sketch_id: str = ""
+    x1: float = 0.0
+    y1: float = 0.0
+    x2: float = 0.0
+    y2: float = 0.0
+    x3: float = 0.0
+    y3: float = 0.0
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": [_sketch(document, self.sketch_id).sketch.add_arc_3pt(
+            self.x1, self.y1, self.x2, self.y2, self.x3, self.y3)]}
+
+
+@register_command
+@dataclass
+class AddTangentArc(Command):
+    """Arc leaving the end of line or arc `from_id` tangentially and ending at (x, y);
+    `end` names the end point when both ends are free."""
+
+    name = "sketch_add_tangent_arc"
+    label = "Add tangent arc"
+    sketch_id: str = ""
+    from_id: str = ""
+    x: float = 0.0
+    y: float = 0.0
+    end: str = ""
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": [_sketch(document, self.sketch_id).sketch.add_tangent_arc(
+            self.from_id, self.x, self.y, self.end)]}
+
+
+@register_command
+@dataclass
+class TrimSketch(Command):
+    """Cut away the piece of a line, arc or circle around (x, y) between its crossings."""
+
+    name = "sketch_trim"
+    label = "Trim"
+    sketch_id: str = ""
+    entity_id: str = ""
+    x: float = 0.0
+    y: float = 0.0
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"entity_ids": _sketch(document, self.sketch_id).sketch.trim(self.entity_id, self.x, self.y)}
+
+
+@register_command
+@dataclass
+class ExtendSketch(Command):
+    """Lengthen a line from its end `end` (or its free end) to the next geometry ahead."""
+
+    name = "sketch_extend"
+    label = "Extend"
+    sketch_id: str = ""
+    line_id: str = ""
+    end: str = ""
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        return {"point_id": _sketch(document, self.sketch_id).sketch.extend(self.line_id, self.end)}
+
+
+@register_command
+@dataclass
 class AddPolygon(Command):
     """Regular polygon from its centre and one corner."""
 

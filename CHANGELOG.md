@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Sketch tools: Arc Through 3 Points; Tangent Arc (click the end of a line or
+  arc, then where the arc ends; it stays tangent); Trim (click the piece of a
+  line, arc or circle to cut away between crossings; a circle becomes an
+  arc); Extend (click near a line end to lengthen it to the next line, arc or
+  circle). Shortcuts: Shift+T tangent arc, X trim, Shift+X extend. Each is also
+  a command (`sketch_add_arc_3pt`, `sketch_add_tangent_arc`, `sketch_trim`,
+  `sketch_extend`) and is undoable.
 - Driving dimensions on the solid (Selection > Driving Dimension, Shift+D):
   pick two parallel flat faces (the one to move first) for a distance, or one
   hole / boss wall for its radius, and type the value. The face moves (with

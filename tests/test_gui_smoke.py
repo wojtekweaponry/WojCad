@@ -648,3 +648,39 @@ def test_driving_dimension_action(app, fake_kernel, monkeypatch):
     assert dim.result.native["volume"] == pytest.approx(30000.0)
     s.document.dirty = False
     win.close()
+
+
+def test_arc_trim_extend_tools_in_window(app, fake_kernel):
+    from PySide6.QtCore import QPointF
+    from forgecad.commands.modeling import AddLine, CreateSketch
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win._enter_sketch(sid)
+    for tool in ("arc3", "tangent_arc", "trim", "extend"):
+        win.canvas.set_tool(tool)
+        assert win._tool_actions[tool].isChecked()
+    sk = lambda: win.session.document.find(sid).sketch  # noqa: E731
+    # three clicks of the 3-point arc tool make an arc
+    win.canvas.set_tool("arc3")
+    for pt in ((0.0, 0.0), (10.0, 10.0), (20.0, 0.0)):
+        win.canvas._place(pt)
+    assert len(sk().arcs) == 1
+    # tangent arc: pick the end of a line on screen, then place the end
+    lid = win.session.execute(AddLine(sid, 0.0, -20.0, 20.0, -20.0))["entity_ids"][0]
+    win.canvas.set_tool("tangent_arc")
+    win.canvas._pick_tool(win.canvas._to_screen(19.5, -20.0))
+    win.canvas._place((30.0, -10.0))
+    assert len(sk().arcs) == 2
+    # extend a short line to a wall, then trim the wall's upper part away
+    wall = win.session.execute(AddLine(sid, 60.0, -30.0, 60.0, 30.0))["entity_ids"][0]
+    stub = win.session.execute(AddLine(sid, 40.0, 5.0, 45.0, 5.0))["entity_ids"][0]
+    win.canvas.set_tool("extend")
+    win.canvas._pick_tool(win.canvas._to_screen(44.8, 5.0))
+    assert max(sk().points[sk().lines[stub].p1].x, sk().points[sk().lines[stub].p2].x) == 60.0
+    win.canvas.set_tool("trim")
+    win.canvas._pick_tool(win.canvas._to_screen(60.0, 20.0))
+    ys = sorted((sk().points[sk().lines[wall].p1].y, sk().points[sk().lines[wall].p2].y))
+    assert ys == [-30.0, 5.0]
+    assert isinstance(QPointF(), QPointF) and lid in sk().lines
+    win.session.document.dirty = False
+    win.close()

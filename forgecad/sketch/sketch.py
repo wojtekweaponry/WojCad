@@ -179,6 +179,231 @@ class Sketch:
         self.arcs[aid] = Arc(aid, self.add_point(cx, cy), start_id, end_id)
         return aid
 
+    def add_arc_3pt(self, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -> str:
+        """Arc from (x1, y1) through (x2, y2) to (x3, y3)."""
+        _finite(x1, y1, x2, y2, x3, y3)
+        centre = _circumcentre((x1, y1), (x2, y2), (x3, y3))
+        if centre is None:
+            raise ProfileError("The three points are in a line; an arc needs them on a curve.")
+        cx, cy = centre
+        # counter-clockwise from the first point, does the arc pass the middle point
+        # before the last? Then it runs first -> last, otherwise last -> first
+        a1, a2, a3 = (math.atan2(y - cy, x - cx) for x, y in ((x1, y1), (x2, y2), (x3, y3)))
+        through = (a2 - a1) % (2 * math.pi) < (a3 - a1) % (2 * math.pi)
+        if through:
+            return self._arc_exact(cx, cy, (x1, y1), (x3, y3))
+        return self._arc_exact(cx, cy, (x3, y3), (x1, y1))
+
+    def add_tangent_arc(self, from_id: str, x: float, y: float, end: str = "") -> str:
+        """Arc that leaves the free end of line or arc `from_id` tangentially and ends at
+        (x, y). `end` ("start"/"end" point id or "") picks which end when both are free.
+        A tangent constraint keeps the two smooth."""
+        _finite(x, y)
+        point_id, direction = self._free_end_direction(from_id, end)
+        p = self.points[point_id]
+        nx, ny = -direction[1], direction[0]              # left of the direction of travel
+        dx, dy = x - p.x, y - p.y
+        along = nx * dx + ny * dy
+        if abs(along) < MIN_SIZE * 1e-3 or math.hypot(dx, dy) < MIN_SIZE:
+            raise ProfileError("The arc end lies straight ahead; use a line there.")
+        s = (dx * dx + dy * dy) / (2 * along)
+        cx, cy = p.x + nx * s, p.y + ny * s
+        snapshot = self.to_dict()
+        try:
+            end_id = self.add_point(x, y, reuse=True)
+            aid = self._new_id("a")
+            centre = self.add_point(cx, cy)
+            # s > 0: the centre is on the left, the arc turns left (counter-clockwise)
+            self.arcs[aid] = Arc(aid, centre, point_id, end_id) if s > 0 else Arc(aid, centre, end_id, point_id)
+            self._check_geometry()
+            try:
+                self.add_constraint("tangent", (from_id, aid))
+            except ProfileError:
+                pass        # already held by other constraints (or redundant): the arc is tangent as drawn
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+        return aid
+
+    def _free_end_direction(self, entity_id: str, end: str) -> tuple[str, tuple[float, float]]:
+        """(end point id, unit direction of travel leaving the entity there)."""
+        if entity_id in self.lines:
+            ln = self.lines[entity_id]
+            ends = [(ln.p2, ln.p1), (ln.p1, ln.p2)]
+        elif entity_id in self.arcs:
+            arc = self.arcs[entity_id]
+            ends = [(arc.end, None), (arc.start, None)]
+        else:
+            raise ProfileError("A tangent arc continues from a line or an arc.")
+        uses = {pid: 0 for pid in self.points}
+        for ln in self.lines.values():
+            uses[ln.p1] += 1
+            uses[ln.p2] += 1
+        for a in self.arcs.values():
+            uses[a.start] += 1
+            uses[a.end] += 1
+        choices = [e for e in ends if (end and e[0] == end) or (not end and uses[e[0]] == 1)]
+        if not choices:
+            choices = [e for e in ends if not end or e[0] == end]
+        if not choices:
+            raise ProfileError("That point is not an end of the line or arc.")
+        pid, other = choices[0]
+        p = self.points[pid]
+        if entity_id in self.lines:
+            q = self.points[other]
+            d = math.hypot(p.x - q.x, p.y - q.y)
+            return pid, ((p.x - q.x) / d, (p.y - q.y) / d)
+        arc = self.arcs[entity_id]
+        c = self.points[arc.center]
+        rx, ry = p.x - c.x, p.y - c.y
+        r = math.hypot(rx, ry)
+        # arcs run counter-clockwise from start to end: leaving the end goes on CCW,
+        # leaving the start goes clockwise
+        if pid == arc.end:
+            return pid, (-ry / r, rx / r)
+        return pid, (ry / r, -rx / r)
+
+    def _arc_exact(self, cx, cy, start, end) -> str:
+        """Arc with exactly these points (all on one circle), counter-clockwise start -> end."""
+        r = math.hypot(start[0] - cx, start[1] - cy)
+        if r < MIN_SIZE:
+            raise ProfileError("An arc needs a radius greater than zero.")
+        aid = self._new_id("a")
+        self.arcs[aid] = Arc(aid, self.add_point(cx, cy), self.add_point(*start, reuse=True),
+                             self.add_point(*end, reuse=True))
+        return aid
+
+    # --- trim and extend ----------------------------------------------------
+    def trim(self, entity_id: str, x: float, y: float) -> list[str]:
+        """Cut away the piece of a line, arc or circle around (x, y) that lies between
+        its crossings with other sketch geometry (or its own end). Returns the ids of
+        what is left of it (0, 1 or 2 pieces)."""
+        _finite(x, y)
+        snapshot = self.to_dict()
+        try:
+            return self._trim(entity_id, x, y)
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+
+    def _trim(self, entity_id: str, x: float, y: float) -> list[str]:
+        cuts = self._crossings(entity_id)
+        if entity_id in self.lines:
+            ln = self.lines[entity_id]
+            a, b = self.points[ln.p1], self.points[ln.p2]
+            t = _project_t((a.x, a.y), (b.x, b.y), (x, y))
+            inner = sorted(c for c in cuts if 1e-9 < c < 1 - 1e-9)
+            lo = max([0.0] + [c for c in inner if c < t])
+            hi = min([1.0] + [c for c in inner if c > t])
+            keep = []
+            at = lambda u: (a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u)  # noqa: E731
+            if lo == 0.0 and hi == 1.0:
+                self.remove([entity_id])
+                return []
+            if lo > 0.0:
+                pid = self.add_point(*at(lo))
+                old_p2, ln.p2 = ln.p2, pid
+                keep.append(entity_id)
+                if hi < 1.0:
+                    keep.append(self.add_line_between(self.add_point(*at(hi)), old_p2))
+            else:
+                ln.p1 = self.add_point(*at(hi))
+                keep.append(entity_id)
+            self.remove([])
+            self._check_geometry()
+            return keep
+        if entity_id in self.arcs or entity_id in self.circles:
+            if entity_id in self.circles:
+                circle = self.circles[entity_id]
+                c = self.points[circle.center]
+                cx, cy, r, a0, sweep = c.x, c.y, circle.radius, 0.0, 2 * math.pi
+            else:
+                arc = self.arcs[entity_id]
+                c, s, e = self.points[arc.center], self.points[arc.start], self.points[arc.end]
+                cx, cy = c.x, c.y
+                r = math.hypot(s.x - cx, s.y - cy)
+                a0 = math.atan2(s.y - cy, s.x - cx)
+                sweep = (math.atan2(e.y - cy, e.x - cx) - a0) % (2 * math.pi)
+            u = ((math.atan2(y - cy, x - cx) - a0) % (2 * math.pi))
+            inner = sorted(cu for cu in cuts if 1e-9 < cu < sweep - 1e-9)
+            full = entity_id in self.circles
+            if full:
+                inner = sorted({round(cu % (2 * math.pi), 12) for cu in cuts})
+                if len(inner) < 2:
+                    raise ProfileError("Trimming a circle needs at least two crossings with other geometry.")
+                ring = inner + [inner[0] + 2 * math.pi]
+                uu = u if u >= inner[0] else u + 2 * math.pi
+                lo = max(cu for cu in ring if cu <= uu)
+                hi = min(cu for cu in ring if cu > uu)
+                # the rest of the circle becomes an arc from hi round to lo
+                pt = lambda ang: (cx + r * math.cos(a0 + ang), cy + r * math.sin(a0 + ang))  # noqa: E731
+                del self.circles[entity_id]
+                aid = self._arc_exact(cx, cy, pt(hi), pt(lo))
+                self.remove([])
+                self._check_geometry()
+                return [aid]
+            lo = max([0.0] + [cu for cu in inner if cu < u])
+            hi = min([sweep] + [cu for cu in inner if cu > u])
+            pt = lambda ang: (cx + r * math.cos(a0 + ang), cy + r * math.sin(a0 + ang))  # noqa: E731
+            if lo == 0.0 and hi == sweep:
+                self.remove([entity_id])
+                return []
+            keep = []
+            arc = self.arcs[entity_id]
+            if lo > 0.0:
+                old_end, arc.end = arc.end, self.add_point(*pt(lo))
+                keep.append(entity_id)
+                if hi < sweep:
+                    nid = self._new_id("a")
+                    self.arcs[nid] = Arc(nid, arc.center, self.add_point(*pt(hi)), old_end)
+                    keep.append(nid)
+            else:
+                arc.start = self.add_point(*pt(hi))
+                keep.append(entity_id)
+            self.remove([])
+            self._check_geometry()
+            return keep
+        raise ProfileError("Trim works on lines, arcs and circles.")
+
+    def extend(self, line_id: str, end: str = "") -> str:
+        """Lengthen a line from one end (its free end, or the point id `end`) to the
+        nearest line, arc or circle ahead. Returns the moved end point id."""
+        if line_id not in self.lines:
+            raise ProfileError("Extend works on lines.")
+        snapshot = self.to_dict()
+        try:
+            pid, direction = self._free_end_direction(line_id, end)
+            p = self.points[pid]
+            best = None
+            for other in list(self.lines) + list(self.arcs) + list(self.circles):
+                if other == line_id:
+                    continue
+                for qx, qy in _hits(self, other, (p.x, p.y), direction):
+                    d = (qx - p.x) * direction[0] + (qy - p.y) * direction[1]
+                    if d > MIN_SIZE and (best is None or d < best[0]):
+                        best = (d, qx, qy)
+            if best is None:
+                raise ProfileError("Nothing lies ahead of that line end to extend it to.")
+            p.x, p.y = best[1], best[2]
+            self._check_geometry()
+            if self.constraints and not cs.solve_sketch(self):
+                raise ProfileError("The constraints do not allow extending that line.")
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+        return pid
+
+    def _crossings(self, entity_id: str) -> list[float]:
+        """Parameters along the entity where other lines, arcs and circles cross it:
+        t in [0, 1] for a line, the angle from the start for an arc or circle."""
+        out = []
+        for other in list(self.lines) + list(self.arcs) + list(self.circles):
+            if other == entity_id or other in self.construction and entity_id not in self.construction:
+                continue
+            for q in _intersections(self, entity_id, other):
+                out.append(_param(self, entity_id, q))
+        return out
+
     def add_circle(self, cx: float, cy: float, radius: float) -> str:
         _finite(cx, cy, radius)
         if radius < MIN_SIZE:
@@ -541,3 +766,117 @@ class Sketch:
                 if i[1:].isdigit()]
         sk._next = max([sk._next, *(u + 1 for u in used)])
         return sk
+
+
+# --- geometry helpers for arcs, trim and extend ----------------------------------------------
+def _circumcentre(a, b, c):
+    d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+    scale = max(1.0, *(abs(v) for v in (*a, *b, *c))) ** 2
+    if abs(d) < 1e-12 * scale:
+        return None
+    ux = ((a[0] ** 2 + a[1] ** 2) * (b[1] - c[1]) + (b[0] ** 2 + b[1] ** 2) * (c[1] - a[1])
+          + (c[0] ** 2 + c[1] ** 2) * (a[1] - b[1])) / d
+    uy = ((a[0] ** 2 + a[1] ** 2) * (c[0] - b[0]) + (b[0] ** 2 + b[1] ** 2) * (a[0] - c[0])
+          + (c[0] ** 2 + c[1] ** 2) * (b[0] - a[0])) / d
+    return ux, uy
+
+
+def _project_t(a, b, p) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    return ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)
+
+
+def _shape(sk: "Sketch", eid: str):
+    """("line", a, b) | ("round", centre, r, start angle, sweep)."""
+    if eid in sk.lines:
+        ln = sk.lines[eid]
+        a, b = sk.points[ln.p1], sk.points[ln.p2]
+        return ("line", (a.x, a.y), (b.x, b.y))
+    if eid in sk.circles:
+        c = sk.circles[eid]
+        p = sk.points[c.center]
+        return ("round", (p.x, p.y), c.radius, 0.0, 2 * math.pi)
+    arc = sk.arcs[eid]
+    c, s, e = sk.points[arc.center], sk.points[arc.start], sk.points[arc.end]
+    a0 = math.atan2(s.y - c.y, s.x - c.x)
+    sweep = (math.atan2(e.y - c.y, e.x - c.x) - a0) % (2 * math.pi)
+    return ("round", (c.x, c.y), math.hypot(s.x - c.x, s.y - c.y), a0, sweep)
+
+
+def _on(shape, q, tol=1e-9) -> bool:
+    if shape[0] == "line":
+        a, b = shape[1], shape[2]
+        t = _project_t(a, b, q)
+        return -tol <= t <= 1 + tol
+    _k, c, r, a0, sweep = shape
+    if sweep >= 2 * math.pi - 1e-12:
+        return True
+    u = (math.atan2(q[1] - c[1], q[0] - c[0]) - a0) % (2 * math.pi)
+    return u <= sweep + tol or u >= 2 * math.pi - tol
+
+
+def _line_round(a, b, c, r, infinite=False):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    fx, fy = a[0] - c[0], a[1] - c[1]
+    A = dx * dx + dy * dy
+    B = 2 * (fx * dx + fy * dy)
+    C = fx * fx + fy * fy - r * r
+    disc = B * B - 4 * A * C
+    if disc < -1e-12 * max(1.0, A * r * r):
+        return []
+    root = math.sqrt(max(disc, 0.0))
+    ts = {(-B - root) / (2 * A), (-B + root) / (2 * A)}
+    return [(a[0] + dx * t, a[1] + dy * t) for t in ts if infinite or -1e-9 <= t <= 1 + 1e-9]
+
+
+def _intersections(sk: "Sketch", e1: str, e2: str) -> list:
+    s1, s2 = _shape(sk, e1), _shape(sk, e2)
+    pts = []
+    if s1[0] == "line" and s2[0] == "line":
+        (a, b), (c, d) = s1[1:], s2[1:]
+        den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])
+        if abs(den) < 1e-15:
+            return []
+        t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den
+        u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den
+        if -1e-9 <= t <= 1 + 1e-9 and -1e-9 <= u <= 1 + 1e-9:
+            pts.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+        return pts
+    if s1[0] == "line" or s2[0] == "line":
+        line, rnd = (s1, s2) if s1[0] == "line" else (s2, s1)
+        return [q for q in _line_round(line[1], line[2], rnd[1], rnd[2]) if _on(rnd, q)]
+    (c1, r1), (c2, r2) = (s1[1], s1[2]), (s2[1], s2[2])
+    d = math.dist(c1, c2)
+    if d < 1e-12 or d > r1 + r2 + 1e-9 or d < abs(r1 - r2) - 1e-9:
+        return []
+    a = (r1 * r1 - r2 * r2 + d * d) / (2 * d)
+    h = math.sqrt(max(r1 * r1 - a * a, 0.0))
+    mx, my = c1[0] + a * (c2[0] - c1[0]) / d, c1[1] + a * (c2[1] - c1[1]) / d
+    for sign in (1, -1) if h > 1e-12 else (1,):
+        q = (mx + sign * h * (c2[1] - c1[1]) / d, my - sign * h * (c2[0] - c1[0]) / d)
+        if _on(s1, q) and _on(s2, q):
+            pts.append(q)
+    return pts
+
+
+def _param(sk: "Sketch", eid: str, q) -> float:
+    shape = _shape(sk, eid)
+    if shape[0] == "line":
+        return _project_t(shape[1], shape[2], q)
+    _k, c, _r, a0, _s = shape
+    return (math.atan2(q[1] - c[1], q[0] - c[0]) - a0) % (2 * math.pi)
+
+
+def _hits(sk: "Sketch", eid: str, origin, direction) -> list:
+    """Where the ray from `origin` along `direction` meets entity `eid`."""
+    far = (origin[0] + direction[0], origin[1] + direction[1])
+    shape = _shape(sk, eid)
+    if shape[0] == "line":
+        a, b = shape[1], shape[2]
+        den = direction[0] * (b[1] - a[1]) - direction[1] * (b[0] - a[0])
+        if abs(den) < 1e-15:
+            return []
+        t = ((a[0] - origin[0]) * (b[1] - a[1]) - (a[1] - origin[1]) * (b[0] - a[0])) / den
+        u = ((a[0] - origin[0]) * direction[1] - (a[1] - origin[1]) * direction[0]) / den
+        return [(origin[0] + t * direction[0], origin[1] + t * direction[1])] if -1e-9 <= u <= 1 + 1e-9 else []
+    return [q for q in _line_round(origin, far, shape[1], shape[2], infinite=True) if _on(shape, q)]

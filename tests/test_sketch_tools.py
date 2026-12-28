@@ -186,3 +186,118 @@ def test_dragging_an_arc_end_keeps_the_dragged_position():
         c, s, e = (sk.points[arc.center], sk.points[arc.start], sk.points[arc.end])
         assert math.hypot(e.x - c.x, e.y - c.y) == pytest.approx(math.hypot(s.x - c.x, s.y - c.y), abs=1e-8)
     assert extract_regions(sk)
+
+
+# --- three-point and tangent arcs, trim and extend ------------------------------------------
+def _arc(sk, aid):
+    a = sk.arcs[aid]
+    c, s, e = sk.points[a.center], sk.points[a.start], sk.points[a.end]
+    return (c.x, c.y), (s.x, s.y), (e.x, e.y)
+
+
+def test_three_point_arc_either_way_round():
+    sk = Sketch()
+    aid = sk.add_arc_3pt(10, 0, 0, 10, -10, 0)            # over the top: counter-clockwise
+    c, s, e = _arc(sk, aid)
+    assert c == pytest.approx((0, 0)) and s == pytest.approx((10, 0)) and e == pytest.approx((-10, 0))
+    bid = sk.add_arc_3pt(10, 20, 0, 10, -10, 20)          # under: runs from the last point
+    c, s, e = _arc(sk, bid)
+    assert c == pytest.approx((0, 20)) and s == pytest.approx((-10, 20)) and e == pytest.approx((10, 20))
+    with pytest.raises(ProfileError):
+        sk.add_arc_3pt(0, 0, 1, 1, 2, 2)
+
+
+def test_tangent_arc_continues_a_line_smoothly():
+    sk = Sketch()
+    lid = sk.add_line(0, 0, 20, 0)
+    aid = sk.add_tangent_arc(lid, 30, 10)                 # quarter turn to the left
+    c, s, e = _arc(sk, aid)
+    assert c == pytest.approx((20, 10)) and s == pytest.approx((20, 0)) and e == pytest.approx((30, 10))
+    rid = sk.add_tangent_arc(aid, 40, 20)                 # S-bend off the arc's end, turning right
+    c, s, e = _arc(sk, rid)
+    assert e == pytest.approx((30, 10)) and s == pytest.approx((40, 20)) and c == pytest.approx((40, 10))
+    with pytest.raises(ProfileError):
+        sk.add_tangent_arc(lid, -10, 0)                   # straight back along the line: no arc
+    # a closed slot drawn with lines and tangent arcs is a valid profile
+    sk = Sketch()
+    a = sk.add_line(0, 0, 30, 0)
+    b = sk.add_tangent_arc(a, 30, 10)
+    c2 = sk.add_line(30, 10, 0, 10)
+    sk.add_tangent_arc(c2, 0, 0)
+    region, = extract_regions(sk)
+    assert region.area == pytest.approx(30 * 10 + math.pi * 25)
+    del b
+
+
+def test_trim_lines_between_crossings():
+    sk = Sketch()
+    h = sk.add_line(0, 0, 30, 0)
+    sk.add_line(10, -5, 10, 5)
+    sk.add_line(20, -5, 20, 5)
+    left, right = sk.trim(h, 15, 0)                       # cut out the middle piece
+    ends = sorted(sorted(((sk.points[sk.lines[i].p1].x), sk.points[sk.lines[i].p2].x)) for i in (left, right))
+    assert ends == [[0, 10], [20, 30]]
+    kept = sk.trim(right, 25, 0)                          # the end piece goes
+    assert kept == [] and right not in sk.lines
+
+
+def test_trim_circle_and_arc():
+    sk = Sketch()
+    cid = sk.add_circle(0, 0, 10)
+    sk.add_line(-20, 0, 20, 0)
+    aid, = sk.trim(cid, 0, -10)                           # remove the lower half
+    c, s, e = _arc(sk, aid)
+    assert s == pytest.approx((10, 0), abs=1e-9) and e == pytest.approx((-10, 0), abs=1e-9) and cid not in sk.circles
+    sk.add_line(5, -20, 5, 20)
+    sk.add_line(-5, -20, -5, 20)
+    pieces = sk.trim(aid, 0, 10)                          # notch the top: two arcs remain
+    assert len(pieces) == 2
+    h = math.sqrt(75)
+    spans = sorted((*_arc(sk, p)[1], *_arc(sk, p)[2]) for p in pieces)
+    assert spans[0] == pytest.approx((-5, h, -10, 0), abs=1e-9)
+    assert spans[1] == pytest.approx((10, 0, 5, h), abs=1e-9)
+    with pytest.raises(ProfileError):
+        Sketch().trim("c9", 0, 0)
+
+
+def test_extend_line_to_line_and_circle():
+    sk = Sketch()
+    lid = sk.add_line(0, 0, 10, 0)
+    sk.add_line(25, -5, 25, 5)
+    pid = sk.extend(lid)
+    assert (sk.points[pid].x, sk.points[pid].y) == pytest.approx((25, 0))
+    sk2 = Sketch()
+    l2 = sk2.add_line(0, 0, 0, 3)
+    sk2.add_circle(0, 20, 5)
+    pid = sk2.extend(l2)
+    assert sk2.points[pid].y == pytest.approx(15)
+    with pytest.raises(ProfileError):
+        Sketch().extend("l1")
+    sk3 = Sketch()
+    l3 = sk3.add_line(0, 0, 10, 0)
+    with pytest.raises(ProfileError, match="Nothing lies ahead"):
+        sk3.extend(l3)
+
+
+def test_new_tools_as_commands(fake_kernel):
+    s = Session(fake_kernel)
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+
+    def sk():
+        return s.document.find(sid).sketch
+    lid = s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 20, "y2": 0})["entity_ids"][0]
+    aid = s.execute_dict({"command": "sketch_add_tangent_arc", "sketch_id": sid, "from_id": lid, "x": 30, "y": 10})["entity_ids"][0]
+    assert aid in sk().arcs
+    three = s.execute_dict({"command": "sketch_add_arc_3pt", "sketch_id": sid,
+                            "x1": 0, "y1": 30, "x2": 10, "y2": 40, "x3": 20, "y3": 30})["entity_ids"][0]
+    assert three in sk().arcs
+    v = s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": 40, "y1": -5, "x2": 40, "y2": 5})["entity_ids"][0]
+    stub = s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": 45, "y1": 2, "x2": 44, "y2": 2})["entity_ids"][0]
+    pid = s.execute_dict({"command": "sketch_extend", "sketch_id": sid, "line_id": stub})["point_id"]
+    assert sk().points[pid].x == pytest.approx(40.0)          # reached the vertical line
+    left = s.execute_dict({"command": "sketch_trim", "sketch_id": sid, "entity_id": v, "x": 40, "y": 4})["entity_ids"]
+    assert left == [v] and max(sk().points[sk().lines[v].p1].y, sk().points[sk().lines[v].p2].y) == pytest.approx(2.0)
+    s.undo()
+    assert len(sk().lines[v].__dict__) and sk().points[sk().lines[v].p2].y == pytest.approx(5.0)
+    with pytest.raises(CommandError):
+        s.execute_dict({"command": "sketch_extend", "sketch_id": sid, "line_id": "nope"})

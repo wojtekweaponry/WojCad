@@ -40,13 +40,17 @@ from forgecad.sketch.sketch import Sketch
 
 SNAP_MM = 1.0
 PICK_PX = 7.0
-TOOLS = ("select", "line", "rectangle", "circle", "arc", "polygon", "slot")
+TOOLS = ("select", "line", "rectangle", "circle", "arc", "arc3", "tangent_arc", "polygon", "slot", "trim", "extend")
 _HINTS = {
     "select": "Select: click geometry (Shift adds), Delete removes. Drag points to move; double-click to type values.",
     "line": "Line: click points; click the first point to close. Esc ends the chain.",
     "rectangle": "Rectangle: click two opposite corners. Esc cancels.",
     "circle": "Circle: click the centre, then a point on the circle. Esc cancels.",
     "arc": "Arc: click the centre, the start, then the end (counter-clockwise). Esc cancels.",
+    "arc3": "3-point arc: click the start, a point on the arc, then the end. Esc cancels.",
+    "tangent_arc": "Tangent arc: click near the end of a line or arc, then where the arc ends. Esc cancels.",
+    "trim": "Trim: click the piece of a line, arc or circle to cut away (between crossings).",
+    "extend": "Extend: click a line near the end to lengthen to the next line, arc or circle.",
     "polygon": "Polygon: click the centre, then a corner. Esc cancels.",
     "slot": "Slot: click both end centres, then a point setting the width. Esc cancels.",
 }
@@ -59,6 +63,10 @@ class SketchCanvas(QWidget):
     arcDrawn = Signal(float, float, float, float, float, float)
     polygonDrawn = Signal(float, float, float, float)
     slotDrawn = Signal(float, float, float, float, float)
+    arc3Drawn = Signal(float, float, float, float, float, float)
+    tangentArcDrawn = Signal(str, str, float, float)       # from entity, its end point, arc end x, y
+    trimRequested = Signal(str, float, float)
+    extendRequested = Signal(str, str)                     # line, end point
     pointMoved = Signal(str, float, float)
     pointEditRequested = Signal(str)
     circleEditRequested = Signal(str)
@@ -350,6 +358,10 @@ class SketchCanvas(QWidget):
         elif self._tool == "slot":
             p.drawLine(self._to_screen(*first), self._to_screen(*(self._clicks[1] if len(self._clicks) > 1 else cur)))
             label = "slot"
+        elif self._tool in ("arc3", "tangent_arc"):
+            for a, b in zip(self._clicks, self._clicks[1:] + [cur]):
+                p.drawLine(self._to_screen(*a), self._to_screen(*b))
+            label = "arc"
         elif self._tool == "arc":
             if len(self._clicks) == 1:
                 p.drawLine(self._to_screen(*first), self._to_screen(*cur))
@@ -415,8 +427,35 @@ class SketchCanvas(QWidget):
                 self._selected.add(hit)
             self.update()
             return
+        if self._tool in ("trim", "extend") or (self._tool == "tangent_arc" and not self._clicks):
+            self._pick_tool(event.position())
+            self.update()
+            return
         self._place(self._snap(event.position(), event.modifiers()))
         self.update()
+
+    def _pick_tool(self, pos: QPointF) -> None:
+        """Trim, extend and the first click of a tangent arc pick existing geometry."""
+        hit = self._pick_entity(pos)
+        sk = self._sketch
+        if hit is None or sk is None:
+            return
+        x, y = self._raw_world(pos)
+        if self._tool == "trim":
+            self.trimRequested.emit(hit, x, y)
+            return
+        if hit in sk.lines:
+            ends = (sk.lines[hit].p1, sk.lines[hit].p2)
+        elif hit in sk.arcs and self._tool == "tangent_arc":
+            ends = (sk.arcs[hit].start, sk.arcs[hit].end)
+        else:
+            return
+        end = min(ends, key=lambda pid: math.hypot(sk.points[pid].x - x, sk.points[pid].y - y))
+        if self._tool == "extend":
+            self.extendRequested.emit(hit, end)
+        else:
+            self._tangent_from = (hit, end)
+            self._clicks = [(sk.points[end].x, sk.points[end].y)]
 
     def _place(self, pt: tuple[float, float]) -> None:
         tool, clicks = self._tool, self._clicks
@@ -434,8 +473,14 @@ class SketchCanvas(QWidget):
             else:
                 self._clicks = [pt]
             return
+        if tool == "tangent_arc":
+            hit, end = getattr(self, "_tangent_from", (None, None))
+            self._clicks = []
+            if hit is not None:
+                self.tangentArcDrawn.emit(hit, end, pt[0], pt[1])
+            return
         clicks.append(pt)
-        needed = 3 if tool in ("arc", "slot") else 2
+        needed = 3 if tool in ("arc", "arc3", "slot") else 2
         if len(clicks) < needed:
             return
         self._clicks = []
@@ -448,6 +493,9 @@ class SketchCanvas(QWidget):
         elif tool == "arc":
             (cx, cy), (sx, sy) = clicks[0], clicks[1]
             self.arcDrawn.emit(cx, cy, sx, sy, pt[0], pt[1])
+        elif tool == "arc3":
+            (x1, y1), (x2, y2) = clicks[0], clicks[1]
+            self.arc3Drawn.emit(x1, y1, x2, y2, pt[0], pt[1])
         elif tool == "slot":
             (x1, y1), (x2, y2) = clicks[0], clicks[1]
             length = math.hypot(x2 - x1, y2 - y1)
