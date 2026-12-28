@@ -131,6 +131,7 @@ def test_mate_by_picking_faces_in_the_window_on_occt(occt_kernel, tmp_path, monk
     from forgecad.ui.main_window import MainWindow
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: pytest.fail(a[2]))
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
     _block(occt_kernel, tmp_path / "base.fcad", 40.0, 30.0, 10.0)
     _block(occt_kernel, tmp_path / "cap.fcad", 10.0, 10.0, 5.0)
@@ -304,6 +305,7 @@ def test_insert_center_edges_and_ground_by_picking_on_occt(occt_kernel, tmp_path
     from forgecad.ui.main_window import MainWindow
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: pytest.fail(a[2]))
     _parts(occt_kernel, tmp_path)
     win = MainWindow(occt_kernel, use_3d_viewport=False)
     said = []

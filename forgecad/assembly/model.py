@@ -375,7 +375,6 @@ def _place(placement: np.ndarray, ties: list) -> np.ndarray:
     Least squares over the part's turn and move, starting from where it is (so it moves
     as little as the mates allow); other starting turns are tried if that start does
     not reach a placement where every mate holds."""
-    from scipy.optimize import least_squares
     start = _warm_start(placement, ties)
     # turn about the middle of the part's references, so a turn does not also swing it away
     refs = [_world(g, start)["point"] for _t, g, _w in ties]
@@ -399,14 +398,44 @@ def _place(placement: np.ndarray, ties: list) -> np.ndarray:
             # a faint pull towards not moving picks the smallest move among all that satisfy the
             # mates (a part free to spin stays as it was) and costs < 1e-9 mm in the mates
             return np.concatenate([mates(x), 1e-5 * x])
-        fit = least_squares(residuals, np.zeros(6), method="lm", xtol=1e-15, ftol=1e-15, gtol=1e-15,
-                            max_nfev=2000)
-        err = float(np.max(np.abs(mates(fit.x))))
+        x = _levenberg_marquardt(residuals, np.zeros(6))
+        err = float(np.max(np.abs(mates(x))))
         if best_err is None or err < best_err - 1e-12:
-            best, best_err = placement_of(fit.x), err
+            best, best_err = placement_of(x), err
         if err < TOL:
             break
     return best
+
+
+def _levenberg_marquardt(f, x: np.ndarray, iterations: int = 200) -> np.ndarray:
+    """Least squares for a handful of unknowns (numpy only): damped Gauss-Newton with a
+    central-difference Jacobian. Stops when a step no longer improves the fit."""
+    r = f(x)
+    cost = float(r @ r)
+    lam = 1e-3
+    for _ in range(iterations):
+        h = 1e-7
+        J = np.empty((r.size, x.size))
+        for i in range(x.size):
+            e = np.zeros_like(x)
+            e[i] = h
+            J[:, i] = (f(x + e) - f(x - e)) / (2 * h)
+        g = J.T @ r
+        A = J.T @ J
+        improved = False
+        while lam < 1e12:
+            step = np.linalg.solve(A + lam * np.diag(np.maximum(np.diag(A), 1e-12)), -g)
+            r_new = f(x + step)
+            c_new = float(r_new @ r_new)
+            if c_new < cost:
+                x, r, lam, improved = x + step, r_new, max(lam / 10, 1e-12), True
+                done = cost - c_new <= 1e-30 + 1e-15 * cost or float(np.max(np.abs(step))) < 1e-14
+                cost = c_new
+                break
+            lam *= 10
+        if not improved or done:
+            break
+    return x
 
 
 class _CenterOn:
