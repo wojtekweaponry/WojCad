@@ -10,6 +10,12 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Two more live rules (Selection > Live Rules): "Concentric faces move
+  together" (on by default; for Stretch: holes and bosses on the axis of a
+  moved round face go with it) and "Symmetric faces follow" (for push/pull
+  and driving dimensions: the mirror-image face across the part moves too).
+  Each edit records only the rules that mean something for it. Stretch now
+  accepts bodies that come back from Booleans as a one-solid compound.
 - Mesh to features now rebuilds cones too: countersinks, chamfered hole
   edges and cone bosses (cone fitted to the mesh vertices). Holes with a
   countersink or counterbore are rebuilt as one revolved shape: a cut

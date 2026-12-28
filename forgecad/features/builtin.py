@@ -64,6 +64,12 @@ class SketchFeature(Feature):
                                     self.sketch.arc_tuples())
 
 
+def _rules_for(kind: str, rules) -> list[str]:
+    """The live rules that mean something for this kind of edit ("offset" or "move")."""
+    from forgecad.kernel.interface import RULES_FOR
+    return [r for r in rules if r in RULES_FOR[kind]]
+
+
 def _frame_dict(plane: Plane) -> dict:
     return {"origin": list(plane.origin), "x_dir": list(plane.x_dir), "normal": list(plane.normal)}
 
@@ -726,7 +732,7 @@ class DrivingDimensionFeature(Feature):
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         shape, self.before = ctx.kernel.drive_dimension(_body(ctx, self.target).result, self.kind, self.faces,
-                                                        self.value, self.rules)
+                                                        self.value, _rules_for("offset", self.rules))
         return shape
 
 
@@ -1048,6 +1054,8 @@ class StretchFeature(Feature):
         self.target, self.faces = "", {}
         self.dx = self.dy = self.dz = self.rx = self.ry = self.rz = 0.0
         self.band, self.continuity = 0.0, "G1"
+        self.rules: list[str] = []
+        self.live_added = 0
 
     def dependencies(self) -> list[str]:
         return [self.target]
@@ -1079,17 +1087,31 @@ class StretchFeature(Feature):
             raise FeatureError("Give a distance or an angle to stretch by.")
         if merged.get("continuity") not in ("G1", "G2"):
             raise FeatureError("Blend must be G1 or G2.")
+        from forgecad.core.errors import KernelError
+        from forgecad.kernel.interface import check_live_rules
+        try:
+            self.rules = check_live_rules(merged.get("rules"))
+        except KernelError as exc:
+            raise FeatureError(str(exc)) from None
         self.target, self.faces, self.continuity = merged["target"], faces, merged["continuity"]
         for k, v in values.items():
             setattr(self, k, v)
 
     def params_to_dict(self) -> dict[str, Any]:
-        return {"target": self.target, "faces": dict(self.faces), "dx": self.dx, "dy": self.dy, "dz": self.dz,
-                "rx": self.rx, "ry": self.ry, "rz": self.rz, "band": self.band, "continuity": self.continuity}
+        out = {"target": self.target, "faces": dict(self.faces), "dx": self.dx, "dy": self.dy, "dz": self.dz,
+               "rx": self.rx, "ry": self.ry, "rz": self.rz, "band": self.band, "continuity": self.continuity}
+        if self.rules:
+            out["rules"] = list(self.rules)
+        return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         move = {k: getattr(self, k) for k in ("dx", "dy", "dz", "rx", "ry", "rz")}
-        return ctx.kernel.stretch(_body(ctx, self.target).result, self.faces, move, self.band, self.continuity)
+        body = _body(ctx, self.target).result
+        faces, self.live_added = self.faces, 0
+        rules = _rules_for("move", self.rules)
+        if rules:
+            faces, self.live_added = ctx.kernel.live_faces(body, self.faces, rules)
+        return ctx.kernel.stretch(body, faces, move, self.band, self.continuity)
 
 
 @register_feature
@@ -1409,10 +1431,11 @@ class PushPullFeature(Feature):
     def compute(self, ctx: ComputeContext) -> Shape | None:
         body = _body(ctx, self.target).result
         faces, self.live_added = self.faces, 0
-        if self.rules:
+        rules = _rules_for("offset", self.rules)
+        if rules:
             # live rules are applied to the body as it is now, so faces that became
             # coplanar or equal upstream move along too
-            faces, self.live_added = ctx.kernel.live_faces(body, self.faces, self.rules)
+            faces, self.live_added = ctx.kernel.live_faces(body, self.faces, rules)
         if self.up_to:
             shape, self.face_count = ctx.kernel.push_pull_up_to(body, faces, self.up_to)
         else:

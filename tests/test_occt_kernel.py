@@ -1594,3 +1594,34 @@ def test_project_face_outline_on_occt(occt_kernel):
     f = s.document.find(sk).sketch
     assert len(f.lines) == 4 and sorted(c.radius for c in f.circles.values()) == pytest.approx([3.3, 3.3])
     assert len(ids) == 6 and not f.construction
+
+
+def test_live_rules_concentric_stretch_and_symmetric_push_on_occt(occt_kernel):
+    from forgecad.kernel import occt_relations as rel
+    s = Session(occt_kernel)
+    base = _box(s)                                         # 40 x 30 x 10
+    end = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=end, cx=40.0, cy=15.0, radius=15.0)
+    rounded = _run(s, command="create_extrude", sketch_id=end, distance=10.0, operation="add", target=base)["feature_id"]
+    top = _run(s, command="create_sketch", plane="XY", offset=10.0)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=top, cx=40.0, cy=15.0, radius=1.0)
+    hid = _run(s, command="create_hole", sketch_id=top, target=rounded, size="M6")["feature_id"]
+    v0 = _vol(s, occt_kernel, hid)
+    assert v0 == pytest.approx(12000 + math.pi * 225 * 10 / 2 - math.pi * 3.3 ** 2 * 10)
+    arc_end = {"select": "cylinder", "radius": 15.0}
+    moved = _run(s, command="create_stretch", target=hid, faces=arc_end, dx=10.0, rules=["concentric"])["feature_id"]
+    f = s.document.find(moved)
+    assert f.live_added == 1 and _vol(s, occt_kernel, moved) == pytest.approx(v0 + 10 * 30 * 10, rel=1e-9)
+    hole = occt_kernel._select_faces(f.result, {"select": "cylinder", "radius": 3.3})[0][0]
+    assert rel._cylinder_key(hole)[1][0] == pytest.approx(50.0)       # the hole went with the end
+    # (stretch also carries a hole lying wholly inside the moving end by itself; the rule
+    # makes it explicit and holds when the hole reaches past the band)
+    t = Session(occt_kernel)
+    box = _box(t)
+    left = {"select": "plane", "normal": "X", "value": 0.0}
+    both = _run(t, command="create_push_pull", target=box, faces=left, distance=5.0, rules=["symmetric"])["feature_id"]
+    assert _vol(t, occt_kernel, both) == pytest.approx(12000 + 2 * 5 * 30 * 10)
+    # rules that do not fit an edit are kept but ignored: offsets keep axes anyway
+    plain = _run(t, command="create_push_pull", target=both, faces={"select": "plane", "normal": "Z", "value": 10.0},
+                 distance=1.0, rules=["concentric"])["feature_id"]
+    assert t.document.find(plain).live_added == 0

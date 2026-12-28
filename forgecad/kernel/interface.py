@@ -107,7 +107,14 @@ Optional "within": [xmin, ymin, zmin, xmax, ymax, zmax] narrows any rule.
 
 
 LIVE_RULES = {"coplanar": "Coplanar faces move together",
-              "equal_radius": "Equal holes and bosses change together"}
+              "equal_radius": "Equal holes and bosses change together",
+              "concentric": "Faces on one axis move together (stretch / move)",
+              "symmetric": "Mirror-image faces follow (push/pull, dimensions)"}
+# which rules mean something for which edit: offsets (push/pull) keep axes anyway, so
+# "concentric" is for moves; a mirror twin of a moved face would have to move the other way
+RULES_FOR = {"offset": ("coplanar", "equal_radius", "symmetric"), "move": ("coplanar", "concentric")}
+_RELATION = {"coplanar": "coplanar", "equal_radius": "equal_radius", "concentric": "coaxial",
+             "symmetric": "symmetric"}
 
 
 def check_live_rules(rules) -> list[str]:
@@ -304,8 +311,9 @@ class GeometryKernel(ABC):
         """Live rules: the face rule `faces` widened by the faces that must move with
         the ones it matches, now, on this shape. "coplanar": faces in the same plane
         (same outward side); "equal_radius": cylinders of the same radius and kind (hole
-        or boss). Returns (rule, number of faces added); the rule is `faces` itself when
-        nothing is added."""
+        or boss); "concentric": cylinders and cones on the same axis; "symmetric": the
+        mirror image across the part's middle. Returns (rule, number of faces added);
+        the rule is `faces` itself when nothing is added."""
 
     @abstractmethod
     def dimension_value(self, shape: Shape, kind: str, faces: Sequence[dict]) -> tuple[float, float]:

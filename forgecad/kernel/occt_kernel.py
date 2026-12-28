@@ -335,9 +335,11 @@ class OcctKernel(GeometryKernel):
         if not picked:
             raise KernelError("No face matches the face rule.")
         added: set[int] = set()
+        from forgecad.kernel.interface import _RELATION
+        wanted = {_RELATION[r] for r in rules}
         for face_id in sorted(picked):
             for found in rel.find_related(topo, face_id):
-                if found["id"] in rules:
+                if found["id"] in wanted:
                     added.update(i for i in found["faces"] if i not in picked)
         if not added:
             return faces, 0
@@ -797,7 +799,12 @@ class OcctKernel(GeometryKernel):
         if continuity not in ("G1", "G2"):
             raise KernelError("Continuity must be G1 (tangent) or G2 (curvature).")
         if shape.native.ShapeType() != ta.TopAbs_SOLID:
-            raise KernelError("Stretch works on one solid body.")
+            # Booleans hand back a compound holding the solid: unwrap one solid
+            solids = TopTools_IndexedMapOfShape()
+            TopExp.MapShapes_s(shape.native, ta.TopAbs_SOLID, solids)
+            if solids.Extent() != 1:
+                raise KernelError("Stretch works on one solid body.")
+            shape = Shape(TopoDS.Solid_s(solids.FindKey(1)))
         chosen = [f for f, _n in self._select_faces(shape, faces)]
         try:
             done = run_stretch(shape.native, chosen, [], [],

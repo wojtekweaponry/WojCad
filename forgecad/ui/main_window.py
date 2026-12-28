@@ -241,6 +241,9 @@ class MainWindow(QMainWindow):
         self.act_rule_coplanar = a("Live Rule: &Coplanar Faces Move Together", lambda: None, None, True)
         self.act_rule_coplanar.setChecked(True)
         self.act_rule_equal = a("Live Rule: &Equal Holes / Bosses Change Together", lambda: None, None, True)
+        self.act_rule_concentric = a("Live Rule: Co&ncentric Faces Move Together", lambda: None, None, True)
+        self.act_rule_concentric.setChecked(True)
+        self.act_rule_symmetric = a("Live Rule: &Symmetric Faces Follow", lambda: None, None, True)
         self.act_sel_pushpull = a("&Push/Pull Selected Faces...", self.pushpull_selection, "Ctrl+P")
         self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
         self.act_sel_info = a("Hole / Boss &Info", self.feature_info_selection, "I")
@@ -268,7 +271,8 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
         rules_menu = select_menu.addMenu("Live R&ules")
-        rules_menu.addActions([self.act_rule_coplanar, self.act_rule_equal])
+        rules_menu.addActions([self.act_rule_coplanar, self.act_rule_equal, self.act_rule_concentric,
+                               self.act_rule_symmetric])
         select_menu.addSeparator()
         select_menu.addAction(self.act_sel_related)
         select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_edit_cut,
@@ -1050,13 +1054,20 @@ class MainWindow(QMainWindow):
         if ok:
             self._run(lambda: self.session.execute(SetMaterial(name)))
 
-    def _live_rules(self) -> list[str]:
+    def _live_rules(self, kind: str = "offset") -> list[str]:
+        """The live rules switched on that apply to this kind of edit ("offset": push/pull
+        and dimensions, "move": stretch)."""
+        from forgecad.kernel.interface import RULES_FOR
         rules = []
         if self.act_rule_coplanar.isChecked():
             rules.append("coplanar")
         if self.act_rule_equal.isChecked():
             rules.append("equal_radius")
-        return rules
+        if self.act_rule_concentric.isChecked():
+            rules.append("concentric")
+        if self.act_rule_symmetric.isChecked():
+            rules.append("symmetric")
+        return [r for r in rules if r in RULES_FOR[kind]]
 
     def pushpull_selection(self) -> None:
         picked = self._picked_rules("face")
@@ -1237,7 +1248,7 @@ class MainWindow(QMainWindow):
         if band is None:
             return
         params = {"command": "create_stretch", "target": picked[0], "faces": picked[1],
-                  "dx": values[0], "dy": values[1], "dz": values[2], "band": band}
+                  "dx": values[0], "dy": values[1], "dz": values[2], "band": band, "rules": self._live_rules("move")}
         self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def edit_hole_selection(self) -> None:

@@ -775,6 +775,7 @@ class CreateStretch(Command):
     rz: float = 0.0
     band: float = 0.0
     continuity: str = "G1"
+    rules: list = field(default_factory=list)     # live rules: "coplanar", "concentric"
 
     def validate(self, document) -> None:
         if self.target not in {f.id for f in document.bodies()}:
@@ -782,7 +783,7 @@ class CreateStretch(Command):
 
     def apply(self, document, kernel) -> dict[str, Any]:
         params = {k: getattr(self, k) for k in ("target", "faces", "dx", "dy", "dz", "rx", "ry", "rz", "band",
-                                                "continuity")}
+                                                "continuity", "rules")}
         feature = create_feature("stretch", document.new_feature_id(), document.unique_name("Stretch"), params)
         document.add_feature(feature)
         return {"feature_id": feature.id}
