@@ -179,6 +179,20 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def measure_report(self, items, body=None):
+        if not items:
+            raise KernelError("Select something to measure.")
+        out = [{"kind": "face", "title": "Flat face", "rows": [{"label": "Area", "value": 100.0, "unit": "mm²"}]}
+               for _ in items]
+        summary = [{"label": "Distance", "value": 10.0, "unit": "mm"}] if len(items) == 2 else []
+        return {"items": out, "summary": summary}
+
+    def body_report(self, shape, density=None):
+        rows = [{"label": "Volume", "value": shape.native["volume"], "unit": "mm³"}]
+        if density is not None:
+            rows.append({"label": "Mass", "value": shape.native["volume"] * density * 1e-6, "unit": "g"})
+        return {"kind": "body", "title": "Body", "rows": rows}
+
     def helical_sweep(self, plane, regions, axis_point, axis_dir, pitch, turns, left=False):
         """Stand-in: a box of the coil's volume (area x 2 pi x 10 x turns), 20 wide."""
         if not regions:

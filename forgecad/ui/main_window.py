@@ -986,22 +986,29 @@ class MainWindow(QMainWindow):
             self._after_create(self._run(lambda: self.session.execute(CreateShell(target, faces, thickness))))
 
     def measure_selection(self) -> None:
+        """Faces, edges or points picked in the 3D view; with nothing picked, the last body."""
+        from forgecad.core.measure_text import format_report
+        if not self._picked:
+            bodies = self.session.document.valid_bodies()
+            if not bodies:
+                self._say("Select faces, edges or points to measure (or build a body to measure it).")
+                return
+            from forgecad.core.materials import DEFAULT_MATERIAL, MATERIALS
+            material = self.session.document.properties.get("material", DEFAULT_MATERIAL)
+            kg_per_m3 = MATERIALS.get(material, MATERIALS[DEFAULT_MATERIAL]) * 1000.0     # stored in g/cm^3
+            result = self._run(lambda: self.kernel.body_report(bodies[-1].result, kg_per_m3))
+            if result:
+                self._say(f"{bodies[-1].name} ({material}): " + format_report({"items": [result]}).split(": ", 1)[1])
+            return
+        if len({fid for fid, _sub in self._picked}) > 1:
+            self._say("Measure items of one body at a time.")
+            return
+        body = self.session.document.find(self._picked[0][0])
         items = [sub for _fid, sub in self._picked]
-        if not items:
-            self._say("Select one or two faces or edges to measure.")
-            return
-        result = self._run(lambda: self.kernel.measure(items))
-        if result is None:
-            return
-        units = {"area": "mm\u00b2", "length": "mm", "radius": "mm", "distance": "mm", "angle_deg": "\u00b0"}
-        parts = []
-        for key, value in result.items():
-            if isinstance(value, tuple):
-                parts.append(f"{key}: ({', '.join(f'{v:.4f}' for v in value)})")
-            else:
-                unit = next((u for k, u in units.items() if key.startswith(k)), "")
-                parts.append(f"{key.replace('_', ' ')}: {value:.4f} {unit}".strip())
-        self._say("Measure - " + "; ".join(parts))
+        result = self._run(lambda: self.kernel.measure_report(items, body.result if body is not None else None))
+        if result:
+            for line in format_report(result).splitlines():
+                self._say("Measure - " + line)
 
     def choose_material(self) -> None:
         from forgecad.core.materials import DEFAULT_MATERIAL, MATERIALS

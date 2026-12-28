@@ -10,6 +10,14 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Better measuring (Selection > Measure, M): each picked face, edge or point
+  is described (flat face width / height / normal, cylinder or fillet radius
+  and sweep, cone angles, arc angle and centre, and the hole it belongs to
+  with its counterbore or countersink); several items get total length or
+  area; two items get the distance and angle, centre-to-centre for two holes
+  and hole-centre-to-face for a hole and a face. With nothing picked, the
+  body's volume, surface area, centre of mass, size and mass in its material.
+  Ported from Pliable. Real-kernel and GUI tests.
 - Helical sweep (Model > Helical Sweep; command `create_helical_sweep`): wind
   a sketch profile along a helix about the sketch X or Y axis or a sketch line
   (springs, coils, thread forms), as a new body or added to / cut from one.

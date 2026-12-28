@@ -489,3 +489,22 @@ def test_helical_and_thread_actions(app, fake_kernel, monkeypatch):
     assert last.type_name == "thread_hole" and last.size == "M6"
     win.session.document.dirty = False
     win.close()
+
+
+def test_measure_selection_and_body(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win._picked = []
+    win.measure_selection()
+    assert "Volume: 12000 mm³" in said[-1] and "Mass: 32.4 g" in said[-1]
+    win._picked = [(base, Shape("a")), (base, Shape("b"))]
+    win.measure_selection()
+    assert said[-1] == "Measure - Together: Distance: 10 mm"
+    win.session.document.dirty = False
+    win.close()

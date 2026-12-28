@@ -237,6 +237,16 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def measure_report(self, items: Sequence[Shape], body: Shape | None = None) -> dict:
+        """Rows describing picked faces, edges or points (what each is, its sizes, the
+        hole it belongs to when `body` is given), totals for several items, and
+        distance / angle / centre distance for two: {"items": [...], "summary": [...]}."""
+
+    @abstractmethod
+    def body_report(self, shape: Shape, density: float | None = None) -> dict:
+        """Volume, surface area, centre of mass, size and mass (density in kg/m^3) of a body."""
+
+    @abstractmethod
     def helical_sweep(self, plane: Plane, regions: Sequence[Region], axis_point: tuple, axis_dir: tuple,
                       pitch: float, turns: float, left: bool = False) -> Shape:
         """Wind each region (lying in a plane through the axis) along a helix about the

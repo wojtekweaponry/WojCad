@@ -450,6 +450,16 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def measure_report(self, items: Sequence[Shape], body: Shape | None = None) -> dict:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_measure as mm
+        topology = ff.Topology(body.native) if body is not None else None
+        return mm.report([i.native for i in items], topology)
+
+    def body_report(self, shape: Shape, density: float | None = None) -> dict:
+        from forgecad.kernel import occt_measure as mm
+        return mm.body_report(shape.native, density)
+
     def helical_sweep(self, plane: Plane, regions: Sequence[Region], axis_point: tuple, axis_dir: tuple,
                       pitch: float, turns: float, left: bool = False) -> Shape:
         from forgecad.kernel import occt_threads as th

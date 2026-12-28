@@ -1206,3 +1206,27 @@ def test_thread_hole_on_occt(occt_kernel):
     assert 40 < removed < 90
     with pytest.raises(KernelError):
         occt_kernel.thread_hole(s.document.find(hid).result, {"select": "plane", "normal": "Z", "value": 10.0}, 1.25)
+
+
+# --- measuring (ported from Pliable) ---------------------------------------------------
+def test_measure_report_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s)
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="counterbore", size="M6")["feature_id"]
+    body = s.document.find(hid).result
+    walls = [Shape(f) for f, _n in occt_kernel._select_faces(body, {"select": "cylinder", "radius": 3.3})]
+    one = occt_kernel.measure_report(walls[:1], body)
+    rows = {r["label"]: r["value"] for r in one["items"][0]["rows"]}
+    assert one["items"][0]["title"] == "Cylinder" and rows["Diameter"] == pytest.approx(6.6)
+    assert rows["Hole"] == "counterbore" and rows["Hole depth"] == "through"
+    two = occt_kernel.measure_report(walls, body)
+    summary = {r["label"]: r["value"] for r in two["summary"]}
+    assert summary["Center distance"] == pytest.approx(math.hypot(20, 10))        # holes at (10,10) and (30,20)
+    side = Shape(occt_kernel._select_faces(body, {"select": "plane", "normal": "X", "value": 0.0})[0][0])
+    summary = {r["label"]: r["value"] for r in occt_kernel.measure_report([walls[0], side], body)["summary"]}
+    assert summary["Center to face"] == pytest.approx(10.0)
+    rep = occt_kernel.body_report(body, 2700.0)
+    rows = {r["label"]: r["value"] for r in rep["rows"]}
+    assert rows["Mass"] == pytest.approx(rows["Volume"] * 2.7e-3) and rows["Size (X x Y x Z)"] == "40 x 30 x 10"
+    from forgecad.core.measure_text import format_report
+    assert "Center distance: 22.361 mm" in format_report(two)
