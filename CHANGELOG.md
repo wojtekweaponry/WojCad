@@ -10,6 +10,17 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Assembly drawings: New Drawing accepts an assembly (.fcasm, or the open
+  assembly) and draws all its placed parts; views start without hidden lines.
+  Parts List puts the bill of materials above the title block (item, part,
+  quantity, material from each part file; a part used twice is one row with
+  quantity 2; headings at the bottom, items numbered upward). Balloon All
+  Parts puts one numbered balloon per part around the selected view, its
+  leader on that part, numbered as in the parts list. The title block weight
+  adds each part at its own material. PDF and DXF carry the table. Tested
+  (real kernel): a base with the same pad used twice lists base x1 and pad x2
+  with their materials, balloons 1 and 2 point at their parts, PDF and DXF
+  written and read back, the drawing reopens with its three components.
 - Drawings: section views, detail views and angle dimensions (Drawing tab).
   Section: click the two ends of a cutting line across a front, top or side
   view (ends snap to centres and corners), then where the section goes; the

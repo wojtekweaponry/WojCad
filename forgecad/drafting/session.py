@@ -31,6 +31,7 @@ class DraftSession:
         self._redo: list = []
         self.dirty = False
         self.detached = 0
+        self.components: list = []        # assemblies: [(name, part file, shape, material)]
         if self.shapes is None:
             self.load_part()
         self.refresh()
@@ -40,6 +41,19 @@ class DraftSession:
         path = self.drawing.part_path()
         if not os.path.isfile(path):
             raise DrawingError(f"The part file '{path}' is missing.")
+        self.components = []
+        if path.lower().endswith(".fcasm"):
+            from forgecad.assembly.model import load_assembly, solve
+            asm = load_assembly(path)
+            result = solve(asm, self.kernel)
+            base = os.path.dirname(os.path.abspath(path))
+            for comp in asm.components:
+                source = comp.source if os.path.isabs(comp.source) else os.path.join(base, comp.source)
+                self.components.append((comp.name, source, result["placed"][comp.name], _material_of(source)))
+            self.shapes = [c[2] for c in self.components]
+            self.material = ""
+            self._projections = {}
+            return
         if path.lower().endswith(".fcad"):
             from forgecad.document.session import Session
             session = Session.open(path, self.kernel)
@@ -132,8 +146,11 @@ class DraftSession:
     def weight_text(self) -> str:
         try:
             from forgecad.core.materials import mass_grams
-            volume = sum(self.kernel.signature(s).volume for s in self.shapes)
-            grams = mass_grams(volume, self.material) if self.material else 0.0
+            if self.components:                      # an assembly: each part at its own material
+                grams = sum(mass_grams(self.kernel.signature(c[2]).volume, c[3]) for c in self.components if c[3])
+            else:
+                volume = sum(self.kernel.signature(s).volume for s in self.shapes)
+                grams = mass_grams(volume, self.material) if self.material else 0.0
         except (ForgeCadError, KeyError, ValueError):
             return ""
         if not grams:
@@ -209,6 +226,10 @@ class DraftSession:
                     place_views(self.drawing, sheet, projections, [o], common if o != "iso" else None)
                     sheet.name = f"Sheet {len(self.drawing.sheets)} – {o.capitalize()}"
                     sheets.append(sheet)
+            if self.components:                      # assemblies read better without hidden lines
+                for sheet in sheets:
+                    for v in sheet.views:
+                        v.hidden = False
             return sheets
         return self.change(run)
 
@@ -508,6 +529,80 @@ class DraftSession:
         self.change(run)
         return added
 
+    def bill_of_materials(self) -> list:
+        """Rows of the parts list: [{"item", "part", "qty", "material", "names"}], one per part
+        file, numbered in assembly order."""
+        rows: list = []
+        for name, source, _shape, material in self.components:
+            part = os.path.splitext(os.path.basename(source))[0]
+            for r in rows:
+                if r["source"] == source:
+                    r["qty"] += 1
+                    r["names"].append(name)
+                    break
+            else:
+                rows.append({"item": len(rows) + 1, "part": part, "qty": 1, "material": material,
+                             "source": source, "names": [name]})
+        return rows
+
+    def add_parts_list(self, sheet: Sheet, at=None) -> dict:
+        """The parts list table (assemblies), above the title block unless placed."""
+        if not self.components:
+            raise DrawingError("A parts list needs a drawing of an assembly (.fcasm).")
+        if any(a["type"] == "parts_list" for a in sheet.annotations):
+            raise DrawingError("This sheet already has a parts list.")
+        from forgecad.drafting.model import text_height, title_block_rect
+        x, y, w, h = title_block_rect(self.drawing, sheet)
+        clear = 1.4 * text_height(self.drawing, sheet)          # above the file-name line
+        ann = {"id": new_id(), "type": "parts_list", "sheet_at": list(at) if at else [x, y + h + clear]}
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def balloon_parts(self, view_id: str) -> list:
+        """One numbered balloon per part (matching the parts list), its leader on that part
+        as seen in the view, the balloons set around the view."""
+        if not self.components:
+            raise DrawingError("Balloons for parts need a drawing of an assembly (.fcasm).")
+        sheet, view = self.drawing.find_view(view_id)
+        if view.kind != "standard":
+            raise DrawingError("Balloon the parts in a front, top, side or isometric view.")
+        rows = self.bill_of_materials()
+        item_of = {name: r["item"] for r in rows for name in r["names"]}
+        done_items = {str(a.get("text")) for a in sheet.annotations if a["type"] == "balloon" and a.get("view") == view_id}
+        g = self.geoms[view.id]
+        bx = (g.bounds[0] + g.bounds[2]) / 2
+        by = (g.bounds[1] + g.bounds[3]) / 2
+        reach = max(g.bounds[2] - g.bounds[0], g.bounds[3] - g.bounds[1]) / 2
+        added = []
+
+        def run():
+            seen = set()
+            for name, _source, shape, _m in self.components:
+                item = item_of[name]
+                if item in seen or str(item) in done_items:
+                    continue
+                seen.add(item)
+                try:
+                    visible, _hidden = self.kernel.projected_view([shape], view.orient)
+                except (KernelError, ForgeCadError):
+                    continue
+                pts = view_geometry(visible, []).points
+                if not pts:
+                    continue
+                # the part's own outline point nearest its middle, and a balloon out beyond it
+                own = view_geometry(visible, []).bounds
+                cx, cy = (own[0] + own[2]) / 2, (own[1] + own[3]) / 2
+                px, py, _k = min(pts, key=lambda p: math.hypot(p[0] - cx, p[1] - cy))
+                dx, dy = px - bx, py - by
+                n = math.hypot(dx, dy) or 1.0
+                ox, oy = bx + dx / n * (reach + 12.0 / view.scale), by + dy / n * (reach + 12.0 / view.scale)
+                ann = {"id": new_id(), "type": "balloon", "sheet_at": list(to_paper(view, ox, oy)),
+                       "text": str(item), "view": view.id, "leader_view_point": [px, py], "leader_free": True}
+                sheet.annotations.append(ann)
+                added.append(ann)
+        self.change(run)
+        return added
+
     def hole_facts(self, view: View, cx: float, cy: float, r: float) -> dict:
         """Depth, through and counterbore / countersink of the hole behind a circle,
         found on the 3D part (empty when it is not a hole, e.g. a boss end)."""
@@ -614,6 +709,19 @@ class DraftSession:
         if size not in SHEETS:
             raise DrawingError(f"Unknown sheet size '{size}'.")
         self.change(lambda: setattr(sheet, "size", size))
+
+
+def _material_of(path: str) -> str:
+    """The material saved in a ForgeCAD part file ('' for other formats)."""
+    if not path.lower().endswith(".fcad"):
+        return ""
+    try:
+        from forgecad.document.persistence import load_document
+        document, _saved = load_document(path)
+    except ForgeCadError:
+        return ""
+    from forgecad.core.materials import DEFAULT_MATERIAL
+    return document.properties.get("material", DEFAULT_MATERIAL)
 
 
 def _v(t):

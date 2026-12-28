@@ -255,6 +255,14 @@ def _annotation(msp, session, sheet, ann, th) -> bool:
                                      override=style_over, dxfattribs=attrs)
         dim.render()
         return True
+    if t == "parts_list":
+        from forgecad.drafting.render import parts_list_cells
+        for x0, y0, x1, y1, text, _bold in parts_list_cells(session, sheet, ann):
+            msp.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "NOTES"})
+            if text:
+                msp.add_text(text, height=0.55 * th, dxfattribs={"layer": "NOTES"}).set_placement(
+                    ((x0 + x1) / 2, (y0 + y1) / 2), align=_align("MIDDLE_CENTER"))
+        return False
     if t in ("note", "balloon"):
         at = ann["sheet_at"]
         h = 0.75 * th

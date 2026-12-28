@@ -283,3 +283,44 @@ def test_section_detail_and_angle_on_occt(occt_kernel, tmp_path):
     assert again.detached == 0 and len(again.geoms[sec.id].hatch) == 2
     again.delete_view(tv.id)
     assert again.drawing.sheets[0].views == []
+
+
+def test_assembly_drawing_parts_list_and_balloons_on_occt(occt_kernel, tmp_path):
+    from forgecad.assembly import Assembly, save_assembly
+    _plate(occt_kernel, tmp_path / "base.fcad", 60.0, 30.0, 10.0, holes=False)
+    _plate(occt_kernel, tmp_path / "pad.fcad", 10.0, 10.0, 5.0, holes=False)
+    asm = Assembly(path=str(tmp_path / "jig.fcasm"))
+    asm.add("base", "base.fcad", grounded=True)
+    asm.add("pad", "pad.fcad")
+    asm.add("pad (2)", "pad.fcad")
+    plane = lambda n, v: {"select": "plane", "normal": n, "value": v}            # noqa: E731
+    for name, x in (("pad", 0.0), ("pad (2)", 50.0)):
+        asm.mate("mate", name, plane("Z", 0.0), "base", plane("Z", 10.0))
+        asm.mate("align", name, plane("X", 0.0 if x == 0 else 10.0), "base", plane("X", x if x == 0 else 60.0))
+        asm.mate("align", name, plane("Y", 0.0), "base", plane("Y", 0.0))
+    save_assembly(asm, asm.path)
+    ds = drawing_for_part(occt_kernel, asm.path, str(tmp_path / "jig.fcdrw"), orients=("front", "iso"), size="B")
+    rows = ds.bill_of_materials()
+    assert [(r["item"], r["part"], r["qty"]) for r in rows] == [(1, "base", 1), (2, "pad", 2)]
+    assert all(r["material"] for r in rows)                     # from the part files
+    front = ds.drawing.sheets[0]
+    assert front.views[0].hidden is False                       # assemblies without hidden lines
+    pl = ds.add_parts_list(front)
+    with pytest.raises(DrawingError):
+        ds.add_parts_list(front)
+    balloons = ds.balloon_parts(front.views[0].id)
+    assert sorted(b["text"] for b in balloons) == ["1", "2"]
+    # the pads sit at the base's two ends on top: their balloons point at them
+    pad_balloon = next(b for b in balloons if b["text"] == "2")
+    px, py = pad_balloon["leader_view_point"]
+    assert py >= 10.0 - 1e-6
+    from forgecad.drafting.render import parts_list_cells
+    texts = [c[4] for c in parts_list_cells(ds, front, pl)]
+    assert texts[:4] == ["ITEM", "PART", "QTY", "MATERIAL"] and "pad" in texts and "2" in texts
+    assert ds.weight_text().endswith(" lb")
+    from forgecad.drafting.export import export_dxf, export_pdf
+    assert export_pdf(ds, str(tmp_path / "jig.pdf"))["pages"] == 2
+    export_dxf(ds, str(tmp_path / "jig.dxf"))
+    save_drawing(ds.drawing, str(tmp_path / "jig.fcdrw"))
+    again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "jig.fcdrw")))
+    assert len(again.components) == 3 and again.detached == 0

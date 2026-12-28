@@ -405,6 +405,9 @@ def _annotation(P: Painter, session, sheet, ann: dict, colour) -> None:
                 P.line(far, (c[0] + ux / n * (r + 0.6 * th), c[1] + uy / n * (r + 0.6 * th)))
         P.text(rows[0], at[0], at[1], h, colour, box=True)
         return
+    if t == "parts_list":
+        _parts_list(P, session, sheet, ann, colour)
+        return
     if t in ("note", "balloon"):
         at = ann["sheet_at"]
         if t == "balloon":
@@ -437,6 +440,32 @@ def _annotation(P: Painter, session, sheet, ann: dict, colour) -> None:
                 P.p.drawEllipse(QPointF(*target), 0.25 * th, 0.25 * th)
             else:
                 P.arrow(target, start, colour, arrow)
+
+
+def parts_list_cells(session, sheet, ann):
+    """[(x0, y0, x1, y1, text, bold)] of the parts list: headings at the bottom, item 1 just
+    above them, numbered upward (drafting practice for a list above the title block)."""
+    from forgecad.drafting.model import text_height, title_block_rect
+    th = text_height(session.drawing, sheet)
+    _x, _y, w, _h = title_block_rect(session.drawing, sheet)
+    x, y = ann["sheet_at"]
+    rh = 1.6 * th
+    cols = [0.0, 0.10, 0.62, 0.72, 1.0]
+    rows = [("ITEM", "PART", "QTY", "MATERIAL", True)] + \
+        [(str(r["item"]), r["part"], str(r["qty"]), r["material"], False) for r in session.bill_of_materials()]
+    cells = []
+    for k, row in enumerate(rows):
+        for c in range(4):
+            cells.append((x + cols[c] * w, y + k * rh, x + cols[c + 1] * w, y + (k + 1) * rh, row[c], row[4]))
+    return cells
+
+
+def _parts_list(P: Painter, session, sheet, ann, colour) -> None:
+    th = P.th
+    P.pen(INK if colour == DIM else colour, 0.08 * th)
+    for x0, y0, x1, y1, text, bold in parts_list_cells(session, sheet, ann):
+        P.p.drawRect(QRectF(x0, y0, x1 - x0, y1 - y0))
+        P.text(text, (x0 + x1) / 2, (y0 + y1) / 2, 0.55 * th, INK, bold=bold)
 
 
 def _shoulder(start, box, target, th):

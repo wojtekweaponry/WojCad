@@ -429,6 +429,8 @@ class MainWindow(QMainWindow):
         self.act_dwg_sheet_size = a("Sheet Si&ze...", self.drawing_sheet_size)
         self.act_dwg_sheet_delete = a("Delete Sheet", self.drawing_delete_sheet)
         self.act_dwg_callouts = a("Call Out All &Holes on This Sheet", self.drawing_callout_holes)
+        self.act_dwg_parts_list = a("&Parts List (assemblies)", self.drawing_parts_list)
+        self.act_dwg_balloon_parts = a("&Balloon All Parts in the Selected View", self.drawing_balloon_parts)
         self.act_dwg_undo = a("Undo (Drawing)", self.drawing_undo)
         self.act_dwg_redo = a("Redo (Drawing)", self.drawing_redo)
         self.act_dwg_delete = a("Delete Selected", lambda: self.drawing_editor.canvas.delete_selected())
@@ -452,7 +454,8 @@ class MainWindow(QMainWindow):
         self._drawing_actions = [self.act_dwg_save, self.act_dwg_save_as, self.act_dwg_close, self.act_dwg_generate,
                                  self.act_dwg_add_view, self.act_dwg_scale, self.act_dwg_hidden,
                                  self.act_dwg_sheet_add, self.act_dwg_sheet_size, self.act_dwg_sheet_delete,
-                                 self.act_dwg_callouts, self.act_dwg_undo, self.act_dwg_redo, self.act_dwg_delete,
+                                 self.act_dwg_callouts, self.act_dwg_parts_list, self.act_dwg_balloon_parts,
+                                 self.act_dwg_undo, self.act_dwg_redo, self.act_dwg_delete,
                                  self.act_dwg_edit, self.act_dwg_refresh, self.act_dwg_title, self.act_dwg_style,
                                  self.act_dwg_pdf, self.act_dwg_dxf, *self._dwg_tools.values()]
         dwg_menu.addActions([self.act_dwg_new, self.act_dwg_open, self.act_dwg_save, self.act_dwg_save_as,
@@ -463,7 +466,7 @@ class MainWindow(QMainWindow):
         dwg_menu.addActions([self.act_dwg_sheet_add, self.act_dwg_sheet_size, self.act_dwg_sheet_delete])
         dwg_menu.addSeparator()
         dwg_menu.addActions(list(self._dwg_tools.values()))
-        dwg_menu.addAction(self.act_dwg_callouts)
+        dwg_menu.addActions([self.act_dwg_callouts, self.act_dwg_parts_list, self.act_dwg_balloon_parts])
         dwg_menu.addSeparator()
         dwg_menu.addActions([self.act_dwg_undo, self.act_dwg_redo, self.act_dwg_edit, self.act_dwg_delete,
                              self.act_dwg_refresh])
@@ -745,6 +748,9 @@ class MainWindow(QMainWindow):
         g.small(self._dwg_tools["note"], "Note", "note")
         g.small(self._dwg_tools["leader"], "Leader", "leader")
         g.small(self._dwg_tools["balloon"], "Balloon", "balloon")
+        g = dw.group("Assembly")
+        g.small(self.act_dwg_parts_list, "Parts List", "title_block")
+        g.small(self.act_dwg_balloon_parts, "Balloon Parts", "balloon")
         g = dw.group("Edit")
         g.small(self.act_dwg_undo, "Undo", "undo")
         g.small(self.act_dwg_redo, "Redo", "redo")
@@ -2734,6 +2740,8 @@ class MainWindow(QMainWindow):
             return
         shapes, material = None, ""
         doc = self.session.document
+        if part is None and self._assembly is not None and self._assembly.path:
+            part = self._assembly.path                # the open assembly
         if part is None:
             if doc.path and doc.valid_bodies():
                 if doc.dirty and not self.save_document():
@@ -2742,8 +2750,8 @@ class MainWindow(QMainWindow):
                 from forgecad.core.materials import DEFAULT_MATERIAL
                 material = doc.properties.get("material", DEFAULT_MATERIAL)
             else:
-                part, _ = QFileDialog.getOpenFileName(self, "Part to draw", "",
-                                                      "Parts (*.fcad *.step *.stp *.iges *.igs *.stl)")
+                part, _ = QFileDialog.getOpenFileName(self, "Part or assembly to draw", "",
+                                                      "Parts and assemblies (*.fcad *.fcasm *.step *.stp *.iges *.igs *.stl)")
                 if not part:
                     return
         if values is None:
@@ -2886,6 +2894,20 @@ class MainWindow(QMainWindow):
             self.drawing_editor.canvas.update()
             self._drawing_changed()
             self._say(f"Added {len(added)} hole callout(s)." if added else "No holes seen end on in these views.")
+
+    def drawing_parts_list(self) -> None:
+        sheet = self._sheet()
+        if sheet is not None:
+            self._draft_change(lambda: self.draft.add_parts_list(sheet), "Parts list added above the title block.")
+
+    def drawing_balloon_parts(self) -> None:
+        vid = self._selected_view()
+        if vid:
+            added = self._run(lambda: self.draft.balloon_parts(vid))
+            if added is not None:
+                self.drawing_editor.canvas.update()
+                self._drawing_changed()
+                self._say(f"Added {len(added)} balloon(s), numbered as in the parts list.")
 
     def drawing_undo(self) -> None:
         if self.draft is not None and self.draft.undo():
