@@ -56,7 +56,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from forgecad.core.errors import KernelError
-from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_hole_changes, check_round_mode, check_face_selector, face_matches, check_revolve_input, edge_matches,
+from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_hole_changes, check_live_rules, check_round_mode, check_face_selector, face_matches, check_revolve_input, edge_matches,
                                        revolve_volume)
 from forgecad.kernel.types import (CircleLoop, PathLoop, Plane, PolyLoop, Pt2, Region, Seg, Shape,
                                    ShapeDiagnosis, ShapeSignature)
@@ -340,6 +340,58 @@ class OcctKernel(GeometryKernel):
         if not chosen:
             raise KernelError("No faces match the face selection.")
         return chosen
+
+    def live_faces(self, shape: Shape, faces: dict, rules: Sequence[str]) -> tuple[dict, int]:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_relations as rel
+        rules = check_live_rules(rules)
+        if not rules:
+            check_face_selector(faces)
+            return faces, 0
+        topo = ff.Topology(shape.native)
+        picked = {topo.face_id(face) for face, *_rest in self._select_faces(shape, faces)}
+        if not picked:
+            raise KernelError("No face matches the face rule.")
+        added: set[int] = set()
+        for face_id in sorted(picked):
+            for found in rel.find_related(topo, face_id):
+                if found["id"] in rules:
+                    added.update(i for i in found["faces"] if i not in picked)
+        if not added:
+            return faces, 0
+        extra = []
+        for i in sorted(added):
+            try:
+                extra.append(self.selector_for(Shape(topo.face(i)))[1])
+            except KernelError:
+                continue
+        if not extra:
+            return faces, 0
+        subs = list(faces["any"]) if "any" in faces else [faces]
+        return {"any": subs + extra}, len(extra)
+
+    def equal_holes(self, shape: Shape, face: dict) -> list[dict]:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_relations as rel
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError("Pick exactly one wall of the hole.")
+        topo = ff.Topology(shape.native)
+        face_id = topo.face_id(chosen[0][0])
+        key = rel._cylinder_key(topo.face(face_id))
+        if key is None or key[3]:                 # key[3]: a boss, not a hole
+            raise KernelError("Pick the round wall of a hole.")
+        rules, axes = [face], [key[1:3]]
+        for found in rel.find_related(topo, face_id):
+            if found["id"] != "equal_radius":
+                continue
+            for i in found["faces"]:
+                other = rel._cylinder_key(topo.face(i))
+                if any(rel._same_line(other[1:3], a) for a in axes):
+                    continue                      # another face of a hole already listed
+                axes.append(other[1:3])
+                rules.append(self.selector_for(Shape(topo.face(i)))[1])
+        return rules
 
     def push_pull(self, shape: Shape, faces: dict, distance: float) -> tuple[Shape, int]:
         if not distance or not math.isfinite(distance):

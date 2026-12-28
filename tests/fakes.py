@@ -471,6 +471,16 @@ class FakeKernel(GeometryKernel):
         n["bbox"] = box
         return Shape(n)
 
+    def live_faces(self, shape, faces, rules):
+        """Stand-in: the rule is unchanged; one face "added" per rule so tests can see them applied."""
+        from forgecad.kernel.interface import check_face_selector, check_live_rules
+        rules = check_live_rules(rules)
+        check_face_selector(faces)
+        return faces, len(rules)
+
+    def equal_holes(self, shape, face):
+        return [face, {**face, "copy": 1}]
+
     def merge_faces(self, shape):
         """Shapes marked with "split_faces" lose that many faces."""
         n = dict(shape.native)

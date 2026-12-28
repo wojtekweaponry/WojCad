@@ -7,6 +7,17 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## Unreleased
+
+### Added
+- Live rules (Selection > Live Rules): "Coplanar faces move together" (on
+  by default) and "Equal holes / bosses change together". The rules are kept
+  with each push/pull and applied to the body as it is whenever the edit
+  recomputes, so faces that became coplanar or equal upstream follow too.
+  Edit Hole with the equal rule changes every hole of that size (for example
+  all M6 clearance holes to M8). Real-kernel tests with exact volumes on a
+  slotted block (two coplanar tops) and a plate with three holes.
+
 ## 0.7.0 - 2026-12-27
 
 ### Added

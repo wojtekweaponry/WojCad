@@ -964,6 +964,8 @@ class EditHoleFeature(Feature):
         self.diameter = self.depth = 0.0
         self.through, self.head = "keep", "keep"
         self.head_diameter, self.head_depth, self.head_angle = 0.0, 0.0, 90.0
+        self.all_equal = False
+        self.hole_count = 0
 
     def dependencies(self) -> list[str]:
         return [self.target]
@@ -973,6 +975,7 @@ class EditHoleFeature(Feature):
 
     def param_specs(self) -> list[ParamSpec]:
         specs = [ParamSpec("diameter", "Diameter (mm, 0 = keep)", "length", 0.0),
+                 ParamSpec("all_equal", "Every hole of this size (live rule)", "bool"),
                  ParamSpec("through", "Through", "choice", options=self.THROUGH),
                  ParamSpec("depth", "Blind depth (mm, 0 = keep)", "length", 0.0),
                  ParamSpec("head", "Head", "choice", options=self.HEADS)]
@@ -999,13 +1002,14 @@ class EditHoleFeature(Feature):
             raise FeatureError("A blind hole needs a depth.")
         self.target, self.face = merged["target"], face
         self.through, self.head = merged["through"], merged["head"]
+        self.all_equal = bool(merged.get("all_equal", False))
         for k, v in values.items():
             setattr(self, k, v)
 
     def params_to_dict(self) -> dict[str, Any]:
         return {"target": self.target, "face": dict(self.face), "diameter": self.diameter, "depth": self.depth,
                 "through": self.through, "head": self.head, "head_diameter": self.head_diameter,
-                "head_depth": self.head_depth, "head_angle": self.head_angle}
+                "head_depth": self.head_depth, "head_angle": self.head_angle, "all_equal": self.all_equal}
 
     def changes(self) -> dict:
         out: dict[str, Any] = {}
@@ -1024,7 +1028,12 @@ class EditHoleFeature(Feature):
         return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
-        return ctx.kernel.edit_hole(_body(ctx, self.target).result, self.face, self.changes())
+        shape = _body(ctx, self.target).result
+        holes = ctx.kernel.equal_holes(shape, self.face) if self.all_equal else [self.face]
+        for face in holes:          # each hole is found by its own wall, which earlier edits leave alone
+            shape = ctx.kernel.edit_hole(shape, face, self.changes())
+        self.hole_count = len(holes)
+        return shape
 
 
 HOLE_KINDS = ("simple", "counterbore", "countersink")
@@ -1205,7 +1214,9 @@ class PushPullFeature(Feature):
         self.distance = 1.0
         self.up_to: dict | None = None
         self.symmetric = False
+        self.rules: list[str] = []
         self.face_count = 0
+        self.live_added = 0
 
     def dependencies(self) -> list[str]:
         return [self.target]
@@ -1233,20 +1244,33 @@ class PushPullFeature(Feature):
         self.symmetric = bool(merged.get("symmetric", False))
         if self.symmetric and up_to:
             raise FeatureError("Symmetric push/pull moves by a distance, not up to a face.")
+        from forgecad.core.errors import KernelError
+        from forgecad.kernel.interface import check_live_rules
+        try:
+            self.rules = check_live_rules(merged.get("rules"))
+        except KernelError as exc:
+            raise FeatureError(str(exc)) from None
 
     def params_to_dict(self) -> dict[str, Any]:
         out = {"target": self.target, "faces": dict(self.faces), "distance": self.distance}
         if self.up_to:
             out["up_to"] = dict(self.up_to)
         out["symmetric"] = self.symmetric
+        if self.rules:
+            out["rules"] = list(self.rules)
         return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         body = _body(ctx, self.target).result
+        faces, self.live_added = self.faces, 0
+        if self.rules:
+            # live rules are applied to the body as it is now, so faces that became
+            # coplanar or equal upstream move along too
+            faces, self.live_added = ctx.kernel.live_faces(body, self.faces, self.rules)
         if self.up_to:
-            shape, self.face_count = ctx.kernel.push_pull_up_to(body, self.faces, self.up_to)
+            shape, self.face_count = ctx.kernel.push_pull_up_to(body, faces, self.up_to)
         else:
-            faces = ctx.kernel.symmetric_faces(body, self.faces) if self.symmetric else self.faces
+            faces = ctx.kernel.symmetric_faces(body, faces) if self.symmetric else faces
             shape, self.face_count = ctx.kernel.push_pull(body, faces, self.distance)
         return shape
 

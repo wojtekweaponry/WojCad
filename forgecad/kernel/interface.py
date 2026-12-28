@@ -106,6 +106,18 @@ Optional "within": [xmin, ymin, zmin, xmax, ymax, zmax] narrows any rule.
 {"any": [rule, rule, ...]} matches faces matching any of the rules (multi-selection)."""
 
 
+LIVE_RULES = {"coplanar": "Coplanar faces move together",
+              "equal_radius": "Equal holes and bosses change together"}
+
+
+def check_live_rules(rules) -> list[str]:
+    if rules is None:
+        return []
+    if not isinstance(rules, (list, tuple)) or any(r not in LIVE_RULES for r in rules):
+        raise KernelError("Live rules are: " + ", ".join(LIVE_RULES) + ".")
+    return [r for r in LIVE_RULES if r in rules]
+
+
 def check_face_selector(faces: dict) -> None:
     if isinstance(faces, dict) and isinstance(faces.get("any"), list) and faces["any"]:
         for sub in faces["any"]:
@@ -286,6 +298,19 @@ class GeometryKernel(ABC):
         """Faces related to the one face matched by `face`: [{"id": "coplanar" |
         "parallel" | "equal_radius" | "coaxial" | "symmetric", "label", "count",
         "faces": face rule for the picked face together with the related ones}]."""
+
+    @abstractmethod
+    def live_faces(self, shape: Shape, faces: dict, rules: Sequence[str]) -> tuple[dict, int]:
+        """Live rules: the face rule `faces` widened by the faces that must move with
+        the ones it matches, now, on this shape. "coplanar": faces in the same plane
+        (same outward side); "equal_radius": cylinders of the same radius and kind (hole
+        or boss). Returns (rule, number of faces added); the rule is `faces` itself when
+        nothing is added."""
+
+    @abstractmethod
+    def equal_holes(self, shape: Shape, face: dict) -> list[dict]:
+        """One face rule per hole whose wall has the same radius as the hole wall matched
+        by `face` (that hole first), for editing them all alike."""
 
     @abstractmethod
     def symmetric_faces(self, shape: Shape, face: dict) -> dict:

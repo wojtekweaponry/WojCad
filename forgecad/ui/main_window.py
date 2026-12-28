@@ -225,6 +225,10 @@ class MainWindow(QMainWindow):
             pick_group.addAction(act)
         self.act_pick_both.setChecked(True)
         self.act_related = a("Include &Related Faces (same plane / radius)", self._describe_pick, "Shift+A", True)
+        # live rules: kept with each edit and applied to the body as it is when the edit recomputes
+        self.act_rule_coplanar = a("Live Rule: &Coplanar Faces Move Together", lambda: None, None, True)
+        self.act_rule_coplanar.setChecked(True)
+        self.act_rule_equal = a("Live Rule: &Equal Holes / Bosses Change Together", lambda: None, None, True)
         self.act_sel_pushpull = a("&Push/Pull Selected Faces...", self.pushpull_selection, "Ctrl+P")
         self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
         self.act_sel_info = a("Hole / Boss &Info", self.feature_info_selection, "I")
@@ -250,6 +254,8 @@ class MainWindow(QMainWindow):
         select_menu.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both])
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
+        rules_menu = select_menu.addMenu("Live R&ules")
+        rules_menu.addActions([self.act_rule_coplanar, self.act_rule_equal])
         select_menu.addSeparator()
         select_menu.addAction(self.act_sel_related)
         select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_edit_cut,
@@ -1027,13 +1033,22 @@ class MainWindow(QMainWindow):
         if ok:
             self._run(lambda: self.session.execute(SetMaterial(name)))
 
+    def _live_rules(self) -> list[str]:
+        rules = []
+        if self.act_rule_coplanar.isChecked():
+            rules.append("coplanar")
+        if self.act_rule_equal.isChecked():
+            rules.append("equal_radius")
+        return rules
+
     def pushpull_selection(self) -> None:
         picked = self._picked_rules("face")
         if picked is None:
             return
         distance = self._value("Push/pull", "Distance (mm, + adds material, - removes):", 5.0)
         if distance:
-            self._after_create(self._run(lambda: self.session.execute(CreatePushPull(picked[0], picked[1], distance))))
+            self._after_create(self._run(lambda: self.session.execute(
+                CreatePushPull(picked[0], picked[1], distance, rules=self._live_rules()))))
 
     def select_related(self) -> None:
         self._related = None
@@ -1069,7 +1084,7 @@ class MainWindow(QMainWindow):
         distance = self._value("Symmetric push/pull", "Distance (mm, + adds material on both sides):", 5.0)
         if distance:
             self._after_create(self._run(lambda: self.session.execute(
-                CreatePushPull(picked[0], picked[1], distance, None, True))))
+                CreatePushPull(picked[0], picked[1], distance, None, True, self._live_rules()))))
 
     def pushpull_up_to_selection(self) -> None:
         """The faces picked first move until they reach the face picked last."""
@@ -1090,7 +1105,7 @@ class MainWindow(QMainWindow):
             moving = [{k: v for k, v in r.items() if k != "within"} for r in moving]
         faces = moving[0] if len(moving) == 1 else {"any": moving}
         self._after_create(self._run(lambda: self.session.execute(
-            CreatePushPull(items[0][0], faces, 0.0, items[-1][1]))))
+            CreatePushPull(items[0][0], faces, 0.0, items[-1][1], rules=self._live_rules()))))
 
     def _picked_feature(self):
         """(body id, found feature) for exactly one picked face of a hole or boss, else None."""
@@ -1193,7 +1208,8 @@ class MainWindow(QMainWindow):
         dialog = EditHoleDialog(feature["info"], self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        params = {"command": "edit_hole", "target": body_id, "face": self._picked_rules("face")[1], **dialog.values()}
+        params = {"command": "edit_hole", "target": body_id, "face": self._picked_rules("face")[1], **dialog.values(),
+                  "all_equal": self.act_rule_equal.isChecked()}
         self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def feature_info_selection(self) -> None:

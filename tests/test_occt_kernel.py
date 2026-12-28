@@ -1406,3 +1406,53 @@ def test_raster_finishing_g_code_on_occt(occt_kernel, tmp_path):
     on_top = [(a, b) for a, b in zip(moves, moves[1:]) if a[2] == b[2] == pytest.approx(10.0, abs=1e-6)
               and abs(a[0] - b[0]) > 5]
     assert on_top and all(5.0 - 1e-6 <= min(a[1], b[1]) for a, b in on_top)
+
+
+# --- live rules -----------------------------------------------------------------------------
+def _slotted_box(s):
+    """40 x 30 x 10 box with a 10 mm wide, 4 mm deep slot across it at x = 15..25:
+    the top is two separate faces at z = 10."""
+    base = _box(s)
+    top = _run(s, command="create_sketch", plane="XY", offset=10)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=top, x1=15.0, y1=-1.0, x2=25.0, y2=31.0)
+    return _run(s, command="create_extrude", sketch_id=top, distance=4.0, reversed=True, operation="cut",
+                target=base)["feature_id"]
+
+
+def test_live_rule_coplanar_push_pull_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    body = _slotted_box(s)
+    v0 = _vol(s, occt_kernel, body)
+    assert v0 == pytest.approx(12000 - 10 * 30 * 4)
+    left = {"select": "plane", "normal": "Z", "value": 10.0, "within": [-0.1, -0.1, 9.9, 15.1, 30.1, 10.1]}
+    one = _run(s, command="create_push_pull", target=body, faces=left, distance=2.0)["feature_id"]
+    assert _vol(s, occt_kernel, one) - v0 == pytest.approx(15 * 30 * 2)
+    s.undo()
+    both = _run(s, command="create_push_pull", target=body, faces=left, distance=2.0, rules=["coplanar"])
+    f = s.document.find(both["feature_id"])
+    assert f.live_added == 1 and f.face_count == 2
+    assert _vol(s, occt_kernel, both["feature_id"]) - v0 == pytest.approx(2 * 15 * 30 * 2)
+    assert s.document.find(both["feature_id"]).params_to_dict()["rules"] == ["coplanar"]
+    with pytest.raises(CommandError):
+        _run(s, command="create_push_pull", target=body, faces=left, distance=2.0, rules=["tangent"])
+
+
+def test_live_rule_equal_holes_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s, ((10, 10), (30, 20), (20, 5)))
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, size="M6")["feature_id"]
+    wall = {"select": "cylinder", "radius": 3.3, "within": [6.6, 6.6, -0.1, 13.4, 13.4, 10.1]}
+    # push/pull of one wall with the equal-radius rule: every M6 hole shrinks by 0.3 mm in radius
+    pp = _run(s, command="create_push_pull", target=hid, faces=wall, distance=0.3, rules=["equal_radius"])
+    assert s.document.find(pp["feature_id"]).face_count == 3
+    assert _vol(s, occt_kernel, pp["feature_id"]) == pytest.approx(12000 - 3 * math.pi * 3.0 ** 2 * 10, rel=1e-7)
+    s.undo()
+    # edit one hole to M8 clearance with all_equal: all three change, exactly
+    eh = _run(s, command="edit_hole", target=hid, face=wall, diameter=9.0, all_equal=True)["feature_id"]
+    f = s.document.find(eh)
+    assert f.hole_count == 3
+    assert _vol(s, occt_kernel, eh) == pytest.approx(12000 - 3 * math.pi * 4.5 ** 2 * 10, rel=1e-7)
+    s.undo()
+    single = _run(s, command="edit_hole", target=hid, face=wall, diameter=9.0)["feature_id"]
+    assert _vol(s, occt_kernel, single) == pytest.approx(
+        12000 - math.pi * 4.5 ** 2 * 10 - 2 * math.pi * 3.3 ** 2 * 10, rel=1e-7)

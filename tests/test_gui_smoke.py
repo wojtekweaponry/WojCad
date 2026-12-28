@@ -579,3 +579,29 @@ def test_export_raster_gcode_action(app, fake_kernel, monkeypatch, tmp_path):
     assert calls and calls[0][0].endswith("part.nc") and calls[0][1].kind == "ball" and said[-1] == "done"
     win.session.document.dirty = False
     win.close()
+
+
+def test_live_rules_menu_feeds_push_pull(app, fake_kernel, monkeypatch):
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    b = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})["feature_id"]
+    top = {"select": "plane", "normal": "Z", "value": 10.0}
+    monkeypatch.setattr(win, "_picked_rules", lambda want: (b, top))
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 2.0)
+    monkeypatch.setattr("forgecad.ui.main_window.QMessageBox.warning", lambda *a, **k: None)
+    assert win.act_rule_coplanar.isChecked() and not win.act_rule_equal.isChecked()
+    win.pushpull_selection()
+    pp = [f for f in s.document.features if f.type_name == "push_pull"][-1]
+    assert pp.params_to_dict()["rules"] == ["coplanar"] and pp.live_added == 1
+    win.act_rule_coplanar.setChecked(False)
+    win.act_rule_equal.setChecked(True)
+    assert win._live_rules() == ["equal_radius"]
+    win.act_rule_equal.setChecked(False)
+    s.undo()
+    win.pushpull_selection()
+    pp = [f for f in s.document.features if f.type_name == "push_pull"][-1]
+    assert "rules" not in pp.params_to_dict()
+    s.document.dirty = False
+    win.close()

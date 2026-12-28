@@ -666,6 +666,7 @@ class EditHole(Command):
     head_diameter: float = 0.0
     head_depth: float = 0.0
     head_angle: float = 90.0
+    all_equal: bool = False       # live rule: every hole with the same wall radius changes too
 
     def validate(self, document) -> None:
         if self.target not in {f.id for f in document.bodies()}:
@@ -673,8 +674,9 @@ class EditHole(Command):
 
     def apply(self, document, kernel) -> dict[str, Any]:
         params = {k: getattr(self, k) for k in ("target", "face", "diameter", "depth", "through", "head",
-                                                "head_diameter", "head_depth", "head_angle")}
-        feature = create_feature("edit_hole", document.new_feature_id(), document.unique_name("Edit hole"), params)
+                                                "head_diameter", "head_depth", "head_angle", "all_equal")}
+        feature = create_feature("edit_hole", document.new_feature_id(),
+                                 document.unique_name("Edit holes" if self.all_equal else "Edit hole"), params)
         document.add_feature(feature)
         return {"feature_id": feature.id}
 
@@ -843,6 +845,7 @@ class CreatePushPull(Command):
     distance: float = 1.0
     up_to: dict | None = None     # face rule for one target face: move the faces until they reach it
     symmetric: bool = False       # also move the picked face's mirror twin across the nearest origin plane
+    rules: list = field(default_factory=list)   # live rules: "coplanar", "equal_radius"
 
     def validate(self, document) -> None:
         if self.target not in {f.id for f in document.bodies()}:
@@ -854,6 +857,8 @@ class CreatePushPull(Command):
             params["up_to"] = self.up_to
         if self.symmetric:
             params["symmetric"] = True
+        if self.rules:
+            params["rules"] = list(self.rules)
         name = "Push/pull to face" if self.up_to else ("Symmetric push/pull" if self.symmetric else "Push/pull")
         feature = create_feature("push_pull", document.new_feature_id(), document.unique_name(name), params)
         document.add_feature(feature)
