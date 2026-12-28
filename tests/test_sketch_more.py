@@ -94,3 +94,19 @@ def test_commands(fake_kernel):
     assert s.document.find(eid).signature.volume == pytest.approx(expected * 2)
     with pytest.raises(CommandError):
         s.execute_dict({"command": "sketch_fillet_corner", "sketch_id": sid, "point_id": "p999", "radius": 1})
+
+
+def test_sketch_offset_command(fake_kernel):
+    from forgecad.document.session import Session
+    s = Session(fake_kernel)
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    result = s.execute_dict({"command": "sketch_offset", "sketch_id": sid, "distance": 3, "join": "sharp"})
+    assert result["loops"] == 1 and len(result["entity_ids"]) == 4
+    from forgecad.sketch.profiles import extract_regions
+    areas = sorted(r.area for r in extract_regions(s.document.find(sid).sketch))
+    assert areas == pytest.approx([46 * 36 - 1200.0])          # one region: the ring between the loops
+    s.undo()
+    assert len(s.document.find(sid).sketch.lines) == 4
+    with pytest.raises(Exception):
+        s.execute_dict({"command": "sketch_offset", "sketch_id": sid, "distance": -30})

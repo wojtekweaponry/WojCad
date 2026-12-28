@@ -237,6 +237,13 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def offset_contour(self, entities: list, distance: float, join: str = "round") -> list:
+        """Offset one closed 2D contour (lines, arcs, circles as in exchange/dxf.py):
+        positive distance grows the region it encloses, negative shrinks it. Joins
+        "round" or "sharp". Returns the new contour(s) as 2D entities (several if a
+        shrink splits it; empty if it vanishes)."""
+
+    @abstractmethod
     def stretch(self, shape: Shape, faces: dict, move: dict, band: float = 0.0, continuity: str = "G1") -> Shape:
         """Move the selected faces as one rigid piece (move: dx, dy, dz in mm, then
         rx, ry, rz tilts in degrees about the selection's centre) while the faces

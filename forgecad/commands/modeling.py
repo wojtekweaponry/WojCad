@@ -213,6 +213,47 @@ class ImportDxf(Command):
 
 @register_command
 @dataclass
+class OffsetSketch(Command):
+    """Add an offset copy of every closed loop of a sketch: positive distance makes each
+    loop bigger, negative smaller. Corners "round" or "sharp". Construction geometry is skipped."""
+
+    name = "sketch_offset"
+    label = "Offset sketch loops"
+    sketch_id: str = ""
+    distance: float = 1.0
+    join: str = "round"
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        if not isinstance(self.distance, (int, float)) or abs(self.distance) < 1e-9:
+            raise CommandError("The offset distance must be a non-zero number.")
+        if self.join not in ("round", "sharp"):
+            raise CommandError("Corners must be round or sharp.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        from forgecad.cam.profile import path_entities, plan
+        from forgecad.exchange.dxf import add_entities_to_sketch, sketch_entities
+        sketch = _sketch(document, self.sketch_id).sketch
+        try:
+            contours, _notes = plan(sketch_entities(sketch))
+        except ForgeCadError as exc:
+            raise CommandError("The sketch has nothing to offset.") from exc
+        loops = [c for c in contours if c.closed]
+        if not loops:
+            raise CommandError("The sketch has no closed loops to offset.")
+        new = []
+        for loop in loops:
+            moved = kernel.offset_contour(path_entities(loop.path), float(self.distance), self.join)
+            if not moved:
+                raise CommandError(f"A loop is too small to shrink by {abs(self.distance):g} mm.")
+            new += moved
+        result = add_entities_to_sketch(sketch, new)
+        result["loops"] = len(loops)
+        return result
+
+
+@register_command
+@dataclass
 class MoveSketchPoint(Command):
     name = "sketch_move_point"
     label = "Move sketch point"

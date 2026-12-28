@@ -195,6 +195,7 @@ class MainWindow(QMainWindow):
         self.act_construction = a("Toggle Co&nstruction", self.toggle_construction, "K")
         self.act_import_dxf = a("&Import DXF into Sketch...", self.import_dxf)
         self.act_export_sketch_dxf = a("E&xport Sketch as DXF...", self.export_sketch_dxf)
+        self.act_sketch_offset = a("&Offset Loops...", self.offset_sketch)
         self.act_sketch_gcode = a("Export Sketch as Cutting &G-code...", lambda: self.export_gcode("sketch"))
         tools = QActionGroup(self)
         self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
@@ -205,7 +206,7 @@ class MainWindow(QMainWindow):
         self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,
                                 self.act_fillet_corner,
                                 self.act_construction, self.act_import_dxf, self.act_export_sketch_dxf,
-                                self.act_sketch_gcode,
+                                self.act_sketch_gcode, self.act_sketch_offset,
                                 self.act_finish]
         sketch_menu.addAction(self.act_new_sketch)
         sketch_menu.addSeparator()
@@ -1279,6 +1280,17 @@ class MainWindow(QMainWindow):
             if result.get("skipped"):
                 msg += " Skipped (not supported): " + ", ".join(f"{n} {t}" for t, n in result["skipped"].items()) + "."
             self._say(msg)
+
+    def offset_sketch(self) -> None:
+        if not self._active_sketch:
+            self._say("Open a sketch first.")
+            return
+        d = self._value("Offset loops", "Distance (mm, + makes each loop bigger, - smaller):", 2.0)
+        if d:
+            result = self._run(lambda: self.session.execute_dict(
+                {"command": "sketch_offset", "sketch_id": self._active_sketch, "distance": d}))
+            if result:
+                self._say(f"Offset {result['loops']} loop(s) by {d:g} mm.")
 
     def export_sketch_dxf(self) -> None:
         if not self._active_sketch:

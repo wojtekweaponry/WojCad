@@ -177,7 +177,7 @@ class Session:
             entities = self.kernel.face_profile(face)[1]
         else:
             raise ExchangeError(f"Unknown G-code source '{source}'.")
-        return write_gcode(entities, path, settings, title=self.document.name)
+        return write_gcode(entities, path, settings, title=self.document.name, offsetter=self.kernel.offset_contour)
 
     def export_flat_pattern(self, body_id: str, face: dict, path: str, k_factor: float = 0.33) -> dict:
         """Sheet-metal flat pattern of a body, seen from the picked face's side,

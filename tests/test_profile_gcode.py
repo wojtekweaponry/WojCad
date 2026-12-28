@@ -94,3 +94,23 @@ def test_outline_arcs_are_clockwise(tmp_path):
     write_gcode(sketch_entities(sk), path)
     text = open(path).read()
     assert "G2 " in text and "G3 " not in text
+
+
+def test_kerf_compensation_on_occt(tmp_path):
+    pytest.importorskip("OCP")
+    from forgecad.kernel.occt_kernel import OcctKernel
+    k = OcctKernel()
+    entities = plate()                    # 100 x 60 outline, R5 hole, 30 x 8 slot
+    report = write_gcode(entities, str(tmp_path / "k.nc"), CutSettings(kerf=1.6, lead_in=0), offsetter=k.offset_contour)
+    from forgecad.cam.profile import region_area
+    kerf = 0.8
+    outline = 2 * (100 + 60) + 2 * math.pi * kerf        # perimeter of the grown rectangle (round corners)
+    hole = 2 * math.pi * (5 - kerf)
+    slot = 2 * 30 + 2 * math.pi * (4 - kerf)
+    assert report["cut_length"] == pytest.approx(outline + hole + slot, rel=1e-6)
+    assert "Kerf compensation: path offset 0.8 mm" in open(tmp_path / "k.nc").read()
+    with pytest.raises(ExchangeError, match="narrower than"):
+        write_gcode(entities, str(tmp_path / "x.nc"), CutSettings(kerf=12), offsetter=k.offset_contour)
+    with pytest.raises(ExchangeError, match="needs the geometry kernel"):
+        write_gcode(entities, str(tmp_path / "y.nc"), CutSettings(kerf=1))
+    assert region_area(k.offset_contour(entities[:4], 2.0))[0] == pytest.approx(100 * 60 + 2 * 320 / 2 * 2 + math.pi * 4)

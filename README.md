@@ -168,8 +168,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Sheet metal: flat patterns of bent parts (K-factor, bend lines with
   direction, angle and radius) as DXF for the laser or plasma table.
 - Profile-cutting G-code for plasma, laser and waterjet: holes first, lead-ins
-  from the scrap side, cut direction for the good side, checked by replaying
-  the program. No kerf compensation yet; always dry-run in your controller.
+  from the scrap side, cut direction for the good side, kerf compensation,
+  checked by replaying the program. Always dry-run in your controller.
 - AI/scripting: command catalogue and JSON script runner.
 
 ## Known limitations (0.6.0)
@@ -186,7 +186,7 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Linux needs X11 or XWayland for the viewport.
 - Flat patterns need straight bends and corner relief where flanges meet;
   K-factor is one value per part.
-- G-code has no kerf compensation and no router (Z / tool-radius) mode;
+- G-code has no router (Z / tool-radius) mode;
   drawings show overall dimensions only.
 
 ## Project layout

@@ -179,6 +179,18 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def offset_contour(self, entities, distance, join="round"):
+        """Stand-in: axis-aligned rectangles of four lines grow or shrink with sharp corners."""
+        pts = [e[1] for e in entities if e[0] == "line"]
+        if len(pts) != 4 or len(entities) != 4:
+            raise KernelError("The test kernel only offsets rectangles.")
+        x0, y0 = min(p[0] for p in pts) - distance, min(p[1] for p in pts) - distance
+        x1, y1 = max(p[0] for p in pts) + distance, max(p[1] for p in pts) + distance
+        if x1 - x0 <= 0 or y1 - y0 <= 0:
+            return []
+        c = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        return [("line", c[i], c[(i + 1) % 4]) for i in range(4)]
+
     def stretch(self, shape, faces, move, band=0.0, continuity="G1"):
         """Stand-in: the box end face picked by an X plane rule moves by dx (the box gets longer)."""
         if faces.get("select") != "plane" or faces.get("normal") != "X":

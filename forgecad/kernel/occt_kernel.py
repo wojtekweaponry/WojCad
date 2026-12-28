@@ -450,6 +450,46 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def offset_contour(self, entities: list, distance: float, join: str = "round") -> list:
+        from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
+        from OCP.GC import GC_MakeArcOfCircle
+        from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_Intersection
+        from forgecad.cam.profile import _sweep, is_closed, to_segments
+        if join not in ("round", "sharp"):
+            raise KernelError("The offset corners must be round or sharp.")
+        if not math.isfinite(distance) or abs(distance) < 1e-9:
+            raise KernelError("The offset distance must be a non-zero number.")
+        paths = to_segments(entities)
+        if len(paths) != 1 or not is_closed(paths[0]):
+            raise KernelError("Offset needs exactly one closed outline.")
+        wire = BRepBuilderAPI_MakeWire()
+        for seg in paths[0]:
+            if seg[0] == "L":
+                edge = BRepBuilderAPI_MakeEdge(gp_Pnt(*seg[1], 0.0), gp_Pnt(*seg[2], 0.0)).Edge()
+            else:
+                (cx, cy), r, p, q, ccw = seg[1:]
+                a0 = math.atan2(p[1] - cy, p[0] - cx)
+                am = a0 + (_sweep(seg) / 2) * (1 if ccw else -1)
+                mid = gp_Pnt(cx + r * math.cos(am), cy + r * math.sin(am), 0.0)
+                edge = BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(gp_Pnt(*p, 0.0), mid, gp_Pnt(*q, 0.0)).Value()).Edge()
+            wire.Add(edge)
+        if not wire.IsDone():
+            raise KernelError("The outline could not be joined into one loop.")
+        face = BRepBuilderAPI_MakeFace(wire.Wire(), True)
+        if not face.IsDone():
+            raise KernelError("The outline does not enclose a flat region.")
+        maker = BRepOffsetAPI_MakeOffset(face.Face(), GeomAbs_Arc if join == "round" else GeomAbs_Intersection)
+        try:
+            maker.Perform(distance)
+        except Exception:
+            raise KernelError("OCCT could not offset this outline by that distance.") from None
+        if not maker.IsDone():
+            raise KernelError("OCCT could not offset this outline by that distance.")
+        flat = Plane((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        out = self._edges_to_2d(maker.Shape(), flat) if not maker.Shape().IsNull() else []
+        _check_offset(paths[0], out, abs(distance), join)
+        return out
+
     def stretch(self, shape: Shape, faces: dict, move: dict, band: float = 0.0, continuity: str = "G1") -> Shape:
         from forgecad.kernel.occt_stretch.falloff import CURVATURE, TANGENT
         from forgecad.kernel.occt_stretch.frame import WORLD_AXES, pivot_point, rigid_move
@@ -1098,3 +1138,43 @@ class OcctKernel(GeometryKernel):
         writer.ASCIIMode = False
         if not writer.Write(shape.native, path):
             raise KernelError(f"OCCT could not write the STL file '{path}'.")
+
+
+def _check_offset(path, result: list, distance: float, join: str) -> None:
+    """Every sampled point of the offset must lie `distance` from the original
+    outline (round corners), or at least that far (sharp corners)."""
+    from forgecad.cam.profile import _sweep
+
+    def seg_distance(seg, pt):
+        if seg[0] == "L":
+            (ax, ay), (bx, by) = seg[1], seg[2]
+            dx, dy = bx - ax, by - ay
+            k = max(0.0, min(1.0, ((pt[0] - ax) * dx + (pt[1] - ay) * dy) / (dx * dx + dy * dy)))
+            return math.hypot(pt[0] - ax - k * dx, pt[1] - ay - k * dy)
+        (cx, cy), r, p, q, ccw = seg[1:]
+        ang = math.atan2(pt[1] - cy, pt[0] - cx)
+        a0 = math.atan2(p[1] - cy, p[0] - cx)
+        rel = (ang - a0) % (2 * math.pi) if ccw else (a0 - ang) % (2 * math.pi)
+        if rel <= _sweep(seg) + 1e-12:
+            return abs(math.hypot(pt[0] - cx, pt[1] - cy) - r)
+        return min(math.dist(pt, p), math.dist(pt, q))
+
+    points = []
+    for e in result:
+        if e[0] == "line":
+            points += [(e[1][0] + (e[2][0] - e[1][0]) * k / 8, e[1][1] + (e[2][1] - e[1][1]) * k / 8) for k in range(9)]
+        elif e[0] == "circle":
+            (cx, cy), r = e[1], e[2]
+            points += [(cx + r * math.cos(k * math.pi / 8), cy + r * math.sin(k * math.pi / 8)) for k in range(16)]
+        elif e[0] == "arc":
+            (cx, cy), r = e[1], e[2]
+            a0, a1 = math.radians(e[3]), math.radians(e[4])
+            sw = (a1 - a0) % (2 * math.pi) or 2 * math.pi
+            points += [(cx + r * math.cos(a0 + sw * k / 8), cy + r * math.sin(a0 + sw * k / 8)) for k in range(9)]
+        else:
+            points += list(e[1])
+    for pt in points:
+        d = min(seg_distance(seg, pt) for seg in path)
+        if d < distance - 1e-6 or (join == "round" and d > distance + 1e-6):
+            raise KernelError("The offset outline is not the requested distance from the original; refusing it.")
+

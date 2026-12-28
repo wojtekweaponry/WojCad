@@ -379,8 +379,8 @@ class CutSettingsDialog(_FormDialog):
     def __init__(self, parent=None):
         from PySide6.QtWidgets import QLabel, QLineEdit
         super().__init__("Cutting G-code", parent)
-        note = QLabel("No kerf compensation: the torch follows the drawn line.\n"
-                      "Always dry-run the file in your controller's simulator before cutting.")
+        note = QLabel("With kerf 0 the torch follows the drawn line; with a kerf, outlines move out and\n"
+                      "holes in by half of it. Always dry-run the file in your controller's simulator.")
         note.setWordWrap(True)
         self._form.addRow(note)
         self.feed = self._spin("Feed rate", 2000.0, 1.0)
@@ -388,6 +388,8 @@ class CutSettingsDialog(_FormDialog):
         self.pierce = self._spin("Pierce delay", 0.5, 0.0)
         self.pierce.setSuffix(" s")
         self.lead = self._spin("Lead-in length", 3.0, 0.0)
+        self.kerf = self._spin("Kerf width", 0.0, 0.0)
+        self.kerf.setSuffix(" mm")
         self.torch_on = QLineEdit("M3")
         self.torch_off = QLineEdit("M5")
         self._form.addRow("Torch / beam on", self.torch_on)
@@ -397,6 +399,7 @@ class CutSettingsDialog(_FormDialog):
     def settings(self):
         from forgecad.cam.profile import CutSettings
         return CutSettings(feed=self.feed.value(), pierce_delay=self.pierce.value(), lead_in=self.lead.value(),
+                           kerf=self.kerf.value(),
                            torch_on=self.torch_on.text().strip().upper(),
                            torch_off=self.torch_off.text().strip().upper())
 

@@ -13,8 +13,10 @@ chains them into contours and writes G-code that:
 - uses G2/G3 arcs with I/J centre offsets relative to the arc start, full
   circles split into two halves for controllers that refuse 360-degree arcs.
 
-No kerf compensation is applied: the torch follows the drawn line. Offset the
-geometry by half the kerf first, or use your controller's cutter compensation.
+Kerf compensation (CutSettings.kerf > 0, needs the geometry kernel's offset):
+every outline is moved outward and every hole inward by half the kerf, so the
+cut runs in the scrap and the part comes out at its drawn size. With kerf 0 the
+torch follows the drawn line.
 
 The written program is parsed again by an independent reader that replays the
 moves and checks the cut length, the number of pierces, the extents and that
@@ -43,6 +45,7 @@ class CutSettings:
     torch_on: str = "M3"
     torch_off: str = "M5"
     decimals: int = 4
+    kerf: float = 0.0               # mm, width of the cut; 0 = follow the drawn line
 
     def check(self) -> None:
         if not (1.0 <= self.feed <= 100000.0):
@@ -51,6 +54,8 @@ class CutSettings:
             raise ExchangeError("The pierce delay must be between 0 and 60 seconds.")
         if not (0.0 <= self.lead_in <= 100.0):
             raise ExchangeError("The lead-in must be between 0 and 100 mm.")
+        if not (0.0 <= self.kerf <= 20.0):
+            raise ExchangeError("The kerf must be between 0 and 20 mm.")
         for code in (self.torch_on, self.torch_off):
             if not re.fullmatch(r"[MG]\d{1,3}(\.\d)?( [A-Z]-?\d+(\.\d+)?)*", code):
                 raise ExchangeError(f"'{code}' is not a plain M or G code (e.g. M3, M5, M62 P1).")
@@ -221,9 +226,41 @@ def _lead_in(c: Contour, length: float) -> Pt | None:
     return (p[0] + left[0] * length, p[1] + left[1] * length)
 
 
-def write_gcode(entities, path: str, settings: CutSettings | None = None, title: str = "") -> dict:
+def path_entities(path) -> list:
+    """Segments back to 2D entities (arcs counter-clockwise, as in exchange/dxf.py)."""
+    out = []
+    for s in path:
+        if s[0] == "L":
+            out.append(("line", s[1], s[2]))
+            continue
+        (cx, cy), r, p, q, ccw = s[1:]
+        start, end = (p, q) if ccw else (q, p)
+        out.append(("arc", (cx, cy), r, math.degrees(math.atan2(start[1] - cy, start[0] - cx)) % 360.0,
+                    math.degrees(math.atan2(end[1] - cy, end[0] - cx)) % 360.0))
+    return out
+
+
+def kerf_compensate(entities, kerf: float, offsetter) -> list:
+    """Outlines grown and holes shrunk by half the kerf, using the kernel's offset."""
+    contours, _notes = plan(entities)
+    out = []
+    for c in contours:
+        if not c.closed:
+            raise ExchangeError("Kerf compensation needs closed outlines; this drawing has open paths.")
+        moved = offsetter(path_entities(c.path), -kerf / 2 if c.is_hole else kerf / 2, "round")
+        if not moved:
+            raise ExchangeError(f"A hole or slot is narrower than the {kerf:g} mm kerf, so it cannot be cut.")
+        out += moved
+    return out
+
+
+def write_gcode(entities, path: str, settings: CutSettings | None = None, title: str = "", offsetter=None) -> dict:
     settings = settings or CutSettings()
     settings.check()
+    if settings.kerf > 0:
+        if offsetter is None:
+            raise ExchangeError("Kerf compensation needs the geometry kernel's offset.")
+        entities = kerf_compensate(entities, settings.kerf, offsetter)
     contours, notes = plan(entities)
     d = settings.decimals
 
@@ -233,7 +270,9 @@ def write_gcode(entities, path: str, settings: CutSettings | None = None, title:
 
     lines = [f"(ForgeCAD profile cutting program{': ' + title if title else ''})",
              "(DRY-RUN THIS FILE IN YOUR CONTROLLER'S SIMULATOR BEFORE CUTTING)",
-             "(Units mm, absolute. No kerf compensation: the torch follows the drawn line.)",
+             ("(Units mm, absolute. Kerf compensation: path offset "
+              f"{f0(settings.kerf / 2)} mm into the scrap for a {f0(settings.kerf)} mm kerf.)" if settings.kerf > 0
+              else "(Units mm, absolute. No kerf compensation: the torch follows the drawn line.)"),
              f"(Feed {f0(settings.feed)} mm/min, pierce delay {f0(settings.pierce_delay)} s, "
              f"lead-in {f0(settings.lead_in)} mm, {len(contours)} contour(s))",
              "G21", "G90", "G17", "G40", "G94"]

@@ -10,6 +10,14 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Offset (kernel `offset_contour`, sketch command `sketch_offset`, Sketch >
+  Offset Loops): an offset copy of each closed loop, round or sharp corners,
+  checked by measuring that every sampled point of the copy lies exactly the
+  offset distance from the original.
+- Kerf compensation for cutting G-code (Kerf width in the cutting dialog):
+  outlines move out and holes in by half the kerf, so parts come out at their
+  drawn size; a hole narrower than the kerf is refused. Tests on OCCT check
+  the compensated cut length exactly.
 - Stretch (Selection > Stretch Selected Faces, Ctrl+T; command
   `create_stretch`): the selected faces move as one rigid piece (shift, and
   tilts in the property editor) while the faces joining them to the rest
