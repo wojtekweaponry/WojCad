@@ -237,6 +237,14 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def resize_round(self, shape: Shape, face: dict, size: float, chamfer: bool = False,
+                     second: float = 0.0, end_size: float = 0.0) -> Shape:
+        """Resize the fillet (a whole chain of tangent fillets of one radius) or chamfer
+        that the one face matched by `face` belongs to: new radius / leg `size`
+        (0 = sharp edge), a chamfer's `second` leg (0 = same), a fillet's `end_size`
+        for a variable radius (0 = constant)."""
+
+    @abstractmethod
     def offset_contour(self, entities: list, distance: float, join: str = "round") -> list:
         """Offset one closed 2D contour (lines, arcs, circles as in exchange/dxf.py):
         positive distance grows the region it encloses, negative shrinks it. Joins

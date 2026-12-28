@@ -501,6 +501,34 @@ class CreatePattern(Command):
 
 @register_command
 @dataclass
+class ResizeRound(Command):
+    """Resize an existing fillet (whole tangent chain) or chamfer picked by one face:
+    size = radius or chamfer distance (0 = sharp), second = chamfer's other leg,
+    end_size = variable fillet's end radius."""
+
+    name = "resize_round"
+    label = "Resize fillet/chamfer"
+    target: str = ""
+    face: dict = field(default_factory=lambda: {"select": "cylinder"})
+    size: float = 1.0
+    chamfer: bool = False
+    second: float = 0.0
+    end_size: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "face", "size", "chamfer", "second", "end_size")}
+        name = "Resize chamfer" if self.chamfer else "Resize fillet"
+        feature = create_feature("resize_round", document.new_feature_id(), document.unique_name(name), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateStretch(Command):
     """Stretch: the selected faces move rigidly (dx, dy, dz mm; rx, ry, rz degrees) and the
     faces joining them to the rest stretch over a band (0 = automatic)."""

@@ -225,6 +225,7 @@ class MainWindow(QMainWindow):
         self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
         self.act_sel_info = a("Hole / Boss &Info", self.feature_info_selection, "I")
         self.act_sel_edit_hole = a("&Edit Hole...", self.edit_hole_selection, "Ctrl+H")
+        self.act_sel_resize_round = a("Resize &Fillet / Chamfer...", self.resize_round_selection, "Ctrl+R")
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
         self.act_sel_stretch = a("&Stretch Selected Faces...", self.stretch_selection, "Ctrl+T")
@@ -242,7 +243,8 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
         select_menu.addSeparator()
-        select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_remove_feature])
+        select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_resize_round,
+                                self.act_sel_remove_feature])
         select_menu.addSeparator()
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_stretch, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
@@ -465,7 +467,8 @@ class MainWindow(QMainWindow):
                     self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet, self.act_sel_chamfer,
                     self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch, self.act_sel_upto,
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
-                    self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch):
+                    self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch,
+                    self.act_sel_resize_round):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
@@ -1009,6 +1012,29 @@ class MainWindow(QMainWindow):
         path = self._dxf_save_path("Export flat pattern", "_flat")
         if path:
             self._dxf_done(self._run(lambda: self.session.export_flat_pattern(body_id, rule, path, k)))
+
+    def resize_round_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        body_id, rule = picked
+        if "any" in rule:
+            self._say("Pick one face of the fillet or chamfer.")
+            return
+        chamfer = rule.get("select") == "plane"
+        title = "Resize chamfer" if chamfer else "Resize fillet"
+        size = self._value(title, "Distance (mm, 0 = sharp edge):" if chamfer else "Radius (mm, 0 = sharp edge):",
+                           1.0, 0.0)
+        if size is None:
+            return
+        second = 0.0
+        if chamfer:
+            second = self._value(title, "Second distance (mm, 0 = same as the first):", 0.0, 0.0)
+            if second is None:
+                return
+        params = {"command": "resize_round", "target": body_id, "face": rule, "size": size, "chamfer": chamfer,
+                  "second": second}
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def stretch_selection(self) -> None:
         picked = self._picked_rules("face")

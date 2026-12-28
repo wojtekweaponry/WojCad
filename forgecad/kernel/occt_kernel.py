@@ -450,6 +450,22 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def resize_round(self, shape: Shape, face: dict, size: float, chamfer: bool = False,
+                     second: float = 0.0, end_size: float = 0.0) -> Shape:
+        from forgecad.kernel import occt_rounds
+        for v in (size, second, end_size):
+            if not math.isfinite(v) or v < 0:
+                raise KernelError("Sizes must be zero or positive numbers.")
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one face of the fillet or chamfer (the rule matches {len(chosen)} faces).")
+        result = Shape(occt_rounds.resize(shape.native, chosen[0][0], size, chamfer,
+                                          second if second > 0 else None, end_size))
+        problems = self.check(result)
+        if problems:
+            raise KernelError("The resized solid is not valid: " + "; ".join(problems[:3]))
+        return result
+
     def offset_contour(self, entities: list, distance: float, join: str = "round") -> list:
         from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
         from OCP.GC import GC_MakeArcOfCircle

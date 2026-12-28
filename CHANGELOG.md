@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Resize fillets and chamfers (Selection > Resize Fillet / Chamfer, Ctrl+R;
+  command `resize_round`), also on imported parts: pick one face; the round
+  is removed and the sharp edge rounded again at the new radius (a whole chain
+  of tangent fillets of one radius together, or a variable radius on a single
+  fillet) or chamfered with one or two distances; 0 leaves a sharp edge.
+  Ported from Pliable. Real-kernel tests with exact volumes, a fillet chain
+  round trip, refusals; GUI test.
 - Offset (kernel `offset_contour`, sketch command `sketch_offset`, Sketch >
   Offset Loops): an offset copy of each closed loop, round or sharp corners,
   checked by measuring that every sampled point of the copy lies exactly the

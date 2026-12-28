@@ -500,6 +500,54 @@ class MoveBodyFeature(Feature):
 
 
 @register_feature
+class ResizeRoundFeature(Feature):
+    """Direct edit: change the size of an existing fillet (whole tangent chain) or
+    chamfer, found from one of its faces; works on imported solids too."""
+
+    type_name = "resize_round"
+    display_type = "Resize round"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.face = "", {}
+        self.size, self.chamfer, self.second, self.end_size = 1.0, False, 0.0, 0.0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        if self.chamfer:
+            return [ParamSpec("size", "Chamfer distance (mm, 0 = sharp)", "length", 0.0),
+                    ParamSpec("second", "Second distance (mm, 0 = same)", "length", 0.0)]
+        return [ParamSpec("size", "Fillet radius (mm, 0 = sharp)", "length", 0.0),
+                ParamSpec("end_size", "End radius (mm, 0 = constant)", "length", 0.0)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body that holds the fillet or chamfer.")
+        face = _check_faces(merged.get("face"))
+        values = {k: require_number(merged, k) for k in ("size", "second", "end_size")}
+        if any(v < 0 for v in values.values()):
+            raise FeatureError("Sizes cannot be negative.")
+        self.target, self.face, self.chamfer = merged["target"], face, bool(merged.get("chamfer"))
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "face": dict(self.face), "size": self.size, "chamfer": self.chamfer,
+                "second": self.second, "end_size": self.end_size}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        return ctx.kernel.resize_round(_body(ctx, self.target).result, self.face, self.size, self.chamfer,
+                                       self.second, self.end_size)
+
+
+@register_feature
 class StretchFeature(Feature):
     """Direct edit: the selected faces move as one rigid piece and the faces joining
     them to the rest stretch like rubber over a band; features beyond the band stay."""

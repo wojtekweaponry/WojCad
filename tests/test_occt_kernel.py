@@ -1033,3 +1033,64 @@ def test_stretch_with_tilt_on_occt(occt_kernel):
     assert f.status is FeatureStatus.OK, f.message
     assert occt_kernel.check(f.result) == []
     assert f.signature.bbox[3] > 69 and s.find_feature(st, {"select": "cylinder"})["info"]["entry"][0] == pytest.approx(10)
+
+
+# --- resizing fillets and chamfers (ported from Pliable) --------------------------
+def _corner_round(s, chamfer=False):
+    base = _box(s)
+    return _run(s, command="create_fillet", target=base, size=2.0, chamfer=chamfer,
+                edges={"select": "parallel", "axis": "Z", "within": [39, 29, -1, 41, 31, 11]})["feature_id"]
+
+
+def test_resize_fillet_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    fil = _corner_round(s)
+    rid = _run(s, command="resize_round", target=fil, face={"select": "cylinder"}, size=5.0)["feature_id"]
+    f = s.document.find(rid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - (1 - math.pi / 4) * 25 * 10, rel=1e-9)
+    _run(s, command="set_feature_params", feature_id=rid, params={"size": 0.0})
+    assert s.document.find(rid).signature.volume == pytest.approx(12000, rel=1e-12)
+
+
+def test_resize_chamfer_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    ch = _corner_round(s, chamfer=True)
+    face = {"select": "plane", "normal": [1, 1, 0]}
+    rid = _run(s, command="resize_round", target=ch, face=face, size=3.0, chamfer=True)["feature_id"]
+    assert s.document.find(rid).signature.volume == pytest.approx(12000 - 0.5 * 9 * 10, rel=1e-9)
+    _run(s, command="set_feature_params", feature_id=rid, params={"second": 1.0})
+    f = s.document.find(rid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - 0.5 * 3 * 10, rel=1e-9)
+
+
+def test_resize_fillet_chain_round_trip_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    for a, b in (((5, 0), (35, 0)), ((40, 5), (40, 25)), ((35, 30), (5, 30)), ((0, 25), (0, 5))):
+        _run(s, command="sketch_add_line", sketch_id=sid, x1=a[0], y1=a[1], x2=b[0], y2=b[1])
+    for c, st, en in (((35, 5), (35, 0), (40, 5)), ((35, 25), (40, 25), (35, 30)),
+                      ((5, 25), (5, 30), (0, 25)), ((5, 5), (0, 5), (5, 0))):
+        _run(s, command="sketch_add_arc", sketch_id=sid, cx=c[0], cy=c[1], sx=st[0], sy=st[1], ex=en[0], ey=en[1])
+    plate = _run(s, command="create_extrude", sketch_id=sid, distance=10)["feature_id"]
+    fil = _run(s, command="create_fillet", target=plate, size=1.0,
+               edges={"select": "at", "axis": "Z", "value": 10.0})["feature_id"]
+    v1 = s.document.find(fil).signature.volume
+    big = _run(s, command="resize_round", target=fil, face={"select": "cylinder", "radius": 1.0, "within": [-1, -1, 8, 41, 1.01, 11]}, size=2.0)["feature_id"]
+    f = s.document.find(big)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume < v1 - 1.0
+    back = _run(s, command="resize_round", target=big,
+                face={"select": "cylinder", "radius": 2.0, "within": [-1, -1, 7, 41, 2.01, 11]}, size=1.0)["feature_id"]
+    assert s.document.find(back).signature.volume == pytest.approx(v1, rel=1e-9)
+
+
+def test_resize_round_refusals_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    fil = _corner_round(s)
+    body = s.document.find(fil).result
+    with pytest.raises(KernelError):
+        occt_kernel.resize_round(body, {"select": "plane", "normal": "Z", "value": 10.0}, 3.0)     # a flat face
+    with pytest.raises(KernelError):
+        occt_kernel.resize_round(body, {"select": "cylinder"}, 40.0)                               # far too big

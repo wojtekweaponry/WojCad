@@ -179,6 +179,18 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def resize_round(self, shape, face, size, chamfer=False, second=0.0, end_size=0.0):
+        """Stand-in: a fillet rule on a box edge of length = box height; volume follows the
+        (1 - pi/4) r^2 L (fillet) or a*b/2 L (chamfer) corner removed."""
+        if face.get("select") not in ("cylinder", "plane"):
+            raise KernelError("Pick a fillet or chamfer face.")
+        x0, y0, z0, x1, y1, z1 = shape.native["bbox"]
+        length = z1 - z0
+        removed = (0.5 * size * (second or size) if chamfer else (1 - math.pi / 4) * size * size) * length
+        native = dict(shape.native)
+        native["volume"] = (x1 - x0) * (y1 - y0) * length - removed
+        return Shape(native)
+
     def offset_contour(self, entities, distance, join="round"):
         """Stand-in: axis-aligned rectangles of four lines grow or shrink with sharp corners."""
         pts = [e[1] for e in entities if e[0] == "line"]
