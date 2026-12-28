@@ -89,16 +89,17 @@ sketch-based features (like Solid Edge's synchronous + ordered modes).
    constraint solver; there is no open-source equivalent of Siemens' one)
 Depends on viewport selection (M2) and stable face references (M4).
 
-Status after 0.8.0: items 1-3 are done (push/pull up to faces, curved
+Status after 0.9.0: items 1-3 are done (push/pull up to faces, curved
 push/pull, stretch with neighbours following, edit holes, pockets and slots,
 resize fillets and chamfers, remove features), mostly ported from Pliable.
-Item 4 is under way: live rules for coplanar faces and equal holes, and
-driving dimensions (face distance, hole / boss radius) that stay editable in
-the tree. Next: concentric / tangent / symmetric live rules, angle
-dimensions, several locked dimensions solved together (needs a small 3D
-solver), and stable face references so dimensions survive upstream edits.
-Mesh imports (STL) get holes, bosses and rounds rebuilt as real geometry;
-cones, spheres and tori are next there.
+Item 4 is well under way: live rules for coplanar faces, equal holes,
+concentric faces and symmetric faces; driving dimensions for face
+distances, radii and angles that stay editable in the tree; and edits that
+find their face again when an earlier change moves it. Next: a tangent
+rule, several locked dimensions solved together (needs a small 3D solver),
+and angles about slanted hinge lines.
+Mesh imports (STL) get holes, counterbores, countersinks, bosses and rounds
+rebuilt as real geometry; spheres and tori are next there.
 
 ## M6 - Interchange and production use
 - STEP with names, colours and units through XDE (AP242) (M)

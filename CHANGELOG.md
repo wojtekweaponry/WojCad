@@ -7,7 +7,7 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
-## Unreleased
+## 0.9.0 - 2026-12-28
 
 ### Added
 - Body colours: Model > Body Colour (`set_body_colour`, undoable) colours a

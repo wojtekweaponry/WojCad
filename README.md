@@ -178,18 +178,25 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - STL editing: holes, bosses and rounds in a mesh are rebuilt as real
   geometry on import.
 - Sketch on any flat face (sloped too), project edges, 3-point and tangent
-  arcs, trim and extend.
+  arcs, trim, extend, mirror, and constraints inferred while drawing.
+- Thin walls from open sketches, ribs, patterns along a path.
+- Lengths typed in inches or as sums anywhere (1.5in, 3/8", 10 + 2in).
+- Body colours kept in STEP files.
 - AI/scripting: command catalogue and JSON script runner.
 
-## Known limitations (0.8.0)
+## Known limitations (0.9.0)
 
 - Interactive viewport and 3D picking not yet verified on a real screen.
 - Direct editing has push/pull, stretch, hole / pocket / fillet edits,
-  live rules (coplanar, equal holes) and driving dimensions (face distance,
-  hole / boss radius). Not yet: concentric / tangent / symmetric as live
-  rules, locked dimensions solved together, angle dimensions.
-- STL holes and rounds are rebuilt as true geometry when they are cylinders;
-  cones (countersinks), spheres and tori stay as facets.
+  live rules (coplanar, equal holes, concentric, symmetric) and driving
+  dimensions (face distance, hole / boss radius, angle). Not yet: a tangent
+  live rule, several locked dimensions solved together, angle dimensions
+  about slanted hinge lines.
+- STL holes, counterbores, countersinks, bosses and rounds are rebuilt as
+  true geometry; spheres and tori stay as facets.
+- No installer yet: an unsigned Windows executable is blocked by Smart App
+  Control, so setup stays the script in scripts/ until a signing
+  certificate is chosen.
 - Picked faces are remembered as geometric rules, so an upstream change that
   moves a face can make a later edit miss it; the edit then fails visibly
   rather than hitting the wrong face.
