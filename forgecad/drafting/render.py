@@ -70,14 +70,25 @@ class Painter:
     def line(self, a, b):
         self.p.drawLine(QPointF(*a), QPointF(*b))
 
+    def text_size_w(self, text: str, h: float) -> float:
+        return self.text_size(text, h)[0]
+
     def text_size(self, text: str, h: float) -> tuple[float, float]:
         k = h / (0.72 * _FONT_EM)
         return self.metrics.horizontalAdvance(text) * k, h
 
-    def text(self, text: str, x: float, y: float, h: float, colour=INK, align="center", bold=False, box=False):
+    def text(self, text: str, x: float, y: float, h: float, colour=INK, align="center", bold=False, box=False,
+             angle: float = 0.0):
         """Text with cap height h; (x, y) is the anchor at the text's vertical middle
-        (align: left, center, right)."""
+        (align: left, center, right); `angle` in degrees, counter-clockwise about the anchor."""
         if not text:
+            return
+        if angle:
+            self.p.save()
+            self.p.translate(x, y)
+            self.p.rotate(angle)          # paper y is up, so positive is counter-clockwise
+            self.text(text, 0.0, 0.0, h, colour, align, bold, box)
+            self.p.restore()
             return
         k = h / (0.72 * _FONT_EM)
         f = QFont(self.font)
@@ -408,6 +419,10 @@ def _annotation(P: Painter, session, sheet, ann: dict, colour) -> None:
     if t == "parts_list":
         _parts_list(P, session, sheet, ann, colour)
         return
+    from forgecad.drafting.symbols import SYMBOL_TYPES, primitives
+    if t in SYMBOL_TYPES:
+        _draw_primitives(P, primitives(session, sheet, ann, th, P.text_size_w), colour, thin)
+        return
     if t in ("note", "balloon"):
         at = ann["sheet_at"]
         if t == "balloon":
@@ -440,6 +455,39 @@ def _annotation(P: Painter, session, sheet, ann: dict, colour) -> None:
                 P.p.drawEllipse(QPointF(*target), 0.25 * th, 0.25 * th)
             else:
                 P.arrow(target, start, colour, arrow)
+
+
+def _draw_primitives(P: Painter, prims: list, colour, thin: float) -> None:
+    for prim in prims:
+        kind = prim[0]
+        if kind == "line":
+            P.pen(colour, thin, dash=[6 * thin * 8, 1.5 * thin * 8, 1.5 * thin * 8, 1.5 * thin * 8]
+                  if prim[3] == "center" else None)
+            P.line(prim[1], prim[2])
+        elif kind == "poly":
+            P.pen(colour, thin)
+            if prim[3]:
+                P.p.setBrush(QBrush(colour))
+            poly = QPolygonF([QPointF(*q) for q in prim[1]])
+            P.p.drawPolygon(poly) if prim[2] else P.p.drawPolyline(poly)
+        elif kind == "circle":
+            P.pen(colour, thin)
+            if prim[3]:
+                P.p.setBrush(QBrush(colour))
+            P.p.drawEllipse(QPointF(*prim[1]), prim[2], prim[2])
+        elif kind == "arc":
+            (cx, cy), r, a0, a1 = prim[1], prim[2], prim[3], prim[4]
+            P.pen(colour, thin)
+            path = QPainterPath()
+            steps = max(8, int((a1 - a0) / 4))
+            for i in range(steps + 1):
+                a = math.radians(a0 + (a1 - a0) * i / steps)
+                q = QPointF(cx + r * math.cos(a), cy + r * math.sin(a))
+                path.moveTo(q) if i == 0 else path.lineTo(q)
+            P.p.drawPath(path)
+        elif kind == "text":
+            _k, text, x, y, h, align, angle = prim
+            P.text(text, x, y, h, colour, align=align, angle=angle)
 
 
 def parts_list_cells(session, sheet, ann):

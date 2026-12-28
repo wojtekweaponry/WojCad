@@ -564,8 +564,33 @@ def _dim_angle(p):                                                              
     p.setPen(_pen(RELATE, 2)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawArc(QRectF(-22, 24, 60, 60), 0, 50 * 16)  # noqa: E702
     text(p, "°", 50, 38, 16, RELATE)
 
+def _gdt(p):                                                                                    # noqa: E302
+    p.setPen(_pen(RELATE, 2.5)); p.setBrush(QBrush(QColor("white")))                           # noqa: E702
+    p.drawRect(QRectF(4, 22, 56, 20)); p.drawLine(QPointF(24, 22), QPointF(24, 42)); p.drawLine(QPointF(46, 22), QPointF(46, 42))  # noqa: E702
+    p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(QPointF(14, 32), 5, 5)                    # noqa: E702
+    p.drawLine(QPointF(7, 32), QPointF(21, 32)); p.drawLine(QPointF(14, 25), QPointF(14, 39))  # noqa: E702
+    text(p, "A", 53, 37, 12, RELATE)
+def _datum(p):                                                                                  # noqa: E302
+    p.setPen(_pen(RELATE, 2.5)); p.setBrush(QBrush(QColor("white"))); p.drawRect(QRectF(20, 6, 24, 22))  # noqa: E702
+    text(p, "A", 32, 23, 15, RELATE); p.drawLine(QPointF(32, 28), QPointF(32, 44))             # noqa: E702
+    _poly(p, [(22, 56), (42, 56), (32, 44)], RELATE, RELATE, 1); p.setPen(_pen(DARK, 3)); p.drawLine(QPointF(4, 57), QPointF(60, 57))  # noqa: E702
+def _finish(p):                                                                                 # noqa: E302
+    p.setPen(_pen(DARK, 3)); p.drawLine(QPointF(4, 56), QPointF(60, 56))                       # noqa: E702
+    p.setPen(_pen(RELATE, 2.5)); p.drawLine(QPointF(22, 56), QPointF(14, 42)); p.drawLine(QPointF(22, 56), QPointF(38, 18))  # noqa: E702
+    p.drawLine(QPointF(14, 42), QPointF(30, 42)); p.drawLine(QPointF(38, 18), QPointF(60, 18))  # noqa: E702
+    text(p, "Ra", 48, 14, 11, RELATE)
+def _ordinate(p):                                                                               # noqa: E302
+    _poly(p, [(14, 6), (58, 6), (58, 34), (14, 34)], SOLID_TOP, OUTLINE, 2)
+    p.setPen(_pen(RELATE, 1.5))
+    for x, t in ((14, "0"), (34, "20"), (58, "45")):
+        p.drawLine(QPointF(x, 34), QPointF(x, 46)); text(p, t, x, 58, 10, RELATE)              # noqa: E702
+def _centerline(p):                                                                             # noqa: E302
+    p.setPen(_pen(DARK, 3)); p.drawLine(QPointF(6, 18), QPointF(58, 18)); p.drawLine(QPointF(6, 46), QPointF(58, 46))  # noqa: E702
+    pen = _pen(RELATE, 2); pen.setDashPattern([6, 2, 1.5, 2]); p.setPen(pen); p.drawLine(QPointF(2, 32), QPointF(62, 32))  # noqa: E702
+
 
 DRAW.update({
+    "gdt": _gdt, "datum": _datum, "finish": _finish, "ordinate": _ordinate, "centerline": _centerline,
     "drawing_new": _drawing_new, "drawing_open": _drawing_open, "views_all": _views_all, "view_add": _view_add,
     "sheet_add": _sheet_add, "sheet_size": _sheet_size, "dim_radius": _dim_radius, "dim_diameter": _dim_diameter,
     "hole_callout": _hole_callout, "note": _note, "leader": _leader, "balloon": _balloon,

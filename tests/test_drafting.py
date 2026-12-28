@@ -163,6 +163,35 @@ def test_drawing_editor_in_the_window_on_occt(occt_kernel, tmp_path, monkeypatch
     canvas.click(*to_paper(v, INCH, -6))
     dims = [a for a in sheet.annotations if a["type"] == "linear"]
     assert len(dims) == 1 and label(win.draft.drawing, dims[0]) == ["2.000"]
+    # tolerance tools by clicks: datum on the bottom, a flatness frame and a finish on the top,
+    # ordinates from the left corner, a centre line between top and bottom
+    H = 0.5 * INCH
+    canvas.set_tool("datum")
+    canvas.click(*to_paper(v, INCH, 0.0))
+    canvas.click(*to_paper(v, INCH, -8))
+    canvas.ask_fcf = lambda: {"symbol": "parallelism", "tolerance": ".002", "datums": ["A"], "leader": True}
+    canvas.set_tool("fcf")
+    canvas.click(*to_paper(v, 0.5 * INCH, H))
+    canvas.click(*to_paper(v, 0.5 * INCH, H + 8))
+    canvas.ask_text = lambda title, current="": current
+    canvas.set_tool("finish")
+    canvas.click(*to_paper(v, 1.5 * INCH, H))
+    canvas.set_tool("ordinate_x")
+    canvas.click(*to_paper(v, 0.0, 0.0))
+    canvas.click(*to_paper(v, 2 * INCH, 0.0))
+    canvas.set_tool("centerline")
+    canvas.click(*to_paper(v, 1.2 * INCH, 0.0))
+    canvas.click(*to_paper(v, 1.2 * INCH, H))
+    kinds = {a["type"]: a for a in sheet.annotations}
+    assert {"datum", "fcf", "finish", "ordinate", "centerline"} <= set(kinds)
+    assert label(win.draft.drawing, kinds["fcf"]) == [".002", "A"] and kinds["finish"]["text"] == "Ra 63"
+    assert label(win.draft.drawing, kinds["ordinate"]) == ["0", "2.000"]
+    canvas.set_tool("select")                        # drag the ordinate values to a new row
+    canvas.click(*to_paper(v, 0.0, 0.0))
+    assert canvas.selected == kinds["ordinate"]["id"]
+    canvas.drag(to_paper(v, 0.0, 0.0), (0.0, to_paper(v, 0.0, -20)[1]))
+    assert win.draft.find(kinds["ordinate"]["id"])[1]["level"] == pytest.approx(to_paper(v, 0.0, -20)[1])
+    canvas.grab()                                    # paints with every symbol on the sheet
     # a hole callout with a thread, on the top view's sheet
     ed.show_sheet(1)
     top = canvas.sheet
@@ -324,3 +353,71 @@ def test_assembly_drawing_parts_list_and_balloons_on_occt(occt_kernel, tmp_path)
     save_drawing(ds.drawing, str(tmp_path / "jig.fcdrw"))
     again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "jig.fcdrw")))
     assert len(again.components) == 3 and again.detached == 0
+
+
+def test_gdt_datum_finish_ordinate_and_centerline_on_occt(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 40.0, "y2": 20.0})
+    body = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10.0})["feature_id"]
+    top = s.execute_dict({"command": "create_sketch", "plane": "XY", "offset": 10.0})["feature_id"]
+    s.execute_dict({"command": "sketch_add_circle", "sketch_id": top, "cx": 15.0, "cy": 10.0, "radius": 1.0})
+    s.execute_dict({"command": "create_hole", "sketch_id": top, "target": body, "size": "M6"})
+    s.save(str(tmp_path / "p.fcad"))
+    ds = drawing_for_part(occt_kernel, str(tmp_path / "p.fcad"), str(tmp_path / "p.fcdrw"), orients=("top",),
+                          size="B", units="mm")
+    sheet = ds.drawing.sheets[0]
+    tv = sheet.views[0]
+    P = lambda x, y: to_paper(tv, x, y)                                       # noqa: E731
+    datum = ds.add_datum(sheet, P(20, 0), (P(20, 0)[0], P(20, 0)[1] - 15))
+    assert datum["text"] == "A" and not datum["leader_free"]
+    with pytest.raises(DrawingError, match="already"):
+        ds.add_datum(sheet, P(0, 10), (P(0, 10)[0] - 15, P(0, 10)[1]), letter="A")
+    assert ds.add_datum(sheet, P(0, 10), (P(0, 10)[0] - 15, P(0, 10)[1]))["text"] == "B"
+    with pytest.raises(DrawingError, match="datum"):
+        ds.add_fcf(sheet, "position", "0.1", (300, 200))
+    with pytest.raises(DrawingError, match="positive"):
+        ds.add_fcf(sheet, "flatness", "-1", (300, 200))
+    frame = ds.add_fcf(sheet, "position", "0.1", (P(30, 30)[0], P(30, 30)[1] + 10), leader=P(18.3, 10),
+                       diameter=True, modifier="M", datums=["a", "B"])
+    assert label(ds.drawing, frame) == ["Ø0.1 (M)", "A", "B"]
+    flat = ds.add_fcf(sheet, "flatness", "0.02", (P(40, 25)[0] + 5, P(40, 25)[1]))
+    from forgecad.drafting.symbols import characteristic, fcf_cells
+    assert len(fcf_cells(flat, 3.5)) == 2 and len(fcf_cells(frame, 3.5)) == 4
+    from forgecad.drafting.model import GDT
+    for sym in GDT:                                   # every characteristic draws something
+        assert characteristic(sym, 0, 0, 5.0)
+    finish = ds.add_finish(sheet, P(20, 20.3), "Ra 1.6")
+    assert finish["point"][1] == pytest.approx(20.0)
+    with pytest.raises(DrawingError, match="straight edge"):
+        ds.add_finish(sheet, (5.0, 5.0), "Ra 1.6")
+    ords = ds.add_ordinate(sheet, P(0, 0), "x")
+    ds.add_ordinate_point(ords["id"], P(15, 10))      # the hole's centre
+    ds.add_ordinate_point(ords["id"], P(40, 0))
+    with pytest.raises(DrawingError, match="already"):
+        ds.add_ordinate_point(ords["id"], P(40, 20))
+    assert label(ds.drawing, ords) == ["0", "15.00", "40.00"]
+    cl = ds.add_centerline(sheet, P(10, 0), P(10, 20))
+    from forgecad.drafting.symbols import primitives
+    (line,) = primitives(ds, sheet, cl, 3.5)
+    assert line[3] == "center" and line[1][1] == pytest.approx(P(0, 10)[1]) and line[2][1] == pytest.approx(P(0, 10)[1])
+    with pytest.raises(DrawingError, match="parallel"):
+        ds.add_centerline(sheet, P(10, 0), P(0, 10))
+    # undo takes the last one away; output and read-back
+    ds.undo()
+    assert not any(a["type"] == "centerline" for a in ds.drawing.sheets[0].annotations)
+    ds.redo()
+    from forgecad.drafting.export import export_dxf, export_pdf
+    assert export_pdf(ds, str(tmp_path / "p.pdf"))["pages"] == 1
+    files = export_dxf(ds, str(tmp_path / "p.dxf"))["files"]
+    import ezdxf
+    msp = ezdxf.readfile(files[0]).modelspace()
+    texts = {e.dxf.text for e in msp.query("TEXT")}
+    assert {"A", "B", "Ø0.1 (M)", "Ra 1.6", "15.00", "40.00", "0.02"} <= texts
+    assert len([e for e in msp if e.dxf.layer == "CENTER"]) == 1
+    # the part changes: ordinates follow their points
+    save_drawing(ds.drawing, str(tmp_path / "p.fcdrw"))
+    again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "p.fcdrw")))
+    assert again.detached == 0
+    ann = next(a for a in again.drawing.sheets[0].annotations if a["type"] == "ordinate")
+    assert label(again.drawing, ann) == ["0", "15.00", "40.00"]

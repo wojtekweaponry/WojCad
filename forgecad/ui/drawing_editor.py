@@ -28,7 +28,8 @@ from forgecad.drafting.model import to_paper, to_view
 from forgecad.drafting.render import paper_transform, render_sheet
 
 TOOLS = ("select", "dimension", "horizontal", "vertical", "aligned", "radius", "diameter", "hole", "note",
-         "leader", "balloon", "angle", "section", "detail")
+         "leader", "balloon", "angle", "section", "detail", "fcf", "datum", "finish", "ordinate_x", "ordinate_y",
+         "centerline")
 PROMPTS = {
     "select": "Select: click a dimension, note or view; drag to move; Delete removes; double-click edits text.",
     "dimension": "Dimension: click the first point (ends, midpoints and centres snap).",
@@ -44,6 +45,12 @@ PROMPTS = {
     "angle": "Angle: click the first straight edge.",
     "section": "Section: click one end of the cutting line across a view (centres and ends snap).",
     "detail": "Detail: click the middle of the area to enlarge.",
+    "fcf": "Geometric tolerance: click the feature the frame points at.",
+    "datum": "Datum: click the edge or surface that is the datum.",
+    "finish": "Surface finish: click the straight edge of the surface.",
+    "ordinate_x": "Ordinate (horizontal values): click the zero point.",
+    "ordinate_y": "Ordinate (vertical values): click the zero point.",
+    "centerline": "Centre line: click the first of two parallel edges.",
 }
 
 
@@ -70,6 +77,8 @@ class SheetCanvas(QWidget):
         # answers the editor asks for (the window replaces these with dialogs)
         self.ask_text = lambda title, current="": None
         self.ask_thread = lambda: ""
+        self.ask_fcf = lambda: None           # {"symbol", "tolerance", "diameter", "modifier", "datums", "leader"}
+        self._ordinate = ""                   # the ordinate group being added to
 
     # ---- plumbing -----------------------------------------------------------------------
     @property
@@ -90,6 +99,7 @@ class SheetCanvas(QWidget):
         self.update()
 
     def set_tool(self, tool: str) -> None:
+        self._ordinate = ""
         if tool not in TOOLS:
             raise ValueError(tool)
         self.tool = tool
@@ -266,6 +276,48 @@ class SheetCanvas(QWidget):
                     ann = self.session.add_note(sheet, text or "", (x, y), leader=target,
                                                 balloon=self.tool == "balloon", reach=self.reach())
                     self._done(ann, PROMPTS[self.tool])
+            elif self.tool in ("fcf", "datum"):
+                if not self._clicks:
+                    self._clicks.append((x, y))
+                    self.message.emit("Click where the " + ("frame" if self.tool == "fcf" else "datum letter")
+                                      + " goes.")
+                    return
+                target = self._clicks.pop()
+                if self.tool == "datum":
+                    ann = self.session.add_datum(sheet, target, (x, y), reach=self.reach())
+                else:
+                    spec = self.ask_fcf()
+                    if not spec:
+                        return
+                    ann = self.session.add_fcf(sheet, spec["symbol"], spec["tolerance"], (x, y),
+                                               leader=target if spec.get("leader", True) else None,
+                                               diameter=spec.get("diameter", False), modifier=spec.get("modifier", ""),
+                                               datums=spec.get("datums", ()), reach=self.reach())
+                self._done(ann, PROMPTS[self.tool])
+            elif self.tool == "finish":
+                default = "Ra 1.6" if self.session.drawing.style.units == "mm" else "Ra 63"
+                text = self.ask_text("Surface finish (roughness value)", default)
+                if text is None:
+                    return
+                self._done(self.session.add_finish(sheet, (x, y), text, reach=self.reach()), PROMPTS["finish"])
+            elif self.tool in ("ordinate_x", "ordinate_y"):
+                if not self._ordinate:
+                    ann = self.session.add_ordinate(sheet, (x, y), self.tool[-1], reach=self.reach())
+                    self._ordinate = ann["id"]
+                    self.selected = ann["id"]
+                    self.changed.emit()
+                    self.message.emit("Click each point to give a value; right-click or Esc when done. "
+                                      "Drag the values afterwards to move their row.")
+                else:
+                    self.session.add_ordinate_point(self._ordinate, (x, y), reach=self.reach())
+                    self.changed.emit()
+            elif self.tool == "centerline":
+                if not self._clicks:
+                    self._clicks.append((x, y))
+                    self.message.emit("Click the second, parallel edge.")
+                    return
+                a = self._clicks.pop()
+                self._done(self.session.add_centerline(sheet, a, (x, y), reach=self.reach()), PROMPTS["centerline"])
         except ForgeCadError as exc:
             self._clicks = []
             self._fail(exc)
@@ -282,7 +334,14 @@ class SheetCanvas(QWidget):
             return ann["sheet_at"]
         for v in sheet.views:
             if v.id == ann.get("view"):
-                return to_paper(v, *ann["at"])
+                if ann["type"] == "finish":
+                    return to_paper(v, *ann["point"])
+                if ann["type"] == "ordinate":
+                    return to_paper(v, *ann["origin"])
+                if ann["type"] == "centerline":
+                    (a, b), (c, d) = ann["l1"], ann["l2"]
+                    return to_paper(v, (a[0] + b[0] + c[0] + d[0]) / 4, (a[1] + b[1] + c[1] + d[1]) / 4)
+                return to_paper(v, *ann["at"]) if "at" in ann else None
         return None
 
     def annotation_at(self, x, y):
@@ -313,7 +372,9 @@ class SheetCanvas(QWidget):
             return
         _s, ann = self.session.find(self.selected)
         from forgecad.drafting.model import label
-        if ann["type"] in ("note", "balloon"):
+        if ann["type"] == "centerline":
+            return
+        if ann["type"] in ("note", "balloon", "datum", "finish"):
             text = self.ask_text("Edit text", ann.get("text", ""))
             if text is not None:
                 self.session.edit_annotation(ann["id"], text=text)
@@ -367,7 +428,7 @@ class SheetCanvas(QWidget):
             return
         if event.button() != Qt.MouseButton.LeftButton:
             if event.button() == Qt.MouseButton.RightButton:     # right click cancels the tool's clicks
-                self._clicks, self._preview = [], None
+                self._clicks, self._preview, self._ordinate = [], None, ""
                 self.message.emit(PROMPTS[self.tool])
                 self.update()
             return
@@ -418,6 +479,10 @@ class SheetCanvas(QWidget):
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             self.delete_selected()
         elif event.key() == Qt.Key.Key_Escape:
+            if self._ordinate:                  # Esc finishes an ordinate group and keeps the tool
+                self._ordinate = ""
+                self.message.emit(PROMPTS[self.tool])
+                return
             self.set_tool("select")
         elif event.key() == Qt.Key.Key_F:
             self.reset_view()

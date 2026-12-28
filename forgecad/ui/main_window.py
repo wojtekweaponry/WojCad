@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         canvas = self.drawing_editor.canvas
         canvas.ask_text = self._ask_drawing_text
         canvas.ask_thread = self._ask_thread
+        canvas.ask_fcf = self._ask_fcf
         centre = QWidget()
         column = QVBoxLayout(centre)
         column.setContentsMargins(0, 0, 0, 0)
@@ -454,7 +455,10 @@ class MainWindow(QMainWindow):
                            ("vertical", "Vertical Dimension"), ("aligned", "Aligned Dimension"),
                            ("radius", "Radius"), ("diameter", "Diameter"), ("hole", "Hole Callout"),
                            ("note", "Note"), ("leader", "Leader Note"), ("balloon", "Balloon"),
-                           ("angle", "Angle Dimension"), ("section", "Section View"), ("detail", "Detail View")):
+                           ("angle", "Angle Dimension"), ("section", "Section View"), ("detail", "Detail View"),
+                           ("fcf", "Geometric Tolerance (GD&&T Frame)"), ("datum", "Datum Feature"),
+                           ("finish", "Surface Finish"), ("ordinate_x", "Ordinate Dimensions (Horizontal)"),
+                           ("ordinate_y", "Ordinate Dimensions (Vertical)"), ("centerline", "Centre Line")):
             act = a(text, lambda t=tool: self.drawing_editor.canvas.set_tool(t), None, True)
             tool_group.addAction(act)
             self._dwg_tools[tool] = act
@@ -771,6 +775,13 @@ class MainWindow(QMainWindow):
         g.small(self._dwg_tools["radius"], "Radius", "dim_radius")
         g.small(self._dwg_tools["diameter"], "Diameter", "dim_diameter")
         g.small(self._dwg_tools["angle"], "Angle", "dim_angle")
+        g.small(self._dwg_tools["ordinate_x"], "Ordinate X", "ordinate")
+        g.small(self._dwg_tools["ordinate_y"], "Ordinate Y", "ordinate")
+        g = dw.group("Tolerance")
+        g.large(self._dwg_tools["fcf"], "GD&&T Frame", "gdt")
+        g.small(self._dwg_tools["datum"], "Datum", "datum")
+        g.small(self._dwg_tools["finish"], "Surface Finish", "finish")
+        g.small(self._dwg_tools["centerline"], "Centre Line", "centerline")
         g = dw.group("Callouts")
         g.large(self._dwg_tools["hole"], "Hole", "hole_callout")
         g.large(self.act_dwg_callouts, "All Holes", "hole_callout")
@@ -2861,6 +2872,12 @@ class MainWindow(QMainWindow):
     @property
     def draft(self):
         return self.drawing_editor.session
+
+    def _ask_fcf(self):
+        from forgecad.ui.drafting_dialogs import FcfDialog
+        session = self.drawing_editor.session
+        dlg = FcfDialog(self, session.drawing.style.units if session else "inch")
+        return dlg.values() if dlg.exec() else None
 
     def _ask_thread(self):
         from forgecad.ui.drafting_dialogs import ask_thread

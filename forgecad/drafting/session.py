@@ -332,6 +332,134 @@ class DraftSession:
         self.change(lambda: sheet.annotations.append(ann))
         return ann
 
+    # ---- GD&T, finish, ordinates, centre lines ---------------------------------------------
+    def _leader(self, sheet: Sheet, ann: dict, point, reach: float) -> None:
+        hit = self.snap(sheet, *point, reach)
+        view = hit[0] if hit else self.view_at(sheet, *point)
+        if view is not None:
+            ann["view"] = view.id
+            ann["leader_view_point"] = list(hit[1][:2]) if hit else list(to_view(view, *point))
+            ann["leader_free"] = hit is None
+        else:
+            ann["leader_paper"] = list(point)
+
+    def add_fcf(self, sheet: Sheet, symbol: str, tolerance, at, leader=None, diameter: bool = False,
+                modifier: str = "", datums=(), reach: float = 3.0) -> dict:
+        """A geometric tolerance (feature control frame), with a leader to the feature if given."""
+        from forgecad.drafting.model import GDT, GDT_NEEDS_DATUM
+        if symbol not in GDT:
+            raise DrawingError("Choose a tolerance type: " + ", ".join(GDT.values()) + ".")
+        text = str(tolerance).strip()
+        try:
+            if float(text) <= 0:
+                raise ValueError
+        except ValueError:
+            raise DrawingError("The tolerance is a positive number, e.g. .005 or 0.1.") from None
+        datums = [str(d).strip().upper() for d in datums if str(d).strip()]
+        if symbol in GDT_NEEDS_DATUM and not datums:
+            raise DrawingError(f"{GDT[symbol]} is measured from a datum: name at least one (A, B, C).")
+        if modifier not in ("", "M", "L"):
+            raise DrawingError("The material modifier is M (maximum), L (least) or none.")
+        ann = {"id": new_id(), "type": "fcf", "sheet_at": list(at), "symbol": symbol, "tol": text,
+               "dia": bool(diameter), "mod": modifier, "datums": datums[:3]}
+        if leader is not None:
+            self._leader(sheet, ann, leader, reach)
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def add_datum(self, sheet: Sheet, target, at, letter: str = "", reach: float = 3.0) -> dict:
+        """A datum feature symbol: a boxed letter on a leader ending in a filled triangle."""
+        from forgecad.drafting.model import next_datum
+        letter = (letter or next_datum(self.drawing)).strip().upper()
+        if not letter.isalpha() or len(letter) > 2:
+            raise DrawingError("A datum is named by a letter (A, B, C ...).")
+        if any(a["type"] == "datum" and a.get("text") == letter for s in self.drawing.sheets for a in s.annotations):
+            raise DrawingError(f"Datum {letter} is already on the drawing.")
+        ann = {"id": new_id(), "type": "datum", "sheet_at": list(at), "text": letter}
+        self._leader(sheet, ann, target, reach)
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def add_finish(self, sheet: Sheet, point, value: str, removal: bool = True, reach: float = 3.0) -> dict:
+        """A surface finish symbol standing on the edge nearest `point` (Ra value as text)."""
+        from forgecad.drafting.model import nearest_line
+        best = None
+        for v in sheet.views:
+            q = to_view(v, *point)
+            hit = nearest_line(self.geoms[v.id], *q, reach / v.scale)
+            if hit is not None:
+                (x1, y1), (x2, y2) = hit
+                dx, dy = x2 - x1, y2 - y1
+                t = max(0.0, min(1.0, ((q[0] - x1) * dx + (q[1] - y1) * dy) / (dx * dx + dy * dy)))
+                best = (v, [x1 + t * dx, y1 + t * dy])
+                break
+        if best is None:
+            raise DrawingError("Click on a straight edge for the finish symbol to stand on.")
+        ann = {"id": new_id(), "type": "finish", "view": best[0].id, "point": best[1], "text": str(value).strip(),
+               "removal": bool(removal)}
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def add_ordinate(self, sheet: Sheet, origin, axis: str, level: float | None = None, reach: float = 3.0) -> dict:
+        """Start an ordinate group: its zero at a snapped point; `axis` x (values along the
+        view's horizontal) or y. `level` is the paper height (x) or position (y) of the row of
+        values; by default above (x) or left of (y) the view. Points are added with
+        add_ordinate_point."""
+        if axis not in ("x", "y"):
+            raise DrawingError("Ordinates run along x or y.")
+        hit = self.snap(sheet, *origin, reach)
+        if hit is None:
+            raise DrawingError("Click an end, midpoint or centre for the ordinate zero.")
+        if hit[0].orient not in ORTHO:
+            raise DrawingError("Ordinates go in the front, top or side views.")
+        ann = {"id": new_id(), "type": "ordinate", "view": hit[0].id, "axis": axis,
+               "origin": list(hit[1][:2]), "points": []}
+        if level is not None:
+            ann["level"] = float(level)
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def add_ordinate_point(self, ann_id: str, point, reach: float = 3.0) -> dict:
+        sheet, ann = self.find(ann_id)
+        hit = self.snap(sheet, *point, reach)
+        if hit is None or hit[0].id != ann["view"]:
+            raise DrawingError("Click an end, midpoint or centre in the same view as the ordinate zero.")
+        q = list(hit[1][:2])
+        axis = 0 if ann["axis"] == "x" else 1
+        if any(abs(p[axis] - q[axis]) < 1e-9 for p in [ann["origin"], *ann["points"]]):
+            raise DrawingError("That value is already in the group.")
+        self.change(lambda: ann["points"].append(q))
+        return ann
+
+    def add_centerline(self, sheet: Sheet, pick1, pick2, reach: float = 3.0) -> dict:
+        """A centre line midway between two parallel straight edges (the sides of a hole or
+        shaft seen from the side)."""
+        from forgecad.drafting.model import nearest_line
+        found = []
+        for p in (pick1, pick2):
+            hit = None
+            for v in sheet.views:
+                h = nearest_line(self.geoms[v.id], *to_view(v, *p), reach / v.scale)
+                if h is not None:
+                    hit = (v, h)
+                    break
+            if hit is None:
+                raise DrawingError("Click on two parallel straight edges.")
+            found.append(hit)
+        (va, la), (vb, lb) = found
+        if va.id != vb.id:
+            raise DrawingError("Both edges must be in the same view.")
+        d1 = (la[1][0] - la[0][0], la[1][1] - la[0][1])
+        d2 = (lb[1][0] - lb[0][0], lb[1][1] - lb[0][1])
+        if abs(d1[0] * d2[1] - d1[1] * d2[0]) > 1e-6 * math.hypot(*d1) * math.hypot(*d2):
+            raise DrawingError("A centre line goes between parallel edges.")
+        if la == lb:
+            raise DrawingError("Click two different edges.")
+        ann = {"id": new_id(), "type": "centerline", "view": va.id, "l1": [list(la[0]), list(la[1])],
+               "l2": [list(lb[0]), list(lb[1])]}
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
     def set_view(self, view_id: str, **changes) -> None:
         _sheet, view = self.drawing.find_view(view_id)
 
@@ -678,9 +806,14 @@ class DraftSession:
     def move_annotation(self, ann_id: str, sheet_point) -> None:
         sheet, ann = self.find(ann_id)
 
+        if ann["type"] in ("finish", "centerline"):
+            raise DrawingError("This symbol stays on its edge: delete it and add it again to move it.")
+
         def run():
             if "sheet_at" in ann:
                 ann["sheet_at"] = list(sheet_point)
+            elif ann["type"] == "ordinate":     # dragging moves the row (or column) of values
+                ann["level"] = float(sheet_point[1] if ann["axis"] == "x" else sheet_point[0])
             else:
                 _s, view = self.drawing.find_view(ann["view"])
                 ann["at"] = list(to_view(view, *sheet_point))
@@ -688,7 +821,7 @@ class DraftSession:
 
     def edit_annotation(self, ann_id: str, **changes) -> None:
         sheet, ann = self.find(ann_id)
-        allowed = {"text", "override", "thread", "notes", "count", "through", "depth"}
+        allowed = {"text", "override", "thread", "notes", "count", "through", "depth", "removal"}
         bad = set(changes) - allowed
         if bad:
             raise DrawingError(f"Cannot change {', '.join(sorted(bad))} here.")

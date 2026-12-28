@@ -10,6 +10,19 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Drawing annotation for machining: geometric tolerance frames (all 14
+  characteristics drawn as vector symbols, tolerance, Ø zone, (M)/(L)
+  modifier, up to three datums, with or without a leader; types that need a
+  datum refuse without one), datum feature symbols (boxed letter, filled
+  triangle on the feature, letters assigned A, B, C... and never repeated),
+  surface finish marks standing on an edge (value, material-removal bar),
+  ordinate dimensions (a zero point, then click each point; the row of values
+  goes on the zero's side and can be dragged), and centre lines midway
+  between two parallel edges. All in the editor (Drawing tab > Dimension and
+  Tolerance groups), in PDF and DXF (SYMBOLS and CENTER layers, entity counts
+  checked on read-back), undoable, saved, and ordinates follow part changes.
+  Tested (real kernel): every tool by clicks in the window; labels, refusals,
+  DXF text read back.
 - Assembly workspace: an Assembly panel lists the parts (tick to show or
   hide, grounded marked, their mates underneath, the explode steps) with a
   right-click menu. Hide, Hide Others and Show All change only what is shown:

@@ -55,6 +55,16 @@ THREADS = ["0-80 UNF", "2-56 UNC", "4-40 UNC", "6-32 UNC", "6-40 UNF", "8-32 UNC
            "M5x0.8", "M6x1", "M8x1.25", "M10x1.5", "M12x1.75", "M14x1.5", "M16x2"]
 
 
+# geometric tolerance characteristics (ASME Y14.5 / ISO 1101), drawn as ForgeCAD's own symbols
+GDT = {"position": "Position", "flatness": "Flatness", "straightness": "Straightness",
+       "circularity": "Circularity", "cylindricity": "Cylindricity", "profile_line": "Profile of a line",
+       "profile_surface": "Profile of a surface", "perpendicularity": "Perpendicularity",
+       "parallelism": "Parallelism", "angularity": "Angularity", "concentricity": "Concentricity",
+       "symmetry": "Symmetry", "runout": "Circular runout", "total_runout": "Total runout"}
+GDT_NEEDS_DATUM = {"position", "perpendicularity", "parallelism", "angularity", "concentricity", "symmetry",
+                   "runout", "total_runout"}
+
+
 class DrawingError(ForgeCadError):
     pass
 
@@ -400,6 +410,16 @@ def label(drawing: Drawing, ann: dict) -> list[str]:
         return lines
     if t == "angle":
         return [f"{angle_parts(ann)[3]:.1f}°"]
+    if t == "ordinate":
+        axis = 0 if ann["axis"] == "x" else 1
+        o = ann["origin"][axis]
+        return ["0"] + [fmt(drawing, p[axis] - o) for p in ann["points"]]
+    if t == "fcf":
+        tol = ("Ø" if ann.get("dia") else "") + str(ann.get("tol", "")) + \
+            ({"M": " (M)", "L": " (L)"}.get(ann.get("mod", ""), ""))
+        return [tol, *ann.get("datums", [])]
+    if t in ("datum", "finish"):
+        return [str(ann.get("text", ""))]
     if t in ("note", "balloon"):
         return [s for s in str(ann.get("text", "")).splitlines()] or [""]
     return []
@@ -477,7 +497,19 @@ def resnap(drawing: Drawing, geoms: dict) -> int:
                     ok = False
                 else:
                     ann["center"], ann["r"] = [best[0], best[1]], best[2]
-            elif ann["type"] == "angle":
+            elif ann["type"] == "ordinate":
+                pts = []
+                for q in [ann["origin"], *ann["points"]]:
+                    hit = nearest_point(g, *q, SNAP)
+                    if hit is None:
+                        ok = False
+                        break
+                    pts.append([hit[0], hit[1]])
+                if ok:
+                    ann["origin"], ann["points"] = pts[0], pts[1:]
+            elif ann["type"] == "finish":
+                ok = nearest_line(g, *ann["point"], SNAP) is not None or nearest_point(g, *ann["point"], SNAP) is not None
+            elif ann["type"] in ("angle", "centerline"):
                 for key in ("l1", "l2"):
                     ends = []
                     for q in ann[key]:
@@ -495,6 +527,11 @@ def resnap(drawing: Drawing, geoms: dict) -> int:
             ann["detached"] = not ok
             detached += int(not ok)
     return detached
+
+
+def next_datum(drawing: Drawing) -> str:
+    used = {a.get("text") for s in drawing.sheets for a in s.annotations if a["type"] == "datum"}
+    return next((c for c in "ABCDEFGHJKLMNPRSTUVWXYZ" if c not in used), "A")
 
 
 def next_letter(drawing: Drawing) -> str:

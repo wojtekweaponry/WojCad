@@ -94,7 +94,8 @@ def export_dxf(session, path: str) -> dict:
         doc.units = ezdxf.units.MM
         for name, colour, ltype in (("BORDER", 7, "CONTINUOUS"), ("VISIBLE", 7, "CONTINUOUS"), ("HATCH", 8, "CONTINUOUS"),
                                     ("HIDDEN", 8, "DASHED"), ("CENTER", 5, "CENTER"), ("DIMENSIONS", 5, "CONTINUOUS"),
-                                    ("NOTES", 5, "CONTINUOUS"), ("TITLE", 7, "CONTINUOUS")):
+                                    ("NOTES", 5, "CONTINUOUS"), ("SYMBOLS", 5, "CONTINUOUS"),
+                                    ("TITLE", 7, "CONTINUOUS")):
             doc.layers.add(name, color=colour, linetype=ltype if ltype in doc.linetypes else "CONTINUOUS")
         msp = doc.modelspace()
         expected = _write_sheet(msp, session, sheet)
@@ -146,8 +147,12 @@ def _write_sheet(msp, session, sheet) -> dict:
         msp.add_text(v.label or f"{name}   SCALE {scale_text(v.scale)}", height=0.7 * th,
                      dxfattribs={"layer": "NOTES"}).set_placement(((x0 + x1) / 2, y0 - 2.2 * th),
                                                                   align=_align("MIDDLE_CENTER"))
+    counts["SYMBOLS"] = 0
+    from forgecad.drafting.symbols import SYMBOL_TYPES, primitives
     for ann in sheet.annotations:
-        if _annotation(msp, session, sheet, ann, th):
+        if ann["type"] in SYMBOL_TYPES:
+            counts["SYMBOLS"] += _primitives(msp, primitives(session, sheet, ann, th))
+        elif _annotation(msp, session, sheet, ann, th):
             counts["DIMENSIONS"] += 1
     x, y, w, h = title_block_rect(d, sheet)
     msp.add_lwpolyline([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], close=True, dxfattribs={"layer": "TITLE"})
@@ -163,6 +168,40 @@ def _write_sheet(msp, session, sheet) -> dict:
             msp.add_text(text, height=hh, dxfattribs={"layer": "TITLE"}).set_placement(
                 (tx, ty), align=_align("MIDDLE_CENTER"))
     return counts
+
+
+def _primitives(msp, prims) -> int:
+    """Write symbol primitives on the SYMBOLS layer (centre lines on CENTER); returns
+    how many entities went in, for the read-back check."""
+    n = 0
+    for prim in prims:
+        kind = prim[0]
+        attrs = {"layer": "SYMBOLS"}
+        if kind == "line":
+            if prim[3] == "center":
+                attrs = {"layer": "CENTER"}
+            msp.add_line(prim[1], prim[2], dxfattribs=attrs)
+        elif kind == "poly":
+            if prim[3]:
+                hatch = msp.add_hatch(color=256, dxfattribs=attrs)
+                hatch.paths.add_polyline_path(prim[1], is_closed=True)
+            else:
+                msp.add_lwpolyline(prim[1], close=prim[2], dxfattribs=attrs)
+        elif kind == "circle":
+            if prim[3]:
+                hatch = msp.add_hatch(color=256, dxfattribs=attrs)
+                hatch.paths.add_edge_path().add_arc(prim[1], prim[2], 0, 360)
+            else:
+                msp.add_circle(prim[1], prim[2], dxfattribs=attrs)
+        elif kind == "arc":
+            msp.add_arc(prim[1], prim[2], prim[3], prim[4], dxfattribs=attrs)
+        elif kind == "text":
+            _k, text, x, y, h, align, angle = prim
+            attrs["rotation"] = angle
+            msp.add_text(text, height=h, dxfattribs=attrs).set_placement(
+                (x, y), align=_align({"left": "MIDDLE_LEFT", "center": "MIDDLE_CENTER", "right": "MIDDLE_RIGHT"}[align]))
+        n += 1
+    return n
 
 
 def _align(name):
@@ -292,6 +331,9 @@ def _check_dxf(ezdxf, path: str, expected: dict) -> None:
         got = len([e for e in msp if e.dxf.layer == layer and e.dxftype() in ("LINE", "CIRCLE", "ARC", "LWPOLYLINE")])
         if got != expected[layer]:
             raise DrawingError(f"The DXF holds {got} {layer.lower()} curves, {expected[layer]} were written.")
+    symbols = len([e for e in msp if e.dxf.layer in ("SYMBOLS", "CENTER")])
+    if symbols != expected.get("SYMBOLS", 0):
+        raise DrawingError(f"The DXF holds {symbols} symbol pieces, {expected.get('SYMBOLS', 0)} were written.")
     dims = len(msp.query("DIMENSION"))
     if dims != expected["DIMENSIONS"]:
         raise DrawingError(f"The DXF holds {dims} dimensions, {expected['DIMENSIONS']} were written.")

@@ -150,3 +150,49 @@ def ask_thread(parent):
     if not ok:
         return None
     return "" if text == items[0] else text.strip()
+
+
+class FcfDialog(QDialog):
+    """A geometric tolerance: characteristic, tolerance, diameter zone, material modifier,
+    up to three datums, and whether it has a leader."""
+
+    def __init__(self, parent=None, units: str = "inch"):
+        super().__init__(parent)
+        from forgecad.drafting.model import GDT
+        self.setWindowTitle("Geometric tolerance")
+        form = QFormLayout(self)
+        self.symbol = QComboBox()
+        for key, name in GDT.items():
+            self.symbol.addItem(name, key)
+        form.addRow("Characteristic", self.symbol)
+        self.tolerance = QLineEdit("0.1" if units == "mm" else ".005")
+        form.addRow("Tolerance", self.tolerance)
+        self.diameter = QCheckBox("Ø (round tolerance zone)")
+        form.addRow("", self.diameter)
+        self.modifier = QComboBox()
+        for text, key in (("None", ""), ("(M) maximum material", "M"), ("(L) least material", "L")):
+            self.modifier.addItem(text, key)
+        form.addRow("Material", self.modifier)
+        self.datums = [QLineEdit() for _ in range(3)]
+        for label, edit in zip(("Primary datum", "Secondary datum", "Tertiary datum"), self.datums):
+            edit.setMaxLength(2)
+            form.addRow(label, edit)
+        self.leader = QCheckBox("Leader to the feature clicked")
+        self.leader.setChecked(True)
+        form.addRow("", self.leader)
+        self.symbol.currentIndexChanged.connect(self._sync)
+        self._sync()
+        _buttons(self, form)
+
+    def _sync(self) -> None:
+        from forgecad.drafting.model import GDT_NEEDS_DATUM
+        key = self.symbol.currentData()
+        self.diameter.setChecked(key in ("position", "concentricity"))
+        if key in GDT_NEEDS_DATUM and not self.datums[0].text():
+            self.datums[0].setText("A")
+
+    def values(self) -> dict:
+        return {"symbol": self.symbol.currentData(), "tolerance": self.tolerance.text().strip(),
+                "diameter": self.diameter.isChecked(), "modifier": self.modifier.currentData(),
+                "datums": [e.text().strip() for e in self.datums if e.text().strip()],
+                "leader": self.leader.isChecked()}
