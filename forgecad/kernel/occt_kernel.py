@@ -450,6 +450,41 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def stretch(self, shape: Shape, faces: dict, move: dict, band: float = 0.0, continuity: str = "G1") -> Shape:
+        from forgecad.kernel.occt_stretch.falloff import CURVATURE, TANGENT
+        from forgecad.kernel.occt_stretch.frame import WORLD_AXES, pivot_point, rigid_move
+        from forgecad.kernel.occt_stretch.solve import stretch as run_stretch
+        values = {k: float(move.get(k, 0.0)) for k in ("dx", "dy", "dz", "rx", "ry", "rz")}
+        if not all(math.isfinite(v) for v in values.values()) or not math.isfinite(band) or band < 0:
+            raise KernelError("The stretch values must be finite numbers (band 0 or more).")
+        shift = math.hypot(values["dx"], values["dy"], values["dz"])
+        tilted = any(abs(values[k]) > 1e-9 for k in ("rx", "ry", "rz"))
+        if shift < 1e-4 and not tilted:
+            raise KernelError("Give a distance or an angle to stretch by.")
+        if continuity not in ("G1", "G2"):
+            raise KernelError("Continuity must be G1 (tangent) or G2 (curvature).")
+        if shape.native.ShapeType() != ta.TopAbs_SOLID:
+            raise KernelError("Stretch works on one solid body.")
+        chosen = [f for f, _n in self._select_faces(shape, faces)]
+        try:
+            done = run_stretch(shape.native, chosen, [], [],
+                               lambda made: rigid_move(values, WORLD_AXES, pivot_point(values, made.centre)),
+                               band, CURVATURE if continuity == "G2" else TANGENT, True)
+            result = Shape(done.solid)
+        except KernelError:
+            # Pliable's fallback: one flat end moved straight along its normal is extruded or cut instead.
+            if len(chosen) != 1 or tilted or BRepAdaptor_Surface(chosen[0]).GetType() != GeomAbs_Plane:
+                raise
+            n = self._select_faces(shape, faces)[0][1]
+            along = values["dx"] * n[0] + values["dy"] * n[1] + values["dz"] * n[2]
+            if abs(abs(along) - shift) > 1e-6:
+                raise
+            return self.push_pull(shape, faces, along)[0]
+        problems = self.check(result)
+        if problems:
+            raise KernelError("The stretched solid is not valid: " + "; ".join(problems[:3]))
+        return result
+
     def edit_hole(self, shape: Shape, face: dict, changes: dict) -> Shape:
         from forgecad.kernel import occt_features as ff
         from forgecad.kernel import occt_pliable as pl

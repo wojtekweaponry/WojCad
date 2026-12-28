@@ -388,3 +388,21 @@ def test_edit_hole_from_one_pick(app, fake_kernel, monkeypatch):
     assert body.signature.volume == pytest.approx(12000 + math.pi * 25 * 10 - math.pi * 9 * 10)
     win.session.document.dirty = False
     win.close()
+
+
+def test_stretch_from_selection(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "plane", "normal": "X", "value": 40.0}))
+    answers = iter([15.0, 0.0, 0.0, 0.0])
+    monkeypatch.setattr(win, "_value", lambda *a, **k: next(answers))
+    win._picked = [(base, Shape("end"))]
+    win.stretch_selection()
+    body = win.session.document.bodies()[0]
+    assert body.name.startswith("Stretch") and body.signature.volume == pytest.approx(55 * 30 * 10)
+    win.session.document.dirty = False
+    win.close()

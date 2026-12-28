@@ -999,3 +999,37 @@ def test_flat_pattern_with_flanges_on_two_sides_on_occt(occt_kernel, tmp_path):
     assert sorted([math.hypot(*da), math.hypot(*db)]) == pytest.approx([25, 35])
     report = s.export_flat_pattern(body, {"select": "plane", "normal": "Z", "value": 2.0}, str(tmp_path / "f.dxf"), k)
     assert report["bends"] == 2
+
+
+# --- stretch (ported from Pliable) -------------------------------------------------
+def _long_plate(s):
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=0, y1=0, x2=60, y2=30)
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=10, cy=15, radius=5)
+    return _run(s, command="create_extrude", sketch_id=sid, distance=10)["feature_id"]
+
+
+@pytest.mark.parametrize("dx", [20.0, -25.0])
+def test_stretch_keeps_the_hole_on_occt(occt_kernel, dx):
+    s = Session(occt_kernel)
+    e = _long_plate(s)
+    st = _run(s, command="create_stretch", target=e, faces={"select": "plane", "normal": "X", "value": 60.0},
+              dx=dx)["feature_id"]
+    f = s.document.find(st)
+    assert f.status is FeatureStatus.OK, f.message
+    length = 60 + dx
+    assert f.signature.volume == pytest.approx(length * 30 * 10 - math.pi * 25 * 10, rel=1e-9)
+    assert f.signature.bbox == pytest.approx((0, 0, 0, length, 30, 10), abs=1e-6)
+    hole = s.find_feature(st, {"select": "cylinder"})
+    assert hole["info"]["diameter"] == pytest.approx(10) and hole["info"]["entry"][0] == pytest.approx(10)
+
+
+def test_stretch_with_tilt_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    e = _long_plate(s)
+    st = _run(s, command="create_stretch", target=e, faces={"select": "plane", "normal": "X", "value": 60.0},
+              dx=10, rz=10)["feature_id"]
+    f = s.document.find(st)
+    assert f.status is FeatureStatus.OK, f.message
+    assert occt_kernel.check(f.result) == []
+    assert f.signature.bbox[3] > 69 and s.find_feature(st, {"select": "cylinder"})["info"]["entry"][0] == pytest.approx(10)

@@ -237,6 +237,13 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def stretch(self, shape: Shape, faces: dict, move: dict, band: float = 0.0, continuity: str = "G1") -> Shape:
+        """Move the selected faces as one rigid piece (move: dx, dy, dz in mm, then
+        rx, ry, rz tilts in degrees about the selection's centre) while the faces
+        joining them to the rest deform over a band beside them (`band` mm, 0 =
+        automatic). Holes and other features beyond the band keep their place."""
+
+    @abstractmethod
     def edit_hole(self, shape: Shape, face: dict, changes: dict) -> Shape:
         """Rebuild the hole that the one face matched by `face` belongs to, with
         `changes`: "diameter", "depth" (blind), "through" (bool), "head" ("none",

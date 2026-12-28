@@ -3,6 +3,7 @@
 """Built-in feature types for Milestone 1: Sketch, Extrude, Imported body."""
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from forgecad.core.errors import FeatureError
@@ -496,6 +497,64 @@ class MoveBodyFeature(Feature):
         if abs(self.dx) + abs(self.dy) + abs(self.dz) > 1e-12:
             shape = k.transform(shape, "translate", {"dx": self.dx, "dy": self.dy, "dz": self.dz})
         return shape
+
+
+@register_feature
+class StretchFeature(Feature):
+    """Direct edit: the selected faces move as one rigid piece and the faces joining
+    them to the rest stretch like rubber over a band; features beyond the band stay."""
+
+    type_name = "stretch"
+    display_type = "Stretch"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.faces = "", {}
+        self.dx = self.dy = self.dz = self.rx = self.ry = self.rz = 0.0
+        self.band, self.continuity = 0.0, "G1"
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("dx", "Move X (mm)", "length"), ParamSpec("dy", "Move Y (mm)", "length"),
+                ParamSpec("dz", "Move Z (mm)", "length"),
+                ParamSpec("rx", "Tilt about X (degrees)", "angle", -90.0, 90.0),
+                ParamSpec("ry", "Tilt about Y (degrees)", "angle", -90.0, 90.0),
+                ParamSpec("rz", "Tilt about Z (degrees)", "angle", -90.0, 90.0),
+                ParamSpec("band", "Band length (mm, 0 = automatic)", "length", 0.0),
+                ParamSpec("continuity", "Blend", "choice", options=(("G1", "Tangent (G1)"), ("G2", "Curvature (G2)")))]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body to stretch.")
+        faces = _check_faces(merged.get("faces"))
+        values = {k: require_number(merged, k) for k in ("dx", "dy", "dz", "rx", "ry", "rz", "band")}
+        if values["band"] < 0:
+            raise FeatureError("The band length cannot be negative (0 = automatic).")
+        if any(abs(values[k]) > 90 for k in ("rx", "ry", "rz")):
+            raise FeatureError("Tilts are limited to 90 degrees.")
+        if math.hypot(values["dx"], values["dy"], values["dz"]) < 1e-4 and not any(
+                abs(values[k]) > 1e-9 for k in ("rx", "ry", "rz")):
+            raise FeatureError("Give a distance or an angle to stretch by.")
+        if merged.get("continuity") not in ("G1", "G2"):
+            raise FeatureError("Blend must be G1 or G2.")
+        self.target, self.faces, self.continuity = merged["target"], faces, merged["continuity"]
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "faces": dict(self.faces), "dx": self.dx, "dy": self.dy, "dz": self.dz,
+                "rx": self.rx, "ry": self.ry, "rz": self.rz, "band": self.band, "continuity": self.continuity}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        move = {k: getattr(self, k) for k in ("dx", "dy", "dz", "rx", "ry", "rz")}
+        return ctx.kernel.stretch(_body(ctx, self.target).result, self.faces, move, self.band, self.continuity)
 
 
 @register_feature

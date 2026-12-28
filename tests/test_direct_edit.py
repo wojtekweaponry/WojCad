@@ -80,3 +80,18 @@ def test_cone_and_torus_rules():
     for bad in ({"select": "cone", "angle": "steep"}, {"select": "torus", "axis": "W"}):
         with pytest.raises(KernelError):
             check_face_selector(bad)
+
+
+def test_stretch_feature_on_fake(fake_kernel):
+    s = Session(fake_kernel)
+    base = box(s)
+    sid = run(s, command="create_stretch", target=base, faces={"select": "plane", "normal": "X", "value": 40},
+              dx=10)["feature_id"]
+    f = s.document.find(sid)
+    assert f.status is FeatureStatus.OK and f.signature.volume == pytest.approx(50 * 30 * 10)
+    run(s, command="set_feature_params", feature_id=sid, params={"dx": -10.0})
+    assert s.document.find(sid).signature.volume == pytest.approx(30 * 30 * 10)
+    for bad in ({"dx": 0}, {"band": -1}, {"rx": 120}, {"continuity": "G3"}):
+        with pytest.raises(CommandError):
+            run(s, command="create_stretch", **{"target": sid, "faces": {"select": "plane", "normal": "X"},
+                                                "dx": 1, **bad})

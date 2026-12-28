@@ -10,6 +10,16 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Stretch (Selection > Stretch Selected Faces, Ctrl+T; command
+  `create_stretch`): the selected faces move as one rigid piece (shift, and
+  tilts in the property editor) while the faces joining them to the rest
+  stretch like rubber over a band (automatic, or a set length); holes and
+  other features beyond the band stay where they are. Ported from Pliable's
+  stretch package (deformation field, surface recognition, rebuild with the
+  same topology, fillet re-making). A flat end moved straight along its normal
+  falls back to push/pull when it cannot be stretched. Real-kernel tests:
+  lengthen and shorten a plate with a hole (exact volume, hole unmoved), a
+  tilted stretch; fake-kernel and GUI tests.
 - Edit hole (Selection > Edit Hole..., Ctrl+H; command `edit_hole`): pick any
   face of an existing hole, including on imported parts, and change its
   diameter, through or blind depth, and head (none, counterbore, countersink).

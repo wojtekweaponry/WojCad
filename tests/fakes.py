@@ -179,6 +179,23 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def stretch(self, shape, faces, move, band=0.0, continuity="G1"):
+        """Stand-in: the box end face picked by an X plane rule moves by dx (the box gets longer)."""
+        if faces.get("select") != "plane" or faces.get("normal") != "X":
+            raise KernelError("The test kernel only stretches box ends facing X.")
+        x0, y0, z0, x1, y1, z1 = shape.native["bbox"]
+        dx = float(move.get("dx", 0.0))
+        if faces.get("value") == x1:
+            x1 += dx
+        else:
+            x0 += dx
+        if x1 - x0 <= 0:
+            raise KernelError("The stretch folds the part through itself.")
+        native = dict(shape.native)
+        native["bbox"] = [x0, y0, z0, x1, y1, z1]
+        native["volume"] = (x1 - x0) * (y1 - y0) * (z1 - z0)
+        return Shape(native)
+
     def edit_hole(self, shape, face, changes):
         """Stand-in: the box loses (or gains) the difference between a Ø10 through hole and the new one."""
         from forgecad.kernel.interface import check_hole_changes

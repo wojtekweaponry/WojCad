@@ -226,6 +226,7 @@ class MainWindow(QMainWindow):
         self.act_sel_edit_hole = a("&Edit Hole...", self.edit_hole_selection, "Ctrl+H")
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
+        self.act_sel_stretch = a("&Stretch Selected Faces...", self.stretch_selection, "Ctrl+T")
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
         self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
         self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
@@ -242,7 +243,7 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_remove_feature])
         select_menu.addSeparator()
-        select_menu.addActions([self.act_sel_pushpull, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
+        select_menu.addActions([self.act_sel_pushpull, self.act_sel_stretch, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
                                 self.act_sel_dxf, self.act_sel_gcode, self.act_sel_flat])
         select_menu.addSeparator()
@@ -463,7 +464,7 @@ class MainWindow(QMainWindow):
                     self.act_sel_pushpull, self.act_sel_remove, self.act_sel_fillet, self.act_sel_chamfer,
                     self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch, self.act_sel_upto,
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
-                    self.act_measure, self.act_sel_flat, self.act_sel_edit_hole):
+                    self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
@@ -1007,6 +1008,23 @@ class MainWindow(QMainWindow):
         path = self._dxf_save_path("Export flat pattern", "_flat")
         if path:
             self._dxf_done(self._run(lambda: self.session.export_flat_pattern(body_id, rule, path, k)))
+
+    def stretch_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        values = []
+        for label in ("Move X (mm):", "Move Y (mm):", "Move Z (mm):"):
+            v = self._value("Stretch", label, 0.0)
+            if v is None:
+                return
+            values.append(v)
+        band = self._value("Stretch", "Band length (mm, 0 = automatic):", 0.0, 0.0)
+        if band is None:
+            return
+        params = {"command": "create_stretch", "target": picked[0], "faces": picked[1],
+                  "dx": values[0], "dy": values[1], "dz": values[2], "band": band}
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def edit_hole_selection(self) -> None:
         found = self._picked_feature()

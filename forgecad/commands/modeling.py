@@ -460,6 +460,37 @@ class CreatePattern(Command):
 
 @register_command
 @dataclass
+class CreateStretch(Command):
+    """Stretch: the selected faces move rigidly (dx, dy, dz mm; rx, ry, rz degrees) and the
+    faces joining them to the rest stretch over a band (0 = automatic)."""
+
+    name = "create_stretch"
+    label = "Stretch"
+    target: str = ""
+    faces: dict = field(default_factory=lambda: {"select": "plane", "normal": "X"})
+    dx: float = 0.0
+    dy: float = 0.0
+    dz: float = 0.0
+    rx: float = 0.0
+    ry: float = 0.0
+    rz: float = 0.0
+    band: float = 0.0
+    continuity: str = "G1"
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "faces", "dx", "dy", "dz", "rx", "ry", "rz", "band",
+                                                "continuity")}
+        feature = create_feature("stretch", document.new_feature_id(), document.unique_name("Stretch"), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class EditHole(Command):
     """Change an existing hole found from any one of its faces: diameter, through/blind
     depth, head (none / counterbore / countersink). Zero or "keep" leaves a value."""
