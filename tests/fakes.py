@@ -515,8 +515,14 @@ class FakeKernel(GeometryKernel):
             raise KernelError(f"Unknown relationship '{kind}'.")
         return shape
 
+    def edge_geometry(self, sub):
+        raise KernelError("The analytic test kernel has no picked edges.")
+
     def mate_geometry(self, shape, faces):
         b = shape.native["bbox"]
+        if faces.get("entity") == "edge":        # the fake's edges: along X at the given y, z
+            y, z = faces.get("y", b[1]), faces.get("z", b[2])
+            return {"kind": "line", "point": (b[0], y, z), "dir": (1.0, 0.0, 0.0), "end": (b[3], y, z)}
         if faces.get("select") == "cylinder":
             return {"kind": "axis", "point": ((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, 0.0), "dir": (0.0, 0.0, 1.0),
                     "radius": faces.get("radius", 1.0)}

@@ -10,6 +10,27 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- The full set of assembly relationships (Assembly menu), each by picking
+  on the moving part first: Mate and Align (flat faces, with a gap), Axial
+  (round faces, circular or straight edges), Insert (a pin or bolt into a
+  hole in one step: axial plus shoulder face), Connect (the centre of a
+  circular edge, a straight edge or a face onto a point, edge or face),
+  Parallel, Angle (degrees, between faces, axes or edges), Tangent (a round
+  face against a flat face or another round face, with clearance), Center
+  (centred between two parallel faces; one or two references on the part
+  being centred), Lock Together (keeps the present relative position), and
+  Ground / Unground. Edges are picked as well as faces, and are stored in
+  the part's own terms like faces. The placement solver now solves each
+  part's turn and move together by least squares from where it is, so it
+  moves as little as the mates allow (a part free to spin stays as it was),
+  and still measures every mate afterwards. Tests (real kernel): a bar
+  rolled against the plate's side lands at exactly x 40..50; a second bar
+  touches it at x 30..40; a block centred between the plate's ends sits at
+  x 15..25; a block turned 30° measures cos 30° exactly; a locked block
+  follows its pin up 4 mm; a pin's head centre connected to a hole rim and
+  kept parallel lands at (4,4,10)-(16,16,33); and in the window, Insert,
+  an edge-to-edge Axial, Center from four picked faces and Ground. Not yet:
+  motion relationships (gear, cam, path, sliding limits).
 - Assembly menu: New Assembly from Parts (the first part stays fixed), Open
   Assembly, Add Part, then Mate, Align and Axial by picking a face on the
   part that should move and a face on the part it goes to (Mate and Align

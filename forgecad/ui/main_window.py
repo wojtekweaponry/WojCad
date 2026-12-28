@@ -387,9 +387,17 @@ class MainWindow(QMainWindow):
         self.act_open_assembly = asm_menu.addAction("&Open Assembly...", self.open_assembly)
         self.act_add_part = asm_menu.addAction("&Add Part...", self.add_assembly_part)
         asm_menu.addSeparator()
-        self.act_asm_mate = asm_menu.addAction("&Mate (faces touching)", lambda: self.assembly_mate("mate"))
-        self.act_asm_align = asm_menu.addAction("A&lign (faces flush)", lambda: self.assembly_mate("align"))
-        self.act_asm_axial = asm_menu.addAction("A&xial (same axis)", lambda: self.assembly_mate("axial"))
+        for kind, label in (("mate", "&Mate (flat faces touching)"), ("align", "A&lign (flat faces flush)"),
+                            ("axial", "A&xial (same axis: round faces, circular or straight edges)"),
+                            ("insert", "&Insert (pin or bolt into a hole: round + shoulder face each)"),
+                            ("connect", "&Connect (point, edge or face onto point, edge or face)"),
+                            ("parallel", "&Parallel (faces, axes or edges)"),
+                            ("angle", "An&gle (between faces, axes or edges)"),
+                            ("tangent", "&Tangent (round face against flat or round face)"),
+                            ("center", "Cen&ter (centred between two faces)"),
+                            ("rigid", "&Lock Together (keep present position)")):
+            setattr(self, f"act_asm_{kind}", asm_menu.addAction(label, lambda k=kind: self.assembly_mate(k)))
+        self.act_asm_ground = asm_menu.addAction("&Ground / Unground Picked Part", self.toggle_ground)
         self.act_asm_undo = asm_menu.addAction("&Remove Last Mate", self.remove_last_mate)
         asm_menu.addSeparator()
         self.act_asm_check = asm_menu.addAction("Check &Interference", self.check_interference)
@@ -2008,47 +2016,110 @@ class MainWindow(QMainWindow):
                                         "then choose a mate."):
             asm.components.pop()
 
+    _MATE_HELP = {
+        "mate": "Pick a flat face on the part that should move, then a flat face on the part it goes to.",
+        "align": "Pick a flat face on the part that should move, then a flat face on the part it lines up with.",
+        "axial": "Pick a round face or edge on the part that should move, then one on the part it goes to.",
+        "insert": "Pick the round face and the shoulder face on the part that goes in, then the hole "
+                  "and the face around it on the other part.",
+        "connect": "Pick a circular edge (its centre), straight edge or flat face on the part that "
+                   "should move, then a point, edge or face on the part it goes to.",
+        "parallel": "Pick a face, round face or edge on each of two parts.",
+        "angle": "Pick a face, round face or edge on each of two parts.",
+        "tangent": "Pick a round face on one part and a flat or round face on the other.",
+        "center": "Pick one or two faces on the part to centre, then two parallel faces on the part "
+                  "it centres between.",
+        "rigid": "Pick anything on the part to lock, then anything on the part it locks to.",
+    }
+
+    def _assembly_picks(self) -> list:
+        """[(component, rule in its part's own terms, what was picked)] in picking order."""
+        from forgecad.assembly.model import part_edge, part_face
+        out = []
+        for fid, sub in self._picked:
+            if fid not in self._asm_bodies:
+                continue
+            name = self._asm_bodies[fid]
+            comp = self._assembly.component(name)
+            what, rule = self.kernel.selector_for(sub)
+            if what == "face":
+                rule = part_face(self.kernel, self._asm_parts[name], comp.placement,
+                                 self._asm_result["placed"][name], rule)
+            else:
+                rule = part_edge(comp.placement, self.kernel.edge_geometry(sub))
+            out.append((name, rule, what))
+        return out
+
     def assembly_mate(self, kind: str) -> None:
-        """Two faces picked on two components: the first one's part moves to meet the second."""
+        """Make a mate from the picked faces and edges: the first part picked is the one that moves."""
         if not self._assembly:
             self._say("Open or start an assembly first (Assembly menu).")
             return
-        from forgecad.assembly.model import part_face
-        items = []
-        for fid, sub in self._picked:
-            try:
-                what, rule = self.kernel.selector_for(sub)
-            except ForgeCadError:
-                continue
-            if what == "face" and fid in self._asm_bodies:
-                items.append((self._asm_bodies[fid], rule))
-        if len(items) != 2 or items[0][0] == items[1][0]:
-            self._say("Pick a face on the part that should move, then a face on the part it goes to.")
+        from forgecad.assembly.model import relative_placement
+        picks = self._run(self._assembly_picks)
+        if picks is None:
+            return
+        parts = list(dict.fromkeys(name for name, _r, _w in picks))
+        mine = [p for p in picks if parts and p[0] == parts[0]]
+        theirs = [p for p in picks if len(parts) > 1 and p[0] == parts[1]]
+        want = {"insert": (2, 2), "center": ((1, 2), 2), "rigid": ((1, 99), (1, 99))}.get(kind, (1, 1))
+        fits = lambda n, w: n in (range(w[0], w[1] + 1) if isinstance(w, tuple) else (w,))   # noqa: E731
+        if len(parts) != 2 or not fits(len(mine), want[0]) or not fits(len(theirs), want[1]):
+            self._say(self._MATE_HELP[kind])
             return
         asm = self._assembly
-        offset = 0.0
-        if kind in ("mate", "align"):
-            offset = self._value("Gap", "Gap between the faces (mm, 0 for touching / flush):", 0.0, -1e6)
-            if offset is None:
-                return
-
-        def faces():
-            out = []
-            for name, rule in items:
-                comp = asm.component(name)
-                out.append(part_face(self.kernel, self._asm_parts[name], comp.placement,
-                                     self._asm_result["placed"][name], rule))
-            return out
-        found = self._run(faces)
-        if not found:
-            return
+        a, b = parts
+        new = []
         try:
-            asm.mate(kind, items[0][0], found[0], items[1][0], found[1], offset)
+            if kind == "rigid":
+                new.append(asm.mate("rigid", a, {}, b, {}, relative=relative_placement(
+                    asm.component(a).placement, asm.component(b).placement)))
+            elif kind == "insert":
+                def split(items, who):
+                    rnd = [r for _n, r, _w in items if r.get("select") in ("cylinder", "cone") or r.get("curve") == "circle"]
+                    flat = [r for _n, r, _w in items if r.get("select") == "plane"]
+                    if len(rnd) != 1 or len(flat) != 1:
+                        raise ForgeCadError(f"On {who}, pick one round face and one flat face.")
+                    return rnd[0], flat[0]
+                ra, fa = split(mine, a)
+                rb, fb = split(theirs, b)
+                new.append(asm.mate("axial", a, ra, b, rb))
+                new.append(asm.mate("mate", a, fa, b, fb, 0.0))
+            else:
+                offset = 0.0
+                if kind in ("mate", "align", "tangent", "center"):
+                    offset = self._value("Gap", "Gap or offset (mm, 0 for touching / flush / centred):", 0.0, -1e6)
+                elif kind == "angle":
+                    offset = self._value("Angle", "Angle between them (degrees):", 90.0, 0.0)
+                if offset is None:
+                    return
+                if kind == "center":
+                    new.append(asm.mate("center", a, mine[0][1], b, theirs[0][1], offset,
+                                        mine[1][1] if len(mine) > 1 else None, theirs[1][1]))
+                else:
+                    new.append(asm.mate(kind, a, mine[0][1], b, theirs[0][1], offset))
         except ForgeCadError as exc:
+            for m in new:
+                asm.mates.remove(m)
             self._say(str(exc))
             return
-        if not self._save_and_show(asm, f"{kind.capitalize()}: {items[0][0]} to {items[1][0]}."):
-            asm.mates.pop()                    # it could not be solved: the assembly stays as it was
+        label = "Insert" if kind == "insert" else ("Lock" if kind == "rigid" else kind.capitalize())
+        if not self._save_and_show(asm, f"{label}: {a} to {b}."):
+            for m in new:                        # it could not be solved: the assembly stays as it was
+                asm.mates.remove(m)
+
+    def toggle_ground(self) -> None:
+        if not self._assembly:
+            self._say("Open or start an assembly first (Assembly menu).")
+            return
+        names = [n for n in dict.fromkeys(self._asm_bodies.get(fid) for fid, _s in self._picked) if n]
+        if len(names) != 1:
+            self._say("Pick something on one part to ground or unground it.")
+            return
+        comp = self._assembly.component(names[0])
+        comp.grounded = not comp.grounded
+        if not self._save_and_show(self._assembly, f"{comp.name} is {'grounded' if comp.grounded else 'free to move'}."):
+            comp.grounded = not comp.grounded
 
     def remove_last_mate(self) -> None:
         if not self._assembly or not self._assembly.mates:

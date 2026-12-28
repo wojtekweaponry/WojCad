@@ -704,6 +704,17 @@ class OcctKernel(GeometryKernel):
 
     def mate_geometry(self, shape: Shape, faces: dict) -> dict:
         from forgecad.kernel import occt_relations as rel
+        if faces.get("entity") == "edge":
+            rule = {k: v for k, v in faces.items() if k not in ("entity", "curve")}
+            edges = [e for e in self._select_edges(shape, rule)
+                     if faces.get("curve") in (None, self._edge_desc(e)["kind"])]
+            if len(edges) != 1:
+                raise KernelError(f"A mate holds one edge (the rule matches {len(edges)}).")
+            d = self._edge_desc(edges[0])
+            if d["kind"] == "line":
+                return {"kind": "line", "point": d["point"], "dir": d["dir"], "end": d["end"]}
+            return {"kind": "axis", "point": d["centre"], "dir": d["normal"], "radius": d["radius"],
+                    "centre": d["centre"]}
         chosen = self._select_faces(shape, faces)
         if len(chosen) != 1:
             raise KernelError(f"A mate holds one face (the rule matches {len(chosen)}).")
@@ -718,6 +729,26 @@ class OcctKernel(GeometryKernel):
             p, d = np_tuple(key[1]), np_tuple(key[2])
             return {"kind": "axis", "point": p, "dir": d, "radius": key[0]}
         raise KernelError("Mates hold flat faces and round faces (holes, pins, bosses).")
+
+    def edge_geometry(self, sub: Shape) -> dict:
+        if sub.native.ShapeType() != ta.TopAbs_EDGE:
+            raise KernelError("That is not an edge.")
+        return self._edge_desc(TopoDS.Edge_s(sub.native))
+
+    def _edge_desc(self, edge) -> dict:
+        curve = BRepAdaptor_Curve(edge)
+        kind = curve.GetType()
+        if kind == GeomAbs_Line:
+            a, b = curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())
+            d = curve.Line().Direction()
+            return {"kind": "line", "point": (a.X(), a.Y(), a.Z()), "end": (b.X(), b.Y(), b.Z()),
+                    "dir": (d.X(), d.Y(), d.Z())}
+        if kind == GeomAbs_Circle:
+            c = curve.Circle()
+            p, n = c.Location(), c.Axis().Direction()
+            return {"kind": "circle", "centre": (p.X(), p.Y(), p.Z()), "normal": (n.X(), n.Y(), n.Z()),
+                    "radius": c.Radius()}
+        raise KernelError("Mates hold straight and circular edges.")
 
     def common_volume(self, a: Shape, b: Shape) -> float:
         op = BRepAlgoAPI_Common(a.native, b.native)

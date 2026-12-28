@@ -3,10 +3,13 @@
 """Assemblies: mates place parts; checked against exact positions."""
 import math
 
+import numpy as np
+
 import pytest
 
 from forgecad.assembly import Assembly, load_assembly, save_assembly, solve
-from forgecad.assembly.model import AssemblyError, export_step, interference
+from forgecad.assembly.model import (AssemblyError, export_step, interference, load_parts, part_edge,
+                                     relative_placement)
 from forgecad.document.session import Session
 
 
@@ -169,4 +172,193 @@ def test_mate_by_picking_faces_in_the_window_on_occt(occt_kernel, tmp_path, monk
     assert len(load_assembly(str(tmp_path / "a.fcasm")).mates) == 2
     win.export_assembly_step(str(tmp_path / "a.step"))
     assert any("verified" in line.lower() for line in said)
+    win.close()
+
+
+# --- the full set of relationships ---------------------------------------------------------
+def _bar(kernel, path, r, length):
+    s = Session(kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=0.0, cy=0.0, radius=r)
+    _run(s, command="create_extrude", sketch_id=sid, distance=length)
+    s.save(str(path))
+
+
+def _parts(kernel, tmp_path):
+    _plate_with_hole(kernel, tmp_path / "plate.fcad")
+    _pin(kernel, tmp_path / "pin.fcad")
+    _block(kernel, tmp_path / "block.fcad", 10.0, 10.0, 5.0)
+    _bar(kernel, tmp_path / "bar.fcad", 5.0, 20.0)
+
+
+def _asm(tmp_path, *names):
+    asm = Assembly(path=str(tmp_path / "t.fcasm"))
+    asm.add("plate", "plate.fcad", grounded=True)
+    for n in names:
+        asm.add(n, n.rstrip("0123456789") + ".fcad")
+    return asm
+
+
+def _plane(normal, value):
+    return {"select": "plane", "normal": normal, "value": value}
+
+
+TOP, BOTTOM = _plane("Z", 10.0), _plane("Z", 0.0)
+
+
+def _bb(kernel, result, name):
+    return kernel.signature(result["placed"][name]).bbox
+
+
+def test_tangent_center_angle_and_lock_on_occt(occt_kernel, tmp_path):
+    _parts(occt_kernel, tmp_path)
+    asm = _asm(tmp_path, "bar", "bar2", "block", "block2", "pin")
+    # a bar standing on the plate, rolled against its +X side
+    asm.mate("mate", "bar", BOTTOM, "plate", TOP)
+    asm.mate("tangent", "bar", {"select": "cylinder", "radius": 5.0}, "plate", _plane("X", 40.0))
+    # a second bar touching the first one from outside
+    asm.mate("mate", "bar2", BOTTOM, "plate", TOP)
+    asm.mate("tangent", "bar2", {"select": "cylinder", "radius": 5.0}, "bar", {"select": "cylinder", "radius": 5.0})
+    # a block centred between the plate's ends, standing on it
+    asm.mate("mate", "block", BOTTOM, "plate", TOP)
+    asm.mate("center", "block", _plane("X", 0.0), "plate", _plane("X", 0.0), 0.0,
+             _plane("X", 10.0), _plane("X", 40.0))
+    # a block on the plate turned 30 degrees
+    asm.mate("mate", "block2", BOTTOM, "plate", TOP)
+    asm.mate("angle", "block2", _plane("X", 10.0), "plate", _plane("X", 40.0), 30.0)
+    # the pin centred across the plate's width (its axis on the mid-plane), locked to nothing yet
+    asm.mate("axial", "pin", {"select": "cylinder", "radius": 3.3}, "plate", {"select": "cylinder", "radius": 3.3})
+    asm.mate("mate", "pin", _plane("Z", 3.0), "plate", TOP)
+    result = solve(asm, occt_kernel)
+    assert result["problems"] == [] and result["unplaced"] == []
+    assert _bb(occt_kernel, result, "bar") == pytest.approx((40.0, -5.0, 10.0, 50.0, 5.0, 30.0), abs=1e-5)
+    # the second bar went to the nearest place 10 mm from the first bar's axis
+    assert _bb(occt_kernel, result, "bar2") == pytest.approx((30.0, -5.0, 10.0, 40.0, 5.0, 30.0), abs=1e-5)
+    b = _bb(occt_kernel, result, "block")
+    assert (b[0] + b[3]) / 2 == pytest.approx(20.0, abs=1e-6) and b[2] == pytest.approx(10.0, abs=1e-6)
+    R = np.array(asm.component("block2").placement)[:, :3]
+    assert R[:, 2] == pytest.approx([0.0, 0.0, 1.0], abs=1e-6)
+    assert R[:, 0] @ np.array([1.0, 0.0, 0.0]) == pytest.approx(math.cos(math.radians(30)), abs=1e-6)
+    # lock the block to the pin, then lift the pin: the block comes with it
+    asm.mate("rigid", "block", {}, "pin", {}, relative=relative_placement(
+        asm.component("block").placement, asm.component("pin").placement))
+    before = _bb(occt_kernel, result, "block")
+    asm.mates = [m for m in asm.mates if not (m.a == "block" and m.kind in ("mate", "center"))]
+    asm.mates[[i for i, m in enumerate(asm.mates) if m.a == "pin" and m.kind == "mate"][0]].offset = 4.0
+    save_assembly(asm, asm.path)
+    again = solve(load_assembly(asm.path), occt_kernel)
+    assert again["problems"] == []
+    after = _bb(occt_kernel, again, "block")
+    assert after == pytest.approx((before[0], before[1], before[2] + 4.0, before[3], before[4], before[5] + 4.0), abs=1e-5)
+
+
+def test_connect_and_edges_on_occt(occt_kernel, tmp_path):
+    _parts(occt_kernel, tmp_path)
+    asm = _asm(tmp_path, "block", "pin")
+    # the block's bottom front edge (along X) on the plate's top front edge, its bottom on the top
+    asm.mate("mate", "block", BOTTOM, "plate", TOP)
+    asm.mate("axial", "block", {"select": "parallel", "axis": "X", "within": [-1, -1e-3, -1e-3, 11, 1e-3, 1e-3],
+                                "entity": "edge", "curve": "line"},
+             "plate", {"select": "parallel", "axis": "X", "within": [-1, -1e-3, 10 - 1e-3, 41, 1e-3, 10 + 1e-3],
+                       "entity": "edge", "curve": "line"})
+    # the pin: the centre of its head's outer bottom circle onto the plate's far top corner region
+    # point (centre of the hole's top rim), and its axis parallel to the hole
+    asm.mate("connect", "pin", {"select": "circular", "within": [-6.001, -6.001, -1e-3, 6.001, 6.001, 1e-3],
+                                "entity": "edge", "curve": "circle"},
+             "plate", {"select": "circular", "within": [6.6, 6.6, 9.999, 13.4, 13.4, 10.001],
+                       "entity": "edge", "curve": "circle"})
+    asm.mate("parallel", "pin", {"select": "cylinder", "radius": 3.3}, "plate", {"select": "cylinder", "radius": 3.3})
+    result = solve(asm, occt_kernel)
+    assert result["problems"] == []
+    b = _bb(occt_kernel, result, "block")
+    assert b[1] == pytest.approx(0.0, abs=1e-6) and b[2] == pytest.approx(10.0, abs=1e-6)
+    assert _bb(occt_kernel, result, "pin") == pytest.approx((4.0, 4.0, 10.0, 16.0, 16.0, 33.0), abs=1e-5)
+    # picked edges map back into the part's own terms after it moved
+    placed = result["placed"]["block"]
+    edges = [occt_kernel.edge_geometry(e) for e in occt_kernel.subshapes(placed, "edge")]
+    line = next(e for e in edges if e["kind"] == "line" and abs(e["point"][2] - 15.0) < 1e-6
+                and abs(e["point"][1] - e["end"][1]) < 1e-9 and abs(e["point"][1] - 10.0) < 1e-6)
+    rule = part_edge(asm.component("block").placement, line)
+    local = occt_kernel.mate_geometry(load_parts(asm, occt_kernel)["block"], rule)
+    assert local["kind"] == "line" and local["point"][2] == pytest.approx(5.0) and local["point"][1] == pytest.approx(10.0)
+
+
+def test_mate_kinds_are_checked(fake_kernel):
+    asm = Assembly()
+    asm.add("a", "a.fcad", grounded=True)
+    asm.add("b", "b.fcad")
+    with pytest.raises(AssemblyError, match="two faces"):
+        asm.mate("center", "b", _plane("X", 0.0), "a", _plane("X", 0.0))
+    with pytest.raises(AssemblyError):
+        asm.mate("rigid", "b", {}, "a", {})
+    with pytest.raises(AssemblyError, match="two flat faces"):
+        from forgecad.assembly.model import _rows
+        _rows("mate", 0.0, {"kind": "axis", "point": (0, 0, 0), "dir": (0, 0, 1)},
+              {"kind": "plane", "point": (0, 0, 0), "normal": (0, 0, 1)})
+
+
+def test_insert_center_edges_and_ground_by_picking_on_occt(occt_kernel, tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from forgecad.ui.main_window import MainWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    _parts(occt_kernel, tmp_path)
+    win = MainWindow(occt_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    monkeypatch.setattr("forgecad.ui.widgets.ask_length", lambda *a, **k: 0.0)
+    win.new_assembly([str(tmp_path / n) for n in ("plate.fcad", "pin.fcad", "block.fcad")], str(tmp_path / "a.fcasm"))
+
+    def pick(name, kind, test):
+        fid = next(f for f, n in win._asm_bodies.items() if n == name)
+        for sub in occt_kernel.subshapes(win._asm_result["placed"][name], kind):
+            if test(sub):
+                return fid, sub
+        raise AssertionError(f"nothing like that on {name}")
+
+    def face(name, test):
+        return pick(name, "face", lambda f: test(occt_kernel.selector_for(f)[1]))
+
+    def plane(normal, value):
+        return lambda r: r.get("normal") == normal and r.get("value") == pytest.approx(value)
+    hole = lambda r: r.get("select") == "cylinder" and r.get("radius") == pytest.approx(3.3)   # noqa: E731
+    # insert: the pin's shank and shoulder, then the hole and the plate's top
+    win._picked = [face("pin", hole), face("pin", plane("Z", 3.0)), face("plate", hole), face("plate", plane("Z", 10.0))]
+    win.assembly_mate("insert")
+    assert said[-1] == "Insert: pin to plate."
+    assert occt_kernel.signature(win._asm_result["placed"]["pin"]).bbox == pytest.approx(
+        (4.0, 4.0, -10.0, 16.0, 16.0, 13.0), abs=1e-5)
+    # block: bottom on top, then its front bottom edge in line with the plate's front top edge
+    win._picked = [face("block", plane("Z", 0.0)), face("plate", plane("Z", 10.0))]
+    win.assembly_mate("mate")
+
+    def front_edge(name, z):
+        def test(e):
+            g = occt_kernel.edge_geometry(e)
+            return (g["kind"] == "line" and abs(g["dir"][0]) > 0.99 and abs(g["point"][1]) < 1e-6
+                    and abs(g["point"][2] - z) < 1e-6)
+        return pick(name, "edge", test)
+    win._picked = [front_edge("block", 10.0), front_edge("plate", 10.0)]
+    win.assembly_mate("axial")
+    # and centred between the plate's ends, picked as the block's two side faces then the plate's
+    win._picked = [face("block", lambda r: r.get("normal") == "X" and r.get("value") is not None
+                        and abs(r["value"] - occt_kernel.signature(win._asm_result["placed"]["block"]).bbox[0]) < 1e-6),
+                   face("block", lambda r: r.get("normal") == "X" and r.get("value") is not None
+                        and abs(r["value"] - occt_kernel.signature(win._asm_result["placed"]["block"]).bbox[3]) < 1e-6),
+                   face("plate", plane("X", 0.0)), face("plate", plane("X", 40.0))]
+    win.assembly_mate("center")
+    assert occt_kernel.signature(win._asm_result["placed"]["block"]).bbox == pytest.approx(
+        (15.0, 0.0, 10.0, 25.0, 10.0, 15.0), abs=1e-5)
+    # ground the block: it is saved as grounded
+    win._picked = [face("block", plane("Z", 15.0))]
+    win.toggle_ground()
+    from forgecad.assembly import load_assembly
+    saved = load_assembly(str(tmp_path / "a.fcasm"))
+    assert saved.component("block").grounded and len(saved.mates) == 5
+    # wrong picks explain what to pick
+    win._picked = [face("block", plane("Z", 15.0))]
+    win.assembly_mate("tangent")
+    assert said[-1].startswith("Pick a round face")
     win.close()

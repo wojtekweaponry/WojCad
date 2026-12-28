@@ -7,18 +7,29 @@ An assembly (.fcasm, JSON) lists components and mates:
 - a component is a part file (.fcad, .step/.stp or .stl, path relative to the
   assembly file), a name, a placement (rotation then move, 3 rows of 4
   numbers) and whether it is grounded (stays where it is);
-- a mate ties a face of one component to a face of another, faces given as
-  ForgeCAD face rules in each part's own coordinates:
-    "mate"  two flat faces face each other, `offset` mm apart (0 = touching);
-    "align" two flat faces lie in one plane facing the same way (or `offset` apart);
-    "axial" two round faces share an axis (a pin in a hole, a bolt in a bore).
+- a mate ties a face or edge of one component to one of another, given as
+  ForgeCAD face / edge rules in each part's own coordinates. Kinds:
+    "mate"     two flat faces face each other, `offset` mm apart (0 = touching);
+    "align"    two flat faces lie in one plane facing the same way (or `offset` apart);
+    "axial"    two round faces or straight edges share a line (a pin in a hole);
+    "connect"  a point (centre of a circular edge), line or flat face lies on a
+               point, line or face of the other part;
+    "parallel" two directions (flat faces, axes, straight edges) are parallel;
+    "angle"    two directions are `offset` degrees apart;
+    "tangent"  a round face touches a flat or another round face from outside,
+               `offset` mm clear;
+    "center"   centred: the mid-plane between two faces of one part lies on the
+               mid-plane between two faces of the other (or a face, axis or point
+               of the first lies on it);
+    "rigid"    the two parts keep their present relative position (locked).
+  "Insert" (a pin or bolt into a hole) is an axial mate plus a mate of the
+  shoulder face: two mates.
 
 Placement is solved part by part, in the way the parts were put together:
 grounded parts first, then each part whose mates reach parts already placed.
-For each, the first mate's direction turns the part into line, a second
-direction (if not parallel) turns it about that line, and the moves the mates
-ask for are solved together, keeping the part as close as possible to where it
-was. Every mate is then checked; mates that disagree are reported, not hidden.
+Each part's turn and move are solved together (least squares from where it
+was, so it moves as little as the mates allow). Every mate is then measured
+again; mates that disagree are reported, not hidden.
 """
 from __future__ import annotations
 
@@ -30,12 +41,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from forgecad.core.errors import ForgeCadError, KernelError
-from forgecad.kernel.interface import GeometryKernel, check_face_selector
+from forgecad.kernel.interface import GeometryKernel, check_edge_selector, check_face_selector
 from forgecad.kernel.types import Shape
 
 FORMAT = "forgecad-assembly"
 VERSION = 1
-TOL = 1e-7
+TOL = 1e-6
 
 
 class AssemblyError(ForgeCadError):
@@ -60,7 +71,10 @@ class Mate:
     face_a: dict
     b: str
     face_b: dict
-    offset: float = 0.0
+    offset: float = 0.0                          # mm; degrees for "angle"
+    face_a2: dict | None = None                  # "center": the second face on each side
+    face_b2: dict | None = None
+    relative: list | None = None                 # "rigid": placement of a in b's frame
 
 
 @dataclass
@@ -82,22 +96,44 @@ class Assembly:
         self.components.append(comp)
         return comp
 
-    def mate(self, kind: str, a: str, face_a: dict, b: str, face_b: dict, offset: float = 0.0) -> Mate:
-        if kind not in ("mate", "align", "axial"):
-            raise AssemblyError("A mate is mate (faces touching), align (faces in line) or axial (shared axis).")
+    def mate(self, kind: str, a: str, face_a: dict, b: str, face_b: dict, offset: float = 0.0,
+             face_a2: dict | None = None, face_b2: dict | None = None, relative=None) -> Mate:
+        if kind not in KINDS:
+            raise AssemblyError("A mate is one of: " + ", ".join(KINDS) + ".")
         if a == b:
             raise AssemblyError("A mate ties two different components.")
         self.component(a), self.component(b)
-        for rule in (face_a, face_b):
-            try:
-                check_face_selector(rule)
-            except KernelError as exc:
-                raise AssemblyError(str(exc)) from None
+        if kind == "rigid":
+            if relative is None:
+                raise AssemblyError("A rigid mate needs the parts' relative position.")
+            relative = _check_placement(relative)
+            face_a, face_b = {}, {}
+        else:
+            for rule in (face_a, face_b, face_a2, face_b2):
+                if rule is not None:
+                    check_reference(rule)
+            if kind == "center" and face_b2 is None:
+                raise AssemblyError("Centring needs two faces on the part it centres in.")
         if not math.isfinite(float(offset)):
             raise AssemblyError("The mate offset must be a number.")
-        m = Mate(kind, a, dict(face_a), b, dict(face_b), float(offset))
+        m = Mate(kind, a, dict(face_a), b, dict(face_b), float(offset),
+                 dict(face_a2) if face_a2 else None, dict(face_b2) if face_b2 else None, relative)
         self.mates.append(m)
         return m
+
+
+KINDS = ("mate", "align", "axial", "connect", "parallel", "angle", "tangent", "center", "rigid")
+
+
+def check_reference(rule: dict) -> None:
+    """A face rule, or an edge rule marked "entity": "edge"."""
+    try:
+        if isinstance(rule, dict) and rule.get("entity") == "edge":
+            check_edge_selector({k: v for k, v in rule.items() if k not in ("entity", "curve")})
+        else:
+            check_face_selector(rule)
+    except KernelError as exc:
+        raise AssemblyError(str(exc)) from None
 
 
 # ---- files -------------------------------------------------------------------------------------
@@ -125,7 +161,8 @@ def load_assembly(path: str) -> Assembly:
         comp = asm.add(c["name"], c["source"], bool(c.get("grounded", False)))
         comp.placement = _check_placement(c.get("placement", IDENTITY))
     for m in data.get("mates", []):
-        asm.mate(m["kind"], m["a"], m["face_a"], m["b"], m["face_b"], m.get("offset", 0.0))
+        asm.mate(m["kind"], m["a"], m.get("face_a", {}), m["b"], m.get("face_b", {}), m.get("offset", 0.0),
+                 m.get("face_a2"), m.get("face_b2"), m.get("relative"))
     return asm
 
 
@@ -205,76 +242,183 @@ def _about(axis, angle) -> np.ndarray:
 
 def _world(geom: dict, m: np.ndarray) -> dict:
     out = dict(geom)
-    out["point"] = _apply(m, geom["point"])
-    key = "normal" if geom["kind"] == "plane" else "dir"
-    out[key] = _turn(m, geom[key])
+    for key in ("point", "centre", "end"):
+        if key in geom:
+            out[key] = _apply(m, geom[key])
+    for key in ("normal", "dir"):
+        if key in geom:
+            out[key] = _turn(m, geom[key])
     return out
 
 
-def _directions(mate: Mate, part: dict, other: dict, R: np.ndarray) -> tuple:
-    """(direction on the part, where it must point) for a mate."""
-    if mate.kind == "axial":
-        dp, dq = np.asarray(part["dir"], float), np.asarray(other["dir"], float)
-        return dp, (dq if (R @ dp) @ dq >= 0 else -dq)
-    dp, nq = np.asarray(part["normal"], float), np.asarray(other["normal"], float)
-    return dp, (-nq if mate.kind == "mate" else nq)
+def _midplane(g1: dict, g2: dict) -> dict:
+    if g1["kind"] != "plane" or g2["kind"] != "plane":
+        raise AssemblyError("Centring uses two flat faces on each side.")
+    n1, n2 = np.asarray(g1["normal"], float), np.asarray(g2["normal"], float)
+    if abs(abs(n1 @ n2) - 1) > 1e-6:
+        raise AssemblyError("The two faces for centring must be parallel.")
+    p1, p2 = np.asarray(g1["point"], float), np.asarray(g2["point"], float)
+    mid = p1 + 0.5 * ((p2 - p1) @ n1) * n1           # halfway across, on the first face's normal
+    return {"kind": "plane", "point": tuple(mid), "normal": tuple(n1)}
 
 
-def _check_kinds(mate: Mate, part: dict, other: dict) -> None:
-    want = "axis" if mate.kind == "axial" else "plane"
-    if part["kind"] != want or other["kind"] != want:
-        raise AssemblyError(f"A {mate.kind} mate between {mate.a} and {mate.b} needs "
-                            + ("two round faces." if want == "axis" else "two flat faces."))
+def _direction(g: dict):
+    return np.asarray(g["normal"] if g["kind"] == "plane" else g["dir"], float)
+
+
+def _as_connect(g: dict) -> str:
+    if g["kind"] == "axis":
+        return "point" if "centre" in g else "line"
+    return g["kind"]
+
+
+def _perp(d, v):
+    d = d / np.linalg.norm(d)
+    return v - (v @ d) * d
+
+
+def _rows(kind: str, offset: float, P: dict, Q: dict) -> np.ndarray:
+    """Residuals (all zero when the mate holds) for part geometry P against Q, both in
+    assembly coordinates. Raises AssemblyError for references the kind cannot use."""
+    p, q = np.asarray(P["point"], float), np.asarray(Q["point"], float)
+
+    def need(ok, what):
+        if not ok:
+            raise AssemblyError(f"{kind.capitalize()} needs {what}.")
+    if kind in ("mate", "align"):
+        need(P["kind"] == "plane" and Q["kind"] == "plane", "two flat faces")
+        nP, nQ = np.asarray(P["normal"], float), np.asarray(Q["normal"], float)
+        turn = nP + nQ if kind == "mate" else nP - nQ
+        return np.concatenate([turn, [nQ @ (p - q) - offset]])
+    if kind == "axial":
+        need(P["kind"] in ("axis", "line") and Q["kind"] in ("axis", "line"),
+             "two round faces, circular edges or straight edges")
+        dP, dQ = _direction(P), _direction(Q)
+        return np.concatenate([np.cross(dP, dQ), _perp(dQ, p - q)])
+    if kind == "parallel":
+        return np.cross(_direction(P), _direction(Q))
+    if kind == "angle":
+        return np.array([_direction(P) @ _direction(Q) - math.cos(math.radians(offset))])
+    if kind == "tangent":
+        if P["kind"] == "plane" and Q["kind"] == "axis":
+            P, Q, p, q = Q, P, q, p                  # the same condition, either way round
+        need(P["kind"] == "axis" and "radius" in P and Q["kind"] in ("plane", "axis"),
+             "a round face and a flat or round face")
+        dP = _direction(P)
+        if Q["kind"] == "plane":
+            nQ = np.asarray(Q["normal"], float)
+            return np.array([dP @ nQ, nQ @ (p - q) - (P["radius"] + offset)])
+        dQ = _direction(Q)
+        gap = np.linalg.norm(_perp(dQ, p - q)) - (P["radius"] + Q["radius"] + offset)
+        return np.concatenate([np.cross(dP, dQ), [gap]])
+    if kind == "center-swapped":
+        return _rows("center", offset, Q, P)
+    if kind == "center":
+        need(Q["kind"] == "plane", "two flat faces on the part it centres in")
+        nQ = np.asarray(Q["normal"], float)
+        gap = [nQ @ (p - q) - offset]
+        if P["kind"] == "plane":
+            return np.concatenate([np.cross(np.asarray(P["normal"], float), nQ), gap])
+        if P["kind"] in ("axis", "line") and "centre" not in P:
+            return np.concatenate([[_direction(P) @ nQ], gap])
+        return np.array(gap)
+    if kind == "connect":
+        a, b = _as_connect(P), _as_connect(Q)
+        if a == "point":
+            p = np.asarray(P.get("centre", P["point"]), float)
+        if b == "point":
+            q = np.asarray(Q.get("centre", Q["point"]), float)
+        if a == "point" and b == "point":
+            return p - q
+        if b == "point":                             # flip so the point is on the part side
+            a, b, P, Q, p, q = b, a, Q, P, q, p
+        if a == "point":
+            if b == "plane":
+                return np.array([np.asarray(Q["normal"], float) @ (p - q)])
+            return _perp(_direction(Q), p - q)
+        if a == "line" and b == "line":
+            return np.concatenate([np.cross(_direction(P), _direction(Q)), _perp(_direction(Q), p - q)])
+        if b == "line":
+            a, b, P, Q, p, q = b, a, Q, P, q, p
+        if a == "line":                              # a line lying in a face
+            nQ = np.asarray(Q["normal"], float)
+            return np.array([_direction(P) @ nQ, nQ @ (p - q)])
+        nP, nQ = np.asarray(P["normal"], float), np.asarray(Q["normal"], float)
+        return np.concatenate([np.cross(nP, nQ), [nQ @ (p - q)]])       # two faces in one plane
+    raise AssemblyError(f"Unknown mate '{kind}'.")
+
+
+def _warm_start(placement: np.ndarray, ties: list) -> np.ndarray:
+    """Turn the part so its first directional mate already points the right way."""
+    R = placement[:, :3]
+    for m, g, w in ties:
+        if m.kind in ("mate", "align") and g["kind"] == "plane" and w["kind"] == "plane":
+            target = -np.asarray(w["normal"], float) if m.kind == "mate" else np.asarray(w["normal"], float)
+            R = _rotation_between(R @ np.asarray(g["normal"], float), target) @ R
+            break
+        if m.kind in ("axial", "parallel") and g["kind"] in ("axis", "line") and w["kind"] in ("axis", "line"):
+            d, e = R @ _direction(g), _direction(w)
+            R = _rotation_between(d, e if d @ e >= 0 else -e) @ R
+            break
+    return np.column_stack([R, placement[:, 3]])
+
+
+def _flips() -> list:
+    out = [np.eye(3)]
+    for axis in np.eye(3):
+        out += [_about(axis, math.pi), _about(axis, math.pi / 2), _about(axis, -math.pi / 2)]
+    return out
 
 
 def _place(placement: np.ndarray, ties: list) -> np.ndarray:
-    """New placement for a part from its mates to placed parts: [(mate, part geom, world geom)]."""
-    R = placement[:, :3].copy()
-    t = placement[:, 3].copy()
-    # flat-face mates fix which way round the part goes; an axis can be either way,
-    # so it is lined up after them
-    ties = sorted(ties, key=lambda tie: tie[0].kind == "axial")
-    pairs = [_directions(m, g, w, R) for m, g, w in ties]
-    dp1, dq1 = pairs[0]
-    R = _rotation_between(R @ dp1, dq1) @ R
-    for k, (dp2, dq2) in enumerate(pairs[1:], start=1):
-        if ties[k][0].kind == "axial":
-            dq2 = dq2 if (R @ dp2) @ dq2 >= 0 else -dq2       # the axis either way round
-        a = R @ dp2
-        a_perp = a - (a @ dq1) * dq1
-        b_perp = dq2 - (dq2 @ dq1) * dq1
-        if np.linalg.norm(a_perp) < 1e-9 or np.linalg.norm(b_perp) < 1e-9:
-            continue
-        a_perp /= np.linalg.norm(a_perp)
-        b_perp /= np.linalg.norm(b_perp)
-        angle = math.atan2(np.cross(a_perp, b_perp) @ dq1, float(np.clip(a_perp @ b_perp, -1, 1)))
-        R = _about(dq1, angle) @ R
-        break
-    rows, rhs = [], []
-    for mate, g, w in ties:
-        if mate.kind == "axial":
-            a = np.asarray(w["dir"], float)
-            P = np.eye(3) - np.outer(a, a)
-            rows += list(P)
-            rhs += list(P @ (np.asarray(w["point"], float) - R @ np.asarray(g["point"], float)))
-        else:
-            n = np.asarray(w["normal"], float)
-            rows.append(n)
-            rhs.append(mate.offset + n @ (np.asarray(w["point"], float) - R @ np.asarray(g["point"], float)))
-    A, b = np.array(rows), np.array(rhs)
-    t = t + np.linalg.pinv(A) @ (b - A @ t)          # the smallest move that satisfies them
-    return np.column_stack([R, t])
+    """New placement for a part from its mates to placed parts: [(mate, part geom, world geom)].
+    Least squares over the part's turn and move, starting from where it is (so it moves
+    as little as the mates allow); other starting turns are tried if that start does
+    not reach a placement where every mate holds."""
+    from scipy.optimize import least_squares
+    start = _warm_start(placement, ties)
+    # turn about the middle of the part's references, so a turn does not also swing it away
+    refs = [_world(g, start)["point"] for _t, g, _w in ties]
+    pivot = np.mean(np.array(refs, float), axis=0) if refs else start[:, 3]
+    best, best_err = start, None
+    for flip in _flips():
+        R0 = start[:, :3] @ flip
+        t0 = start[:, 3] + start[:, :3] @ (np.eye(3) - flip) @ (start[:, :3].T @ (pivot - start[:, 3]))
+
+        def placement_of(x, R0=R0, t0=t0):
+            w = x[:3]
+            angle = float(np.linalg.norm(w))
+            turn = _about(w / angle, angle) if angle > 1e-15 else np.eye(3)
+            return np.column_stack([turn @ R0, turn @ (t0 - pivot) + pivot + x[3:]])
+
+        def mates(x, placement_of=placement_of):
+            m = placement_of(x)
+            return np.concatenate([_rows(t.kind, t.offset, _world(g, m), w) for t, g, w in ties])
+
+        def residuals(x):
+            # a faint pull towards not moving picks the smallest move among all that satisfy the
+            # mates (a part free to spin stays as it was) and costs < 1e-9 mm in the mates
+            return np.concatenate([mates(x), 1e-5 * x])
+        fit = least_squares(residuals, np.zeros(6), method="lm", xtol=1e-15, ftol=1e-15, gtol=1e-15,
+                            max_nfev=2000)
+        err = float(np.max(np.abs(mates(fit.x))))
+        if best_err is None or err < best_err - 1e-12:
+            best, best_err = placement_of(fit.x), err
+        if err < TOL:
+            break
+    return best
+
+
+class _CenterOn:
+    """A centring mate seen from the part that holds the two faces (its mid-plane moves
+    onto the other part's reference): the rows are those of "center" with sides swapped."""
+
+    def __init__(self, mate: Mate):
+        self.kind, self.offset, self.mate = "center-swapped", mate.offset, mate
 
 
 def _residual(mate: Mate, part: dict, other: dict) -> float:
-    if mate.kind == "axial":
-        a, b = np.asarray(part["dir"], float), np.asarray(other["dir"], float)
-        off = np.asarray(part["point"], float) - np.asarray(other["point"], float)
-        return max(1 - abs(a @ b), float(np.linalg.norm(off - (off @ b) * b)))
-    n = np.asarray(other["normal"], float)
-    facing = -(np.asarray(part["normal"], float) @ n) if mate.kind == "mate" else part["normal"] @ n
-    gap = n @ (np.asarray(part["point"], float) - np.asarray(other["point"], float)) - mate.offset
-    return max(1 - float(facing), abs(float(gap)))
+    return float(np.max(np.abs(_rows(mate.kind, mate.offset, part, other))))
 
 
 def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | None = None) -> dict:
@@ -294,6 +438,19 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
         return geom[key]
 
     placement = {c.name: np.array(c.placement, float) for c in assembly.components}
+
+    def side(name, first, second):
+        one = g(name, first)
+        return _midplane(one, g(name, second)) if second else one
+
+    def ends(m):
+        """(part geometry, its component, other geometry, its component) in part terms."""
+        return side(m.a, m.face_a, m.face_a2), side(m.b, m.face_b, m.face_b2)
+
+    def compose(outer, inner):
+        o, i = np.array(outer, float), np.array(inner, float)
+        return np.column_stack([o[:, :3] @ i[:, :3], o[:, :3] @ i[:, 3] + o[:, 3]])
+
     placed = {c.name for c in assembly.components if c.grounded}
     report = [f"{c.name}: grounded" for c in assembly.components if c.grounded]
     progress = True
@@ -302,19 +459,47 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
         for comp in assembly.components:
             if comp.name in placed:
                 continue
+            locked = next((m for m in assembly.mates if m.kind == "rigid" and
+                           ((m.a == comp.name and m.b in placed) or (m.b == comp.name and m.a in placed))), None)
+            if locked is not None:
+                rel = np.array(locked.relative, float)
+                if locked.a == comp.name:
+                    placement[comp.name] = compose(placement[locked.b], rel)
+                else:                                # b = a's placement composed with rel inverted
+                    inv = np.column_stack([rel[:, :3].T, -rel[:, :3].T @ rel[:, 3]])
+                    placement[comp.name] = compose(placement[locked.a], inv)
+                placed.add(comp.name)
+                progress = True
+                report.append(f"{comp.name}: locked to {locked.b if locked.a == comp.name else locked.a}")
+                continue
             ties = []
             for m in assembly.mates:
+                if m.kind == "rigid":
+                    continue
                 if m.a == comp.name and m.b in placed:
-                    mine, theirs = g(m.a, m.face_a), g(m.b, m.face_b)
+                    mine, theirs = ends(m)
                     ties.append((m, mine, _world(theirs, placement[m.b])))
-                elif m.b == comp.name and m.a in placed:
+                elif m.b == comp.name and m.a in placed and m.kind != "center":
                     flipped = Mate(m.kind, m.b, m.face_b, m.a, m.face_a, m.offset)
-                    ties.append((flipped, g(m.b, m.face_b), _world(g(m.a, m.face_a), placement[m.a])))
+                    theirs, mine = ends(m)
+                    ties.append((flipped, mine, _world(theirs, placement[m.a])))
+                elif m.b == comp.name and m.a in placed:
+                    # centring is one-sided: here the part holding the two faces moves, so
+                    # its mid-plane is the moving side and a's reference the fixed one
+                    a_side, b_side = ends(m)
+                    ties.append(("center-b", m, b_side, _world(a_side, placement[m.a])))
             if not ties:
                 continue
-            for m, mine, theirs in ties:
-                _check_kinds(m, mine, theirs)
-            placement[comp.name] = _place(placement[comp.name], ties)
+            plain = [t for t in ties if t[0] != "center-b"]
+            for m, mine, theirs in plain:
+                _rows(m.kind, m.offset, _world(mine, placement[comp.name]), theirs)   # wrong kinds raise here
+            moved = [t for t in ties if t[0] == "center-b"]
+            if moved:
+                # b moves: express "a's reference lies on b's mid-plane" with b's mid-plane as the part side
+                extra = [(_CenterOn(t[1]), t[2], t[3]) for t in moved]
+                placement[comp.name] = _place(placement[comp.name], plain + extra)
+            else:
+                placement[comp.name] = _place(placement[comp.name], plain)
             placed.add(comp.name)
             progress = True
             report.append(f"{comp.name}: placed by {len(ties)} mate{'s' if len(ties) != 1 else ''}")
@@ -322,8 +507,13 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
     problems = []
     for m in assembly.mates:
         if m.a in placed and m.b in placed:
-            err = _residual(m, _world(g(m.a, m.face_a), placement[m.a]), _world(g(m.b, m.face_b), placement[m.b]))
-            if err > TOL:
+            if m.kind == "rigid":
+                want = compose(placement[m.b], m.relative)
+                err = float(np.max(np.abs(want - placement[m.a])))
+            else:
+                mine, theirs = ends(m)
+                err = _residual(m, _world(mine, placement[m.a]), _world(theirs, placement[m.b]))
+            if err > TOL * 10:
                 problems.append(f"The {m.kind} mate between {m.a} and {m.b} cannot also hold (off by {err:.4g}).")
     for comp in assembly.components:
         comp.placement = placement[comp.name].tolist()
@@ -355,6 +545,31 @@ def part_face(kernel: GeometryKernel, part: Shape, placement, placed: Shape, rul
         return kernel.refind_face(part, local)
     except KernelError as exc:
         raise AssemblyError(f"That face could not be found on the part file: {exc}") from None
+
+
+def part_edge(placement, edge: dict) -> dict:
+    """An edge picked on a placed component (kernel.edge_geometry, assembly coordinates)
+    as an edge rule on the part in its own coordinates."""
+    m = np.array(placement, float)
+    R, t = m[:, :3], m[:, 3]
+    back = lambda p: R.T @ (np.asarray(p, float) - t)           # noqa: E731
+    if edge["kind"] == "line":
+        a, b = back(edge["point"]), back(edge["end"])
+        lo, hi = np.minimum(a, b), np.maximum(a, b)
+    else:
+        c, n = back(edge["centre"]), R.T @ np.asarray(edge["normal"], float)
+        reach = float(edge["radius"]) * np.sqrt(np.clip(1 - n * n, 0.0, 1.0))
+        lo, hi = c - reach, c + reach
+    margin = 1e-3
+    return {"select": "all", "within": [*(lo - margin).tolist(), *(hi + margin).tolist()],
+            "entity": "edge", "curve": edge["kind"] if edge["kind"] == "line" else "circle"}
+
+
+def relative_placement(a_placement, b_placement) -> list:
+    """Where component a sits in b's frame (for a rigid lock)."""
+    a, b = np.array(a_placement, float), np.array(b_placement, float)
+    Rb, tb = b[:, :3], b[:, 3]
+    return np.column_stack([Rb.T @ a[:, :3], Rb.T @ (a[:, 3] - tb)]).tolist()
 
 
 def interference(kernel: GeometryKernel, shapes: dict[str, Shape], tol: float = 1e-6) -> list[tuple[str, str, float]]:

@@ -347,7 +347,15 @@ class GeometryKernel(ABC):
     @abstractmethod
     def mate_geometry(self, shape: Shape, faces: dict) -> dict:
         """What an assembly mate holds on to: {"kind": "plane", "point", "normal"
-        (out of the material)} or {"kind": "axis", "point", "dir", "radius"}."""
+        (out of the material)} or {"kind": "axis", "point", "dir", "radius"}.
+        An edge rule (marked "entity": "edge", optionally "curve": "line"/"circle")
+        gives {"kind": "line", "point", "dir", "end"} for a straight edge or
+        {"kind": "axis", "point", "dir", "radius", "centre"} for a circular one."""
+
+    @abstractmethod
+    def edge_geometry(self, sub: Shape) -> dict:
+        """A picked edge in its own position: {"kind": "line", "point", "end", "dir"}
+        or {"kind": "circle", "centre", "normal", "radius"}; raises for other curves."""
 
     @abstractmethod
     def common_volume(self, a: Shape, b: Shape) -> float:
