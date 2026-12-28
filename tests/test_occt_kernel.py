@@ -1722,3 +1722,22 @@ def test_edits_follow_faces_moved_upstream_on_occt(occt_kernel):
         occt_kernel.refind_face(s.document.find(base).result, {"kind": "cylinder", "radius": 3.0, "axis": [0, 0, 1],
                                                                 "hole": True, "centre": [5, 5, 5], "area": 1.0})
     assert occt_kernel.count_faces(s.document.find(base).result, gone) == 0
+
+
+# --- colours in STEP ------------------------------------------------------------------------
+def test_step_keeps_body_colours_on_occt(occt_kernel, tmp_path):
+    from forgecad.commands.modeling import ImportFile
+    s = Session(occt_kernel)
+    box = _box(s)
+    _run(s, command="set_body_colour", target=box, colour="#3366cc")
+    report = s.export(str(tmp_path / "blue.step"))
+    assert report.ok and "colours kept" in report.facts
+    (name, colour), = occt_kernel.step_appearance(str(tmp_path / "blue.step"))
+    assert colour == pytest.approx((0x33 / 255, 0x66 / 255, 0xCC / 255), abs=1.5 / 255)
+    t = Session(occt_kernel)
+    out = t.execute(ImportFile(str(tmp_path / "blue.step")))
+    assert out["colour"] == "#3366CC" and t.document.properties["colours"][out["feature_id"]] == "#3366CC"
+    with pytest.raises(CommandError):
+        _run(s, command="set_body_colour", target=box, colour="blue")
+    _run(s, command="set_body_colour", target=box, colour="")
+    assert box not in s.document.properties["colours"]

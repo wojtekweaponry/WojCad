@@ -783,3 +783,20 @@ def test_thin_wall_rib_path_pattern_actions(app, fake_kernel, monkeypatch):
     assert pat.params_to_dict()["options"] == {"sketch": sid, "count": 3, "spacing": 0.0, "align": True}
     s.document.dirty = False
     win.close()
+
+
+def test_body_colour_action(app, fake_kernel, monkeypatch):
+    from PySide6.QtGui import QColor
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    b = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})["feature_id"]
+    monkeypatch.setattr(win, "_pick_body", lambda *a: b)
+    monkeypatch.setattr("PySide6.QtWidgets.QColorDialog.getColor", lambda *a, **k: QColor("#3366cc"))
+    win.body_colour()
+    assert s.document.properties["colours"][b] == "#3366CC"
+    s.undo()
+    assert b not in s.document.properties.get("colours", {})
+    s.document.dirty = False
+    win.close()

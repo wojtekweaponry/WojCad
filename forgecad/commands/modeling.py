@@ -1249,6 +1249,41 @@ class CreateSweep(Command):
         return {"feature_id": feature.id}
 
 
+def parse_colour(text) -> tuple[float, float, float] | None:
+    """'#RRGGBB' (or None / '' to clear) as r, g, b in 0..1."""
+    if text in (None, ""):
+        return None
+    import re
+    if not isinstance(text, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", text):
+        raise CommandError("A colour is written #RRGGBB, for example #C0C0C0.")
+    return tuple(int(text[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+
+
+@register_command
+@dataclass
+class SetBodyColour(Command):
+    """Give a body a colour (#RRGGBB; empty to clear). Kept in STEP files."""
+
+    name = "set_body_colour"
+    label = "Set body colour"
+    target: str = ""
+    colour: str = ""
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+        parse_colour(self.colour)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        colours = dict(document.properties.get("colours", {}))
+        if self.colour:
+            colours[self.target] = self.colour.upper()
+        else:
+            colours.pop(self.target, None)
+        document.properties["colours"] = colours
+        return {}
+
+
 @register_command
 @dataclass
 class SetMaterial(Command):
@@ -1379,7 +1414,26 @@ class ImportFile(Command):
             {"source": os.path.basename(self.path), "brep": kernel.serialize(shape),
              "report": report.text()})
         document.add_feature(feature)
-        return {"feature_id": feature.id, "healed": report.healed, "report": report.text()}
+        colour = _file_colour(kernel, self.path)
+        if colour:
+            colours = dict(document.properties.get("colours", {}))
+            colours[feature.id] = colour
+            document.properties["colours"] = colours
+        return {"feature_id": feature.id, "healed": report.healed, "report": report.text(), "colour": colour}
+
+
+def _file_colour(kernel, path: str) -> str:
+    """The colour a STEP file gives its bodies, when they all share one ('#RRGGBB')."""
+    if os.path.splitext(path)[1].lower() not in (".step", ".stp"):
+        return ""
+    try:
+        seen = {c for _n, c in kernel.step_appearance(path) if c is not None}
+    except Exception:  # appearance is a nicety; the geometry is already in
+        return ""
+    if len(seen) != 1:
+        return ""
+    r, g, b = seen.pop()
+    return "#{:02X}{:02X}{:02X}".format(*(round(v * 255) for v in (r, g, b)))
 
 
 @register_command

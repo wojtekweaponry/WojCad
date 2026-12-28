@@ -1251,18 +1251,26 @@ class OcctKernel(GeometryKernel):
             result = attempt(-angle_deg)
         return result, len(chosen)
 
-    def export_step_named(self, parts, path: str, unit: str) -> None:
+    def export_step_named(self, parts, path: str, unit: str, colours=None) -> None:
+        from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
+        from OCP.XCAFDoc import XCAFDoc_ColorSurf
         if unit not in _STEP_UNIT_CODE:
             raise KernelError(f"STEP export does not support the unit '{unit}'.")
         app = XCAFApp_Application.GetApplication_s()
         doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
         app.InitDocument(doc)
         tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
-        for name, shape in parts:
+        paint = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
+        colours = list(colours) if colours else [None] * len(parts)
+        for (name, shape), colour in zip(parts, colours):
             label = tool.AddShape(shape.native, False)
             TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
+            if colour is not None:
+                r, g, b = (float(c) for c in colour)
+                paint.SetColor(label, Quantity_Color(r, g, b, Quantity_TOC_RGB), XCAFDoc_ColorSurf)
         writer = STEPCAFControl_Writer()
         writer.SetNameMode(True)
+        writer.SetColorMode(True)
         if not Interface_Static.SetIVal_s("write.step.unit", _STEP_UNIT_CODE[unit]):
             raise KernelError("Could not set the STEP output unit.")
         Interface_Static.SetCVal_s("write.step.schema", "AP214IS")
@@ -1833,6 +1841,40 @@ class OcctKernel(GeometryKernel):
         if skipped:
             note += f", {skipped} other object{'s' if skipped != 1 else ''} (meshes, curves, points) skipped"
         return Shape(shape), note + "."
+
+    def step_appearance(self, path: str) -> list[tuple[str, tuple | None]]:
+        from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
+        from OCP.STEPCAFControl import STEPCAFControl_Reader
+        from OCP.TDF import TDF_LabelSequence
+        from OCP.XCAFDoc import XCAFDoc_ColorGen, XCAFDoc_ColorSurf
+        if not os.path.isfile(path):
+            raise KernelError(f"File not found: {path}")
+        app = XCAFApp_Application.GetApplication_s()
+        doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+        app.InitDocument(doc)
+        reader = STEPCAFControl_Reader()
+        reader.SetNameMode(True)
+        reader.SetColorMode(True)
+        if reader.ReadFile(path) != IFSelect_RetDone or not reader.Transfer(doc):
+            raise KernelError(f"'{os.path.basename(path)}' could not be read as a STEP file.")
+        tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+        paint = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
+        labels = TDF_LabelSequence()
+        tool.GetFreeShapes(labels)
+        out = []
+        for i in range(1, labels.Length() + 1):
+            label = labels.Value(i)
+            name_attr = TDataStd_Name()
+            name = name_attr.Get().ToExtString() if label.FindAttribute(TDataStd_Name.GetID_s(), name_attr) else ""
+            colour = None
+            found = Quantity_Color()
+            for kind in (XCAFDoc_ColorSurf, XCAFDoc_ColorGen):
+                if paint.GetColor(tool.GetShape_s(label), kind, found):
+                    r, g, b = found.Values(Quantity_TOC_RGB)
+                    colour = (r, g, b)
+                    break
+            out.append((name, colour))
+        return out
 
     def import_step(self, path: str) -> Shape:
         return self._read_xstep(STEPControl_Reader(), path, "STEP")

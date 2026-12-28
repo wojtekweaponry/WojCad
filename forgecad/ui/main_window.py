@@ -332,12 +332,14 @@ class MainWindow(QMainWindow):
         self.act_mesh_features.setStatusTip("Turn the facet strips of an STL body back into true holes, bosses and rounds")
         self.act_scale_body = a("Sc&ale Body...", self.scale_body)
         self.act_thin_wall = a("&Thin Wall from Sketch...", self.thin_wall)
+        self.act_body_colour = a("Body &Colour...", self.body_colour)
         self.act_rib = a("&Rib...", self.rib)
         self.act_path_pattern = a("Pattern Along &Path...", self.path_pattern)
         self.act_plane_cut = a("Cut With &Plane...", self.plane_cut)
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
         self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut, self.act_mesh_features,
-                                self.act_thin_wall, self.act_rib, self.act_path_pattern]
+                                self.act_thin_wall, self.act_rib, self.act_path_pattern,
+                                self.act_body_colour]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut, self.act_helical])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
@@ -346,7 +348,7 @@ class MainWindow(QMainWindow):
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_path_pattern,
                                self.act_move_body,
                                self.act_scale_body, self.act_plane_cut, self.act_merge_faces,
-                               self.act_mesh_features])
+                               self.act_mesh_features, self.act_body_colour])
         model_menu.addSeparator()
         model_menu.addAction(self.act_boolean)
         model_menu.addSeparator()
@@ -1448,6 +1450,19 @@ class MainWindow(QMainWindow):
         names = [f.name for f in bodies]
         choice, ok = QInputDialog.getItem(self, title, "Body:", names, len(names) - 1, False)
         return bodies[names.index(choice)].id if ok else None
+
+    def body_colour(self) -> None:
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QColorDialog
+        target = self._pick_body("Body colour")
+        if target is None:
+            return
+        now = self.session.document.properties.get("colours", {}).get(target, "#B4B9C3")
+        chosen = QColorDialog.getColor(QColor(now), self, "Body colour (kept in STEP files)")
+        if chosen.isValid():
+            self._run(lambda: self.session.execute_dict(
+                {"command": "set_body_colour", "target": target, "colour": chosen.name().upper()}))
+            self._refresh()
 
     def thin_wall(self) -> None:
         sketch = self._pick_sketch("Thin wall", "Sketch with the lines and arcs of the wall:")

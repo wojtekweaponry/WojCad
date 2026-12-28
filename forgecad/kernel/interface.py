@@ -431,8 +431,14 @@ class GeometryKernel(ABC):
         coordinate `neutral`). Positive angles make the part narrower along +pull."""
 
     @abstractmethod
-    def export_step_named(self, parts: Sequence[tuple[str, Shape]], path: str, unit: str) -> None:
-        """STEP export keeping each body's name (XDE)."""
+    def export_step_named(self, parts: Sequence[tuple[str, Shape]], path: str, unit: str,
+                          colours: Sequence | None = None) -> None:
+        """STEP export keeping each body's name (XDE) and, where given, its colour
+        (r, g, b in 0..1; None for none)."""
+
+    @abstractmethod
+    def step_appearance(self, path: str) -> list[tuple[str, tuple | None]]:
+        """(name, colour or None) of each body in a STEP file, read through XDE."""
 
     @abstractmethod
     def sweep(self, profile_plane: Plane, region: Region, path_plane: Plane, path: Sequence) -> Shape:

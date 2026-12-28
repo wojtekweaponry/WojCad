@@ -93,6 +93,12 @@ class Session:
                     f"'{feature.name}' rebuilt differently from when it was saved: " + " ".join(problems))
         return session
 
+    def body_colours(self, bodies) -> list:
+        """Each body's colour (r, g, b in 0..1) or None, from the document."""
+        from forgecad.commands.modeling import parse_colour
+        table = self.document.properties.get("colours", {})
+        return [parse_colour(table.get(f.id)) if table.get(f.id) else None for f in bodies]
+
     def export(self, path: str, fmt: str | None = None, unit: str | None = None,
                quality: str = "fine") -> ExportReport:
         """Export all valid bodies, verified. Format comes from `fmt` or the file extension."""
@@ -105,7 +111,9 @@ class Session:
         unit = unit or self.document.units
         if fmt == "step":
             names = [f.name for f in bodies] if all(n.isascii() for n in (f.name for f in bodies)) else None
-            report = export_step(self.kernel, shapes, path, unit, names)
+            colours = self.body_colours(bodies)
+            report = export_step(self.kernel, shapes, path, unit, names or ([f"Body{i + 1}" for i in range(len(bodies))]
+                                                                         if any(colours) else None), colours)
         elif fmt == "iges":
             report = export_iges(self.kernel, shapes, path, unit)
         elif fmt == "stl":

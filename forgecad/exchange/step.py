@@ -48,15 +48,19 @@ def prepare_export(kernel: GeometryKernel, shapes: Sequence[Shape]) -> Shape:
 
 
 def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit: str = "mm",
-                names: Sequence[str] | None = None) -> ExportReport:
+                names: Sequence[str] | None = None, colours: Sequence | None = None) -> ExportReport:
     """Write shapes to a STEP file, then reopen the file and verify it.
-    With `names`, each body keeps its name in the file."""
+    With `names`, each body keeps its name in the file; with `colours` (r, g, b in
+    0..1 or None per body) its colour, checked by reading the file back."""
     validate_unit(unit)
     shape = prepare_export(kernel, shapes)
     report = ExportReport(path=path, fmt="STEP", unit=unit, model=kernel.signature(shape))
     try:
         if names:
-            kernel.export_step_named(list(zip(names, shapes)), path, unit)
+            if colours and any(colours):
+                kernel.export_step_named(list(zip(names, shapes)), path, unit, list(colours))
+            else:
+                kernel.export_step_named(list(zip(names, shapes)), path, unit)
         else:
             kernel.export_step(shape, path, unit)
     except KernelError as exc:
@@ -87,9 +91,24 @@ def export_step(kernel: GeometryKernel, shapes: Sequence[Shape], path: str, unit
         missing = [n for n in names if f"'{_step_escape(n)}'" not in text]
         if missing:
             report.warnings.append("Body names not found in the file: " + ", ".join(missing) + ".")
+    kept_colours = False
+    if names and colours and any(colours):
+        try:
+            found = dict(kernel.step_appearance(path))
+        except KernelError as exc:
+            report.problems.append(f"The colours could not be read back ({exc}).")
+            return report
+        for name, colour in zip(names, colours):
+            if colour is None:
+                continue
+            back = found.get(name)
+            if back is None or max(abs(a - b) for a, b in zip(back, colour)) > 1.5 / 255:
+                report.problems.append(f"Body '{name}' did not keep its colour in the file.")
+        kept_colours = not report.problems
     report.verified = True
     report.facts = (f"{report.reimported.solids} solid(s), volume {report.reimported.volume:.3f} mm^3, "
-                    f"units {unit}" + (", body names kept." if names else "."))
+                    f"units {unit}" + (", body names kept" if names else "")
+                    + (", colours kept" if kept_colours else "") + ".")
     return report
 
 

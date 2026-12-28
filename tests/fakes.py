@@ -352,12 +352,24 @@ class FakeKernel(GeometryKernel):
         n["volume"] = h / 6 * (a * b + top + 4 * mid)
         return Shape(n), 4
 
-    def export_step_named(self, parts, path, unit):
+    def export_step_named(self, parts, path, unit, colours=None):
         merged = self.compound([s for _n, s in parts])
         self.export_step(merged, path, unit)
+        colours = list(colours) if colours else [None] * len(parts)
         with open(path, "a", encoding="ascii") as fh:
-            for name, _s in parts:
+            for (name, _s), colour in zip(parts, colours):
                 fh.write(f"#1=PRODUCT('{name}','{name}','',(#2));\n")
+                if colour is not None:
+                    fh.write("/* COLOUR {} {} {} {} */\n".format(name, *colour))
+
+    def step_appearance(self, path):
+        out = []
+        with open(path, encoding="ascii") as fh:
+            for line in fh:
+                if line.startswith("/* COLOUR "):
+                    _c, _t, name, r, g, b, _e = line.split()
+                    out.append((name, (float(r), float(g), float(b))))
+        return out
 
     def sweep(self, profile_plane, region, path_plane, path):
         length = sum(abs(sg.sweep) * sg.radius if sg.is_arc else math.dist(sg.start, sg.end) for sg in path)

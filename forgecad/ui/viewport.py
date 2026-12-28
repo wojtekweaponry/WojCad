@@ -167,6 +167,9 @@ class OcctViewport(QWidget):
                 continue
             if feature.produces_body:
                 rgb = STALE_RGB if feature.result_is_stale else BODY_RGB
+                own = document.properties.get("colours", {}).get(feature.id)
+                if own and not feature.result_is_stale:
+                    rgb = tuple(int(own[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
             else:
                 rgb = SKETCH_RGB
             presentation = AIS_Shape(feature.result.native)

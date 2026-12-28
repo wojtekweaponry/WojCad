@@ -10,6 +10,11 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Body colours: Model > Body Colour (`set_body_colour`, undoable) colours a
+  body in the 3D view and in STEP files (XDE surface colour, written with the
+  body name). STEP export reads the file back and checks each colour; STEP
+  import picks up the colour when the file gives its bodies one colour.
+  Test: a blue box written, read back and imported blue.
 - Edits follow their faces: when an earlier change moves the face a
   push/pull, stretch, driving dimension or hole edit was made on, so that its
   face rule matches nothing, the face is found again from what it was like
