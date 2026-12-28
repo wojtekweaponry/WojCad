@@ -364,3 +364,56 @@ def test_insert_center_edges_and_ground_by_picking_on_occt(occt_kernel, tmp_path
     win.assembly_mate("tangent")
     assert said[-1].startswith("Pick a round face")
     win.close()
+
+
+def test_hide_isolate_explode_and_edit_part_on_occt(occt_kernel, tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from forgecad.ui.main_window import MainWindow
+    from forgecad.assembly.model import auto_explode
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: pytest.fail(a[2]))
+    _block(occt_kernel, tmp_path / "base.fcad", 40.0, 30.0, 10.0)
+    _block(occt_kernel, tmp_path / "cap.fcad", 40.0, 30.0, 5.0)
+    asm = Assembly(path=str(tmp_path / "stack.fcasm"))
+    asm.add("base", "base.fcad", grounded=True)
+    asm.add("cap", "cap.fcad")
+    plane = lambda n, v: {"select": "plane", "normal": n, "value": v}          # noqa: E731
+    asm.mate("mate", "cap", plane("Z", 0.0), "base", plane("Z", 10.0))
+    asm.mate("align", "cap", plane("X", 0.0), "base", plane("X", 0.0))
+    asm.mate("align", "cap", plane("Y", 0.0), "base", plane("Y", 0.0))
+    save_assembly(asm, asm.path)
+    # auto explode: the cap moves up clear of the base, by the gap
+    placed = solve(load_assembly(asm.path), occt_kernel)["placed"]
+    a2 = load_assembly(asm.path)
+    steps = auto_explode(a2, occt_kernel, placed, "Z", gap=7.0)
+    assert steps == [{"parts": ["cap"], "move": [0.0, 0.0, 7.0]}] and a2.explode_offset("cap") == [0.0, 0.0, 7.0]
+    win = MainWindow(occt_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.open_assembly(asm.path)
+    assert win.assembly_panel.topLevelItemCount() == 2 and not win._assembly_dock.isHidden()
+    win.auto_explode("Z")
+    cap_body = next(f for f, n in win._asm_bodies.items() if n == "cap")
+    bb = occt_kernel.signature(win.session.document.find(cap_body).result).bbox
+    assert bb[2] > 10.0 + 1e-6                       # shown lifted
+    assert occt_kernel.signature(win._asm_result["placed"]["cap"]).bbox[2] == pytest.approx(10.0)
+    win.toggle_exploded()
+    assert not win._assembly.exploded
+    # hide others: only the cap is shown, the base still solved
+    win._asm_panel_action("isolate", ["cap"])
+    assert list(win._asm_bodies.values()) == ["cap"] and load_assembly(asm.path).component("base").hidden
+    win._asm_panel_action("show_all", [])
+    assert sorted(win._asm_bodies.values()) == ["base", "cap"]
+    # edit the cap (thicker), go back: the assembly picks up the change
+    win.edit_assembly_part("cap")
+    assert win.session.document.path.endswith("cap.fcad") and win._return_to_assembly
+    ext = next(f for f in win.session.document.features if f.type_name == "extrude")
+    win.session.execute_dict({"command": "set_feature_params", "feature_id": ext.id, "params": {"distance": 8.0}})
+    win.back_to_assembly()
+    cap_body = next(f for f, n in win._asm_bodies.items() if n == "cap")
+    assert occt_kernel.signature(win.session.document.find(cap_body).result).bbox[5] == pytest.approx(18.0)
+    win.session.document.dirty = False
+    win.close()

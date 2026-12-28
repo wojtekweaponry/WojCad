@@ -62,6 +62,7 @@ class Component:
     source: str                                  # part file, relative to the assembly file
     placement: list = field(default_factory=lambda: [row[:] for row in IDENTITY])
     grounded: bool = False
+    hidden: bool = False                         # left out of the view (still solved and checked)
 
 
 @dataclass
@@ -82,6 +83,28 @@ class Assembly:
     components: list[Component] = field(default_factory=list)
     mates: list[Mate] = field(default_factory=list)
     path: str = ""
+    explode: list = field(default_factory=list)  # steps: {"parts": [names], "move": [dx, dy, dz]}
+    exploded: bool = False                       # show (and draw) the explode steps
+
+    def explode_offset(self, name: str) -> list:
+        """How far a component moves in the exploded view: the sum of the steps it is in."""
+        total = [0.0, 0.0, 0.0]
+        for step in self.explode:
+            if name in step["parts"]:
+                total = [t + float(m) for t, m in zip(total, step["move"])]
+        return total
+
+    def add_explode_step(self, parts: list, move) -> dict:
+        names = {c.name for c in self.components}
+        unknown = [p for p in parts if p not in names]
+        if unknown or not parts:
+            raise AssemblyError("Choose the parts to move: " + (", ".join(unknown) or "none chosen") + ".")
+        move = [float(v) for v in move]
+        if len(move) != 3 or not all(math.isfinite(v) for v in move) or not any(move):
+            raise AssemblyError("An explode step moves the parts by a distance in X, Y and Z.")
+        step = {"parts": list(parts), "move": move}
+        self.explode.append(step)
+        return step
 
     def component(self, name: str) -> Component:
         for c in self.components:
@@ -140,7 +163,8 @@ def check_reference(rule: dict) -> None:
 def save_assembly(assembly: Assembly, path: str) -> None:
     data = {"format": FORMAT, "version": VERSION,
             "components": [vars(c) for c in assembly.components],
-            "mates": [vars(m) for m in assembly.mates]}
+            "mates": [vars(m) for m in assembly.mates],
+            "explode": assembly.explode, "exploded": assembly.exploded}
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
@@ -160,10 +184,45 @@ def load_assembly(path: str) -> Assembly:
     for c in data.get("components", []):
         comp = asm.add(c["name"], c["source"], bool(c.get("grounded", False)))
         comp.placement = _check_placement(c.get("placement", IDENTITY))
+        comp.hidden = bool(c.get("hidden", False))
     for m in data.get("mates", []):
         asm.mate(m["kind"], m["a"], m.get("face_a", {}), m["b"], m.get("face_b", {}), m.get("offset", 0.0),
                  m.get("face_a2"), m.get("face_b2"), m.get("relative"))
+    for step in data.get("explode", []):
+        asm.add_explode_step(step.get("parts", []), step.get("move", [0, 0, 0]))
+    asm.exploded = bool(data.get("exploded", False)) and bool(asm.explode)
     return asm
+
+
+def auto_explode(assembly: Assembly, kernel: GeometryKernel, placed: dict, axis: str = "Z",
+                 gap: float = 0.0) -> list:
+    """Explode steps that spread the parts along an axis in the order they sit on it: the
+    grounded part stays, each part beyond it moves out by the room the ones before it take
+    (plus `gap`), so nothing overlaps along that axis. Replaces any steps there were."""
+    i = "XYZ".index(axis.upper())
+    boxes = {name: kernel.signature(shape).bbox for name, shape in placed.items()}
+    ground = next((c.name for c in assembly.components if c.grounded), assembly.components[0].name)
+    g0, g1 = boxes[ground][i], boxes[ground][i + 3]
+    gap = gap or 0.25 * max(b[i + 3] - b[i] for b in boxes.values())
+    steps = []
+    for side in (1, -1):
+        names = [n for n in boxes if n != ground and side * ((boxes[n][i] + boxes[n][i + 3]) / 2 -
+                                                             (g0 + g1) / 2) > 0]
+        names.sort(key=lambda n: side * (boxes[n][i] + boxes[n][i + 3]))
+        edge = g1 if side > 0 else g0                  # where the room so far ends
+        for n in names:
+            lo, hi = boxes[n][i], boxes[n][i + 3]
+            near = lo if side > 0 else hi
+            need = side * (edge + side * gap - near)
+            move = round(max(0.0, need), 6)            # bounding boxes carry tiny tolerances
+            if move > 0:
+                vec = [0.0, 0.0, 0.0]
+                vec[i] = side * move
+                steps.append({"parts": [n], "move": vec})
+            edge = (hi + move) if side > 0 else (lo - move)
+    assembly.explode = steps
+    assembly.exploded = bool(steps)
+    return steps
 
 
 def _check_placement(rows) -> list:

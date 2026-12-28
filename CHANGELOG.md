@@ -9,6 +9,21 @@ screen (rendering, mouse navigation), which must be checked by hand.
 
 ## Unreleased
 
+### Added
+- Assembly workspace: an Assembly panel lists the parts (tick to show or
+  hide, grounded marked, their mates underneath, the explode steps) with a
+  right-click menu. Hide, Hide Others and Show All change only what is shown:
+  hidden parts are still solved and checked for interference. Edit Part opens
+  a part of the assembly (picked or chosen in the list); Back to Assembly
+  saves it and re-solves the assembly with the change. Exploded views as
+  steps (which parts move, and how far): Auto Explode spreads the parts along
+  X, Y or Z in the order they sit, each clear of the ones before it; Explode
+  Selected Parts adds a step; Show Exploded / Assembled switches; steps are
+  saved in the .fcasm. Drawings of an assembly show what it shows (exploded,
+  without hidden parts). Tested (real kernel): a cap on a base explodes 7 mm
+  clear along Z while its solved position stays; isolate and show all; the
+  cap edited to 8 mm thick comes back in place with its top at 18 mm.
+
 ## 0.10.0 - 2026-12-28
 
 ### Added

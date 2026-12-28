@@ -48,8 +48,17 @@ class DraftSession:
             result = solve(asm, self.kernel)
             base = os.path.dirname(os.path.abspath(path))
             for comp in asm.components:
+                if comp.hidden:                      # the drawing shows what the assembly shows
+                    continue
                 source = comp.source if os.path.isabs(comp.source) else os.path.join(base, comp.source)
-                self.components.append((comp.name, source, result["placed"][comp.name], _material_of(source)))
+                shape = result["placed"][comp.name]
+                if asm.exploded:
+                    dx, dy, dz = asm.explode_offset(comp.name)
+                    if dx or dy or dz:
+                        shape = self.kernel.transform(shape, "translate", {"dx": dx, "dy": dy, "dz": dz})
+                self.components.append((comp.name, source, shape, _material_of(source)))
+            if not self.components:
+                raise DrawingError("Every part of the assembly is hidden: show some to draw them.")
             self.shapes = [c[2] for c in self.components]
             self.material = ""
             self._projections = {}

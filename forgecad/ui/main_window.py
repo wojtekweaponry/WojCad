@@ -129,6 +129,14 @@ class MainWindow(QMainWindow):
         self.variables.setRequested.connect(self._edit_variable)
         self.variables.deleteRequested.connect(
             lambda name: self._run(lambda: self.session.execute_dict({"command": "delete_variable", "variable": name})))
+        from forgecad.ui.assembly_panel import AssemblyPanel
+        self.assembly_panel = AssemblyPanel()
+        self._assembly_dock = self._dock("Assembly", self.assembly_panel, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.tabifyDockWidget(model_dock, self._assembly_dock)
+        self._assembly_dock.hide()
+        self.assembly_panel.visibilityChanged.connect(self._asm_visibility)
+        self.assembly_panel.actionRequested.connect(self._asm_panel_action)
+        self._return_to_assembly = ""
         messages_dock = self._dock("Messages", self.messages, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.resizeDocks([model_dock], [290], Qt.Orientation.Horizontal)
         self.resizeDocks([messages_dock], [90], Qt.Orientation.Vertical)
@@ -490,6 +498,17 @@ class MainWindow(QMainWindow):
         self.act_asm_ground = asm_menu.addAction("&Ground / Unground Picked Part", self.toggle_ground)
         self.act_asm_undo = asm_menu.addAction("&Remove Last Mate", self.remove_last_mate)
         asm_menu.addSeparator()
+        self.act_asm_edit_part = asm_menu.addAction("&Edit Part (picked or selected in the list)", self.edit_assembly_part)
+        self.act_asm_back = asm_menu.addAction("&Back to Assembly", self.back_to_assembly)
+        self.act_asm_isolate = asm_menu.addAction("Hide &Others", lambda: self._asm_panel_action("isolate", []))
+        self.act_asm_show_all = asm_menu.addAction("Show All &Parts", lambda: self._asm_panel_action("show_all", []))
+        asm_menu.addSeparator()
+        self.act_asm_auto_explode = asm_menu.addAction("&Auto Explode...", self.auto_explode)
+        self.act_asm_explode_parts = asm_menu.addAction("Explode &Selected Parts...",
+                                                        lambda: self._asm_panel_action("explode", []))
+        self.act_asm_toggle_explode = asm_menu.addAction("Show E&xploded / Assembled", self.toggle_exploded)
+        self.act_asm_clear_explode = asm_menu.addAction("Clear Explode Steps", self.clear_explode)
+        asm_menu.addSeparator()
         self.act_asm_check = asm_menu.addAction("Check &Interference", self.check_interference)
         self.act_asm_step = asm_menu.addAction("&Export Assembly STEP...", self.export_assembly_step)
         view_menu = mb.addMenu("&View")
@@ -686,6 +705,16 @@ class MainWindow(QMainWindow):
         g.small(self.act_asm_center, "Center", "center")
         g.small(self.act_asm_rigid, "Lock", "rigid")
         g.small(self.act_asm_ground, "Ground", "ground")
+        g = asm.group("Parts")
+        g.large(self.act_asm_edit_part, "Edit Part", "pushpull")
+        g.small(self.act_asm_back, "Back to Assembly", "asm_open")
+        g.small(self.act_asm_isolate, "Hide Others", "pick_faces")
+        g.small(self.act_asm_show_all, "Show All", "view_iso")
+        g = asm.group("Explode")
+        g.large(self.act_asm_auto_explode, "Auto Explode", "move")
+        g.small(self.act_asm_explode_parts, "Explode Parts", "move")
+        g.small(self.act_asm_toggle_explode, "Exploded / Assembled", "asm_open")
+        g.small(self.act_asm_clear_explode, "Clear", "clear")
         g = asm.group("Check")
         g.large(self.act_asm_check, "Interference", "interference")
         g.small(self.act_asm_undo, "Remove Last", "mate_undo")
@@ -879,6 +908,8 @@ class MainWindow(QMainWindow):
 
     def _set_session(self, session: Session) -> None:
         self._assembly = None            # an assembly view is replaced by whatever opens next
+        if hasattr(self, "_assembly_dock"):
+            self._assembly_dock.hide()
         if self._slot is not None:
             self._slot.clear()
         self.session = session
@@ -2497,6 +2528,143 @@ class MainWindow(QMainWindow):
         if not self._save_and_show(self._assembly, f"Removed the {m.kind} mate between {m.a} and {m.b}."):
             self._assembly.mates.append(m)
 
+    def _asm_names(self, names: list) -> list:
+        """Parts chosen in the list, else the bodies picked in the 3D view."""
+        if names:
+            return names
+        names = self.assembly_panel.selected_names()
+        if not names:
+            names = list(dict.fromkeys(self._asm_bodies.get(fid) for fid, _s in self._picked
+                                       if self._asm_bodies.get(fid)))
+        return names
+
+    def _asm_visibility(self, name: str, shown: bool) -> None:
+        if not self._assembly:
+            return
+        comp = self._assembly.component(name)
+        comp.hidden = not shown
+        if not self._save_and_show(self._assembly, f"{name} {'shown' if shown else 'hidden'}."):
+            comp.hidden = shown
+
+    def _asm_panel_action(self, action: str, names: list) -> None:
+        asm = self._assembly
+        if not asm:
+            self._say("Open or start an assembly first (Assembly menu).")
+            return
+        if action == "show_all":
+            before = {c.name: c.hidden for c in asm.components}
+            for c in asm.components:
+                c.hidden = False
+            if not self._save_and_show(asm, "All parts shown."):
+                for c in asm.components:
+                    c.hidden = before[c.name]
+            return
+        names = self._asm_names(names)
+        if not names:
+            self._say("Choose parts in the Assembly list (or pick them in the view) first.")
+            return
+        if action == "edit":
+            self.edit_assembly_part(names[0])
+        elif action in ("isolate", "hide"):
+            before = {c.name: c.hidden for c in asm.components}
+            for c in asm.components:
+                c.hidden = (c.name not in names) if action == "isolate" else (c.hidden or c.name in names)
+            if not self._save_and_show(asm, ("Showing only " if action == "isolate" else "Hidden: ") + ", ".join(names) + "."):
+                for c in asm.components:
+                    c.hidden = before[c.name]
+        elif action == "ground":
+            comp = asm.component(names[0])
+            comp.grounded = not comp.grounded
+            if not self._save_and_show(asm, f"{comp.name} is {'grounded' if comp.grounded else 'free to move'}."):
+                comp.grounded = not comp.grounded
+        elif action == "explode":
+            move = []
+            for axis in "XYZ":
+                v = self._value("Explode parts", f"Move {', '.join(names)} in {axis} (mm):", 0.0, -1e6)
+                if v is None:
+                    return
+                move.append(v)
+            try:
+                asm.add_explode_step(names, move)
+            except ForgeCadError as exc:
+                self._say(str(exc))
+                return
+            asm.exploded = True
+            if not self._save_and_show(asm, "Explode step added."):
+                asm.explode.pop()
+
+    def edit_assembly_part(self, name: str | None = None) -> None:
+        """Open a part of the assembly to change it; Back to Assembly re-solves with the change."""
+        asm = self._assembly
+        if not asm:
+            self._say("Open an assembly first.")
+            return
+        names = [name] if name else self._asm_names([])
+        if not names:
+            self._say("Choose the part in the Assembly list (or pick it in the view), then Edit Part.")
+            return
+        comp = asm.component(names[0])
+        base = os.path.dirname(os.path.abspath(asm.path))
+        path = comp.source if os.path.isabs(comp.source) else os.path.join(base, comp.source)
+        if not path.lower().endswith(".fcad"):
+            self._say(f"{comp.name} comes from {os.path.basename(path)}, which is not a ForgeCAD part: "
+                      "import it, save it as .fcad and point the assembly at that to edit it here.")
+            return
+        asm_path = asm.path
+        self.open_document(path)
+        if self.session.document.path and os.path.samefile(self.session.document.path, path):
+            self._return_to_assembly = asm_path
+            self.act_asm_back.setEnabled(True)
+            self._say(f"Editing {comp.name}. Assembly > Back to Assembly saves it and puts it back in place.")
+
+    def back_to_assembly(self) -> None:
+        path = self._return_to_assembly
+        if not path:
+            self._say("No assembly to go back to.")
+            return
+        if self.session.document.dirty and not self.save_document():
+            return
+        self._return_to_assembly = ""
+        self.open_assembly(path)
+
+    def auto_explode(self, axis: str | None = None) -> None:
+        from forgecad.assembly.model import auto_explode
+        asm = self._assembly
+        if not asm:
+            self._say("Open an assembly first.")
+            return
+        if axis is None:
+            axis, ok = QInputDialog.getItem(self, "Auto explode", "Spread the parts along:", ["Z", "X", "Y"], 0, False)
+            if not ok:
+                return
+        before = (list(asm.explode), asm.exploded)
+        steps = self._run(lambda: auto_explode(asm, self.kernel, self._asm_result["placed"], axis))
+        if steps is None:
+            return
+        if not steps:
+            self._say(f"Nothing to spread along {axis}: the parts do not stack that way.")
+            return
+        if not self._save_and_show(asm, f"Exploded along {axis}: {len(steps)} step(s)."):
+            asm.explode, asm.exploded = before
+
+    def toggle_exploded(self) -> None:
+        asm = self._assembly
+        if not asm or not asm.explode:
+            self._say("No explode steps yet: use Auto Explode or Explode Selected Parts.")
+            return
+        asm.exploded = not asm.exploded
+        if not self._save_and_show(asm, "Exploded view." if asm.exploded else "Assembled view."):
+            asm.exploded = not asm.exploded
+
+    def clear_explode(self) -> None:
+        asm = self._assembly
+        if not asm:
+            return
+        before = (list(asm.explode), asm.exploded)
+        asm.explode, asm.exploded = [], False
+        if not self._save_and_show(asm, "Explode steps cleared."):
+            asm.explode, asm.exploded = before
+
     def check_interference(self) -> None:
         if not self._assembly:
             self._say("Open or start an assembly first (Assembly menu).")
@@ -2555,6 +2723,12 @@ class MainWindow(QMainWindow):
             session = Session(self.kernel)
             bodies = {}
             for name, shape in result["placed"].items():
+                if asm.component(name).hidden:
+                    continue                          # still solved and checked, just not shown
+                if asm.exploded:
+                    dx, dy, dz = asm.explode_offset(name)
+                    if dx or dy or dz:
+                        shape = self.kernel.transform(shape, "translate", {"dx": dx, "dy": dy, "dz": dz})
                 fid = session.document.new_feature_id()
                 session.document.add_feature(create_feature(
                     "imported_body", fid, name, {"source": name, "brep": self.kernel.serialize(shape)}))
@@ -2569,6 +2743,11 @@ class MainWindow(QMainWindow):
         session, result, have, bodies, clashes = built
         self._set_session(session)
         self._assembly, self._asm_parts, self._asm_result, self._asm_bodies = asm, have, result, bodies
+        self.assembly_panel.show_assembly(asm, result["report"])
+        self._assembly_dock.show()
+        self._assembly_dock.raise_()
+        if asm.exploded:
+            self._say("Showing the exploded view (mates and interference use the assembled positions).")
         for line in result["report"]:
             self._say(line)
         for line in result["problems"]:
