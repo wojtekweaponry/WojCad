@@ -237,6 +237,14 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def edit_cut(self, shape: Shape, face: dict, changes: dict) -> Shape:
+        """Rebuild the straight-walled cut (square pocket, slot...) that the one face
+        matched by `face` belongs to: "dx", "dy", "dz" move it, "grow" grows (or
+        shrinks) every wall, "grow_length" / "grow_width" lengthen it at both ends
+        along its longer / shorter side, "depth" sets a blind depth (0 keeps it, the
+        whole thickness or more means through)."""
+
+    @abstractmethod
     def resize_round(self, shape: Shape, face: dict, size: float, chamfer: bool = False,
                      second: float = 0.0, end_size: float = 0.0) -> Shape:
         """Resize the fillet (a whole chain of tangent fillets of one radius) or chamfer

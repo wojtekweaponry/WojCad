@@ -424,3 +424,21 @@ def test_resize_round_from_one_pick(app, fake_kernel, monkeypatch):
     assert body.name.startswith("Resize chamfer") and body.signature.volume == pytest.approx(12000 - 1.5 * 10)
     win.session.document.dirty = False
     win.close()
+
+
+def test_edit_cut_from_one_pick(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "plane", "normal": "X", "value": 20.0}))
+    answers = iter([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    monkeypatch.setattr(win, "_value", lambda *a, **k: next(answers))
+    win._picked = [(base, Shape("wall"))]
+    win.edit_cut_selection()
+    body = win.session.document.bodies()[0]
+    assert body.name.startswith("Edit cut") and body.signature.volume == pytest.approx(12000 + 2000 - 22 * 12 * 10)
+    win.session.document.dirty = False
+    win.close()

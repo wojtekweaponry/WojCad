@@ -450,6 +450,47 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def edit_cut(self, shape: Shape, face: dict, changes: dict) -> Shape:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_pliable as pl
+        from forgecad.kernel import occt_voids as vv
+        unknown = set(changes) - {"dx", "dy", "dz", "grow", "grow_length", "grow_width", "depth"}
+        if unknown:
+            raise KernelError(f"Unknown cut change(s): {', '.join(sorted(unknown))}.")
+        values = {k: float(changes.get(k, 0.0)) for k in ("dx", "dy", "dz", "grow", "grow_length", "grow_width", "depth")}
+        if not all(math.isfinite(v) for v in values.values()) or values["depth"] < 0:
+            raise KernelError("The cut changes must be finite numbers (depth 0 or more).")
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one wall or the floor of the cut (the rule matches {len(chosen)} faces).")
+        topology = ff.Topology(shape.native)
+        face_id = topology.face_id(chosen[0][0])
+        if ff.find_feature(topology, face_id=face_id, reach=False) is not None:
+            raise KernelError("That is a round hole or boss; use Edit Hole for holes.")
+        info = vv.find_void(topology, face_id)
+        move = gp_Vec(values["dx"], values["dy"], values["dz"])
+        depth = values["depth"] if values["depth"] > 1e-4 else None
+        stretch = []
+        for name, side in (("grow_length", 0), ("grow_width", 1)):
+            if abs(values[name]) < 1e-4:
+                continue
+            axes = vv.profile_axes(info)
+            if axes is None:
+                raise KernelError("Length and width changes need a cut that runs along X, Y or Z.")
+            index, low, high = axes[side]
+            if values[name] < 0 and 2 * -values[name] >= high - low - 1e-4:
+                raise KernelError("That change would close the cut; use a smaller one.")
+            stretch.append((index, values[name]))
+        if move.Magnitude() < 1e-4 and abs(values["grow"]) < 1e-4 and depth is None and not stretch:
+            raise KernelError("Nothing to change: give a move, a resize or a depth.")
+        filler, cut = vv.void_cutters(shape.native, info, move if move.Magnitude() >= 1e-4 else None,
+                                      values["grow"] if abs(values["grow"]) >= 1e-4 else 0.0, depth, tuple(stretch))
+        before, fill_volume = pl.volume_of(shape.native), pl.volume_of(filler)
+        filled = self.boolean("union", shape, [Shape(filler)])
+        if abs(pl.volume_of(filled.native) - before - fill_volume) > 1e-6 * max(1.0, before):
+            raise KernelError("This cut does not match its own description closely enough to rebuild; refusing it.")
+        return self.boolean("subtract", filled, [Shape(cut)])
+
     def resize_round(self, shape: Shape, face: dict, size: float, chamfer: bool = False,
                      second: float = 0.0, end_size: float = 0.0) -> Shape:
         from forgecad.kernel import occt_rounds

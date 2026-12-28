@@ -10,6 +10,14 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Edit pockets and slots (Selection > Edit Pocket / Slot, Ctrl+K; command
+  `edit_cut`), also on imported parts: pick one wall or the floor of a
+  straight-walled cut (square, slot, any profile) and move it, grow or shrink
+  every wall, make it longer or wider at each end or side, or set its depth
+  (through or blind). Round holes are left to Edit Hole. The cut is filled
+  with an exact solid of its own profile and cut again (ported from Pliable),
+  refused if the filler does not exactly fill it. Real-kernel tests with
+  exact volumes for a pocket and a slot; refusals; fake-kernel and GUI tests.
 - Resize fillets and chamfers (Selection > Resize Fillet / Chamfer, Ctrl+R;
   command `resize_round`), also on imported parts: pick one face; the round
   is removed and the sharp edge rounded again at the new radius (a whole chain

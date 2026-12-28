@@ -500,6 +500,58 @@ class MoveBodyFeature(Feature):
 
 
 @register_feature
+class EditCutFeature(Feature):
+    """Direct edit of a straight-walled cut (square pocket, slot...) found from one wall or
+    its floor: move it, grow every wall, lengthen or widen it, or set its depth."""
+
+    type_name = "edit_cut"
+    display_type = "Edit cut"
+    produces_body = True
+    KEYS = ("dx", "dy", "dz", "grow", "grow_length", "grow_width", "depth")
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.face = "", {}
+        for k in self.KEYS:
+            setattr(self, k, 0.0)
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("dx", "Move X (mm)", "length"), ParamSpec("dy", "Move Y (mm)", "length"),
+                ParamSpec("dz", "Move Z (mm)", "length"),
+                ParamSpec("grow", "Grow every wall (mm, - shrinks)", "length"),
+                ParamSpec("grow_length", "Longer at each end (mm)", "length"),
+                ParamSpec("grow_width", "Wider at each side (mm)", "length"),
+                ParamSpec("depth", "Depth (mm, 0 = keep)", "length", 0.0)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body that holds the cut.")
+        face = _check_faces(merged.get("face"))
+        values = {k: require_number(merged, k) for k in self.KEYS}
+        if values["depth"] < 0:
+            raise FeatureError("The depth cannot be negative (0 keeps it).")
+        if all(abs(values[k]) < 1e-4 for k in self.KEYS):
+            raise FeatureError("Nothing to change: give a move, a resize or a depth.")
+        self.target, self.face = merged["target"], face
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "face": dict(self.face), **{k: getattr(self, k) for k in self.KEYS}}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        changes = {k: getattr(self, k) for k in self.KEYS if abs(getattr(self, k)) >= 1e-4}
+        return ctx.kernel.edit_cut(_body(ctx, self.target).result, self.face, changes)
+
+
+@register_feature
 class ResizeRoundFeature(Feature):
     """Direct edit: change the size of an existing fillet (whole tangent chain) or
     chamfer, found from one of its faces; works on imported solids too."""

@@ -1094,3 +1094,50 @@ def test_resize_round_refusals_on_occt(occt_kernel):
         occt_kernel.resize_round(body, {"select": "plane", "normal": "Z", "value": 10.0}, 3.0)     # a flat face
     with pytest.raises(KernelError):
         occt_kernel.resize_round(body, {"select": "cylinder"}, 40.0)                               # far too big
+
+
+# --- editing pockets and slots (ported from Pliable) ---------------------------------
+def _pocket_plate(s, slot=False):
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=0, y1=0, x2=60, y2=40)
+    if slot:
+        _run(s, command="sketch_add_slot", sketch_id=sid, x1=20, y1=20, x2=40, y2=20, width=10)
+    else:
+        _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=20, y1=15, x2=40, y2=25)
+    return _run(s, command="create_extrude", sketch_id=sid, distance=10)["feature_id"]
+
+
+def test_edit_pocket_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    e = _pocket_plate(s)
+    wall = {"select": "plane", "normal": "X", "value": 20.0}
+    eid = _run(s, command="edit_cut", target=e, face=wall, grow=1.0)["feature_id"]
+    assert s.document.find(eid).signature.volume == pytest.approx(24000 - (200 + 60 + math.pi) * 10, rel=1e-9)
+    _run(s, command="set_feature_params", feature_id=eid, params={"grow": 0.0, "dx": 5.0, "depth": 4.0})
+    f = s.document.find(eid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(24000 - 800, rel=1e-9)
+    # The moved pocket's wall now sits at X = 25 (raises if there is no such face).
+    occt_kernel._select_faces(f.result, {"select": "plane", "normal": "X", "value": 25.0})
+    _run(s, command="set_feature_params", feature_id=eid,
+         params={"dx": 0.0, "depth": 0.0, "grow_length": 5.0, "grow_width": -2.0})
+    assert s.document.find(eid).signature.volume == pytest.approx(24000 - 30 * 6 * 10, rel=1e-9)
+
+
+def test_edit_slot_and_refusals_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    e = _pocket_plate(s, slot=True)
+    slot_area = 20 * 10 + math.pi * 25
+    assert s.document.find(e).signature.volume == pytest.approx(24000 - slot_area * 10, rel=1e-9)
+    eid = _run(s, command="edit_cut", target=e, face={"select": "plane", "normal": "Y", "value": 25.0},
+               grow_length=5.0)["feature_id"]
+    f = s.document.find(eid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(24000 - (slot_area + 10 * 10) * 10, rel=1e-9)
+    body = s.document.find(e).result
+    with pytest.raises(KernelError):
+        occt_kernel.edit_cut(body, {"select": "plane", "normal": "Z", "value": 10.0}, {"grow": 1})   # the plate top
+    s2 = Session(occt_kernel)
+    _, plate = make_plate(s2)
+    with pytest.raises(KernelError, match="Edit Hole"):
+        occt_kernel.edit_cut(s2.document.find(plate).result, {"select": "cylinder"}, {"grow": 1})

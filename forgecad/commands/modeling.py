@@ -501,6 +501,37 @@ class CreatePattern(Command):
 
 @register_command
 @dataclass
+class EditCut(Command):
+    """Edit a straight-walled cut (square pocket, slot...) picked by one wall or its floor:
+    move (dx, dy, dz), grow every wall, grow_length / grow_width at each end or side,
+    depth (0 = keep; the whole thickness = through)."""
+
+    name = "edit_cut"
+    label = "Edit cut"
+    target: str = ""
+    face: dict = field(default_factory=lambda: {"select": "plane", "normal": "X"})
+    dx: float = 0.0
+    dy: float = 0.0
+    dz: float = 0.0
+    grow: float = 0.0
+    grow_length: float = 0.0
+    grow_width: float = 0.0
+    depth: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "face", "dx", "dy", "dz", "grow", "grow_length",
+                                                "grow_width", "depth")}
+        feature = create_feature("edit_cut", document.new_feature_id(), document.unique_name("Edit cut"), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class ResizeRound(Command):
     """Resize an existing fillet (whole tangent chain) or chamfer picked by one face:
     size = radius or chamfer distance (0 = sharp), second = chamfer's other leg,

@@ -95,3 +95,13 @@ def test_stretch_feature_on_fake(fake_kernel):
         with pytest.raises(CommandError):
             run(s, command="create_stretch", **{"target": sid, "faces": {"select": "plane", "normal": "X"},
                                                 "dx": 1, **bad})
+
+
+def test_edit_cut_feature_on_fake(fake_kernel):
+    s = Session(fake_kernel)
+    base = box(s)
+    eid = run(s, command="edit_cut", target=base, face={"select": "plane", "normal": "X", "value": 20},
+              grow_length=5)["feature_id"]
+    assert s.document.find(eid).signature.volume == pytest.approx(12000 + 2000 - 300 * 10)
+    with pytest.raises(CommandError):
+        run(s, command="edit_cut", target=eid, face={"select": "plane", "normal": "X"})          # nothing to change

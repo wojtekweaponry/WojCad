@@ -179,6 +179,18 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def edit_cut(self, shape, face, changes):
+        """Stand-in: a 20 x 10 through cut in the box; grow/length/width change its area."""
+        if face.get("select") != "plane":
+            raise KernelError("Pick a wall of the cut.")
+        x0, y0, z0, x1, y1, z1 = shape.native["bbox"]
+        length = 20 + 2 * changes.get("grow_length", 0.0) + 2 * changes.get("grow", 0.0)
+        width = 10 + 2 * changes.get("grow_width", 0.0) + 2 * changes.get("grow", 0.0)
+        depth = changes.get("depth") or (z1 - z0)
+        native = dict(shape.native)
+        native["volume"] = shape.native["volume"] + 200 * (z1 - z0) - length * width * depth
+        return Shape(native)
+
     def resize_round(self, shape, face, size, chamfer=False, second=0.0, end_size=0.0):
         """Stand-in: a fillet rule on a box edge of length = box height; volume follows the
         (1 - pi/4) r^2 L (fillet) or a*b/2 L (chamfer) corner removed."""
