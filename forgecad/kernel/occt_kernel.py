@@ -127,6 +127,65 @@ class OcctKernel(GeometryKernel):
             raise KernelError("Could not join profile edges into a closed wire.")
         return mw.Wire()
 
+    def rib(self, shape: Shape, plane: Plane, segments: Sequence, thickness: float) -> Shape:
+        from OCP.BRepFeat import BRepFeat_MakeLinearForm
+        from OCP.Geom import Geom_Plane
+        if not thickness > 0:
+            raise KernelError("The rib thickness must be greater than zero.")
+        pln = gp_Pln(gp_Ax3(_pnt(plane.origin), _dir(plane.normal), _dir(plane.x_dir)))
+        half = thickness / 2.0
+        n = plane.normal
+        before_volume, before_area = self._volume(shape.native), self._section_area(shape.native, pln)
+        # OCCT grows the rib to one side of the line, set by the line's direction: try
+        # both and keep the smaller rib, which is the one closing against the near body
+        candidates = []
+        for segs in (list(segments), [seg.reversed() for seg in reversed(segments)]):
+            form = BRepFeat_MakeLinearForm(shape.native, self._open_wire(plane, segs), Geom_Plane(pln),
+                                           gp_Vec(n[0] * half, n[1] * half, n[2] * half),
+                                           gp_Vec(-n[0] * half, -n[1] * half, -n[2] * half), 1, True)
+            try:
+                form.Perform()
+            except Exception:  # OCCT raises Standard_Failure subclasses; try the other side
+                continue
+            if not form.IsDone():
+                continue
+            result = Shape(form.Shape())
+            if self.check(result):
+                continue
+            added = self._volume(result.native) - before_volume
+            grown = self._section_area(result.native, pln) - before_area
+            if added > 1e-9 and abs(added - thickness * grown) <= 1e-6 * max(1.0, added):
+                candidates.append((added, result))
+        if not candidates:
+            raise KernelError("OCCT could not make the rib: the line's ends must reach the body.")
+        return min(candidates, key=lambda c: c[0])[1]
+
+    def _open_wire(self, plane: Plane, segments):
+        mw = BRepBuilderAPI_MakeWire()
+        for seg in segments:
+            a, b = _pnt(plane.to_3d(*seg.start)), _pnt(plane.to_3d(*seg.end))
+            if seg.is_arc:
+                maker = GC_MakeArcOfCircle(a, _pnt(plane.to_3d(*seg.point_at(0.5))), b)
+                me = BRepBuilderAPI_MakeEdge(maker.Value())
+            else:
+                me = BRepBuilderAPI_MakeEdge(a, b)
+            if not me.IsDone():
+                raise KernelError("Could not build an edge of the line (zero length?).")
+            mw.Add(me.Edge())
+        if not mw.IsDone():
+            raise KernelError("The lines and arcs do not join into one chain.")
+        return mw.Wire()
+
+    def _section_area(self, native, pln) -> float:
+        """Area of the body's cut by a plane (the faces lying in it)."""
+        big = BRepBuilderAPI_MakeFace(pln, -1e5, 1e5, -1e5, 1e5).Face()
+        op = BRepAlgoAPI_Common(native, big)
+        if not op.IsDone():
+            raise KernelError("OCCT could not cut the body with the sketch plane.")
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(op.Shape(), props)
+        return props.Mass()
+
     def _face(self, plane: Plane, region: Region):
         pln = gp_Pln(gp_Ax3(_pnt(plane.origin), _dir(plane.normal), _dir(plane.x_dir)))
         mf = BRepBuilderAPI_MakeFace(pln, self._wire(plane, region.outer, reverse=False), True)
@@ -1285,6 +1344,13 @@ class OcctKernel(GeometryKernel):
             normal = {"XY": axes["Z"], "XZ": axes["Y"], "YZ": axes["X"]}[params["plane"]]
             off = float(params.get("offset", 0.0))
             trsf.SetMirror(gp_Ax2(gp_Pnt(normal.X() * off, normal.Y() * off, normal.Z() * off), normal))
+        elif kind == "rigid":
+            # turn about an axis through a point, then move: a copy placed along a path
+            p, a = params["point"], params["axis"]
+            trsf.SetRotation(gp_Ax1(_pnt(p), _dir(a)), math.radians(float(params["angle"])))
+            move = gp_Trsf()
+            move.SetTranslation(gp_Vec(float(params["dx"]), float(params["dy"]), float(params["dz"])))
+            trsf = move.Multiplied(trsf)
         elif kind == "scale":
             factor = float(params["factor"])
             if not 1e-6 < factor < 1e6:

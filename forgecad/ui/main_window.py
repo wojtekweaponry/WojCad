@@ -331,14 +331,20 @@ class MainWindow(QMainWindow):
         self.act_mesh_features = a("Rebuild Holes and Rounds from &Mesh...", self.mesh_to_features)
         self.act_mesh_features.setStatusTip("Turn the facet strips of an STL body back into true holes, bosses and rounds")
         self.act_scale_body = a("Sc&ale Body...", self.scale_body)
+        self.act_thin_wall = a("&Thin Wall from Sketch...", self.thin_wall)
+        self.act_rib = a("&Rib...", self.rib)
+        self.act_path_pattern = a("Pattern Along &Path...", self.path_pattern)
         self.act_plane_cut = a("Cut With &Plane...", self.plane_cut)
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
-        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut, self.act_mesh_features]
+        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut, self.act_mesh_features,
+                                self.act_thin_wall, self.act_rib, self.act_path_pattern]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut, self.act_helical])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
-        model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_move_body,
+        model_menu.addActions([self.act_thin_wall, self.act_rib])
+        model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_path_pattern,
+                               self.act_move_body,
                                self.act_scale_body, self.act_plane_cut, self.act_merge_faces,
                                self.act_mesh_features])
         model_menu.addSeparator()
@@ -1433,6 +1439,57 @@ class MainWindow(QMainWindow):
         names = [f.name for f in bodies]
         choice, ok = QInputDialog.getItem(self, title, "Body:", names, len(names) - 1, False)
         return bodies[names.index(choice)].id if ok else None
+
+    def thin_wall(self) -> None:
+        sketch = self._pick_sketch("Thin wall", "Sketch with the lines and arcs of the wall:")
+        if sketch is None:
+            return
+        thickness = self._value("Thin wall", "Wall thickness (mm):", 2.0, 0.0001)
+        if thickness is None:
+            return
+        height = self._value("Thin wall", "Height (extrude distance, mm):", 10.0, 0.0001)
+        if height is None:
+            return
+        bodies = self.session.document.bodies()
+        names = ["New body"] + [f"Add to {b.name}" for b in bodies]
+        choice, ok = QInputDialog.getItem(self, "Thin wall", "Result:", names, 0, False)
+        if not ok:
+            return
+        params = {"command": "create_thin_extrude", "sketch_id": sketch, "thickness": thickness, "distance": height}
+        if choice != "New body":
+            params.update(operation="add", target=bodies[names.index(choice) - 1].id)
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
+
+    def rib(self) -> None:
+        sketch = self._pick_sketch("Rib", "Sketch with the rib's line (its ends must reach the body):")
+        if sketch is None:
+            return
+        target = self._pick_body("Rib")
+        if target is None:
+            return
+        thickness = self._value("Rib", "Rib thickness (mm):", 3.0, 0.0001)
+        if thickness is not None:
+            self._after_create(self._run(lambda: self.session.execute_dict(
+                {"command": "create_rib", "sketch_id": sketch, "target": target, "thickness": thickness})))
+
+    def path_pattern(self) -> None:
+        target = self._pick_body("Pattern along path")
+        if target is None:
+            return
+        path = self._pick_sketch("Pattern along path", "Sketch with the path (lines and arcs, start to end):")
+        if path is None:
+            return
+        count, ok = QInputDialog.getInt(self, "Pattern along path", "Number of copies (with the original):", 4, 2, 1000)
+        if not ok:
+            return
+        spacing = self._value("Pattern along path", "Spacing along the path (mm, 0 = spread evenly):", 0.0, 0.0)
+        if spacing is None:
+            return
+        align = QMessageBox.question(self, "Pattern along path", "Turn the copies to follow the path?") \
+            == QMessageBox.StandardButton.Yes
+        self._after_create(self._run(lambda: self.session.execute_dict(
+            {"command": "create_pattern", "target": target, "kind": "path",
+             "options": {"sketch": path, "count": count, "spacing": spacing, "align": align}})))
 
     def scale_body(self) -> None:
         target = self._pick_body("Scale body")

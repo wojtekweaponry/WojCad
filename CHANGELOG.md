@@ -10,6 +10,17 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Model > Thin Wall from Sketch: a wall of a given thickness along a sketch's
+  lines and arcs (open or closed; centred, left or right), extruded as a new
+  body or added to one (`create_thin_extrude`). Exact: the wall's area is its
+  middle line's length times the thickness, checked every time.
+- Model > Rib: a line sketched on a plane through the part grows in that plane
+  until it meets the body, as a wall of the given thickness (`create_rib`,
+  OCCT's linear form). Verified: volume added = thickness x the rib's area in
+  the plane. Test: a 3 mm triangular gusset in an L bracket, exact.
+- Model > Pattern Along Path: copies spaced along a sketch's lines and arcs,
+  evenly or at a set spacing, optionally turned to follow the path
+  (`create_pattern` kind "path").
 - Sketching: lines drawn within 3 degrees of horizontal or vertical become
   exactly that; slanted lines become square or parallel to a line they join;
   an end landing on a line or circle stays on it (Sketch > Auto-Constrain

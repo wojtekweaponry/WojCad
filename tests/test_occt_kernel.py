@@ -1625,3 +1625,56 @@ def test_live_rules_concentric_stretch_and_symmetric_push_on_occt(occt_kernel):
     plain = _run(t, command="create_push_pull", target=both, faces={"select": "plane", "normal": "Z", "value": 10.0},
                  distance=1.0, rules=["concentric"])["feature_id"]
     assert t.document.find(plain).live_added == 0
+
+
+# --- thin walls and ribs -----------------------------------------------------------------------
+def test_thin_wall_and_rib_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_line", sketch_id=sid, x1=0.0, y1=0.0, x2=40.0, y2=0.0)
+    _run(s, command="sketch_add_line", sketch_id=sid, x1=40.0, y1=0.0, x2=40.0, y2=30.0)
+    wall = _run(s, command="create_thin_extrude", sketch_id=sid, thickness=2.0, distance=20.0)["feature_id"]
+    assert _vol(s, occt_kernel, wall) == pytest.approx(70 * 2 * 20)              # mid-line 70 mm
+    _run(s, command="set_feature_params", feature_id=wall, params={"side": "left"})
+    assert _vol(s, occt_kernel, wall) == pytest.approx(68 * 2 * 20)
+    # an L bracket: plate plus upright, and a triangular rib in the middle plane
+    t = Session(occt_kernel)
+    plate = _box(t)                                         # 40 x 30 x 10
+    up = _run(t, command="create_sketch", plane="XY")["feature_id"]
+    _run(t, command="sketch_add_rectangle", sketch_id=up, x1=0.0, y1=0.0, x2=5.0, y2=30.0)
+    bracket = _run(t, command="create_extrude", sketch_id=up, distance=40.0, operation="add", target=plate)["feature_id"]
+    v0 = _vol(t, occt_kernel, bracket)
+    mid = _run(t, command="create_sketch", plane="XZ", offset=-15.0)["feature_id"]
+    plane = t.document.find(mid).plane()
+    # sketch coordinates on XZ: find which sketch axis is world Z
+    def uv(x, z):
+        o, xd, n = plane.origin, plane.x_dir, plane.normal
+        yd = (n[1] * xd[2] - n[2] * xd[1], n[2] * xd[0] - n[0] * xd[2], n[0] * xd[1] - n[1] * xd[0])
+        d = (x - o[0], 15.0 - o[1], z - o[2])
+        return (sum(a * b for a, b in zip(d, xd)), sum(a * b for a, b in zip(d, yd)))
+    (x1, y1), (x2, y2) = uv(5.0, 35.0), uv(35.0, 10.0)
+    _run(t, command="sketch_add_line", sketch_id=mid, x1=x1, y1=y1, x2=x2, y2=y2)
+    rib = _run(t, command="create_rib", sketch_id=mid, target=bracket, thickness=3.0)["feature_id"]
+    assert _vol(t, occt_kernel, rib) == pytest.approx(v0 + 0.5 * 30 * 25 * 3, rel=1e-9)
+
+
+def test_pattern_along_path_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=0.0, cy=0.0, radius=2.0)
+    peg = _run(s, command="create_extrude", sketch_id=sid, distance=5.0)["feature_id"]
+    path = _run(s, command="create_sketch", plane="XY", offset=50.0)["feature_id"]
+    _run(s, command="sketch_add_line", sketch_id=path, x1=0.0, y1=0.0, x2=30.0, y2=0.0)
+    line = s.document.find(path).sketch.lines
+    _run(s, command="sketch_add_tangent_arc", sketch_id=path, from_id=list(line)[0], x=50.0, y=20.0)
+    total = 30 + math.pi * 20 / 2
+    pat = _run(s, command="create_pattern", target=peg, kind="path",
+               options={"sketch": path, "count": 5, "spacing": 0.0, "align": True})["feature_id"]
+    f = s.document.find(pat)
+    assert f.status == FeatureStatus.OK and _vol(s, occt_kernel, pat) == pytest.approx(5 * math.pi * 4 * 5, rel=1e-9)
+    bb = occt_kernel.signature(f.result).bbox
+    assert bb[3] == pytest.approx(52.0, abs=1e-6) and bb[4] == pytest.approx(20.0 + 2.0, abs=1e-6)  # last copy at the end
+    s.undo()
+    bad = _run(s, command="create_pattern", target=peg, kind="path",
+               options={"sketch": path, "count": 5, "spacing": total / 3})["feature_id"]
+    assert s.document.find(bad).status == FeatureStatus.FAILED and "do not fit" in s.document.find(bad).message

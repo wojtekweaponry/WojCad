@@ -409,6 +409,8 @@ class FakeKernel(GeometryKernel):
             i = {"YZ": 0, "XZ": 1, "XY": 2}[params["plane"]]
             off = params.get("offset", 0.0)
             moved = [tuple(2 * off - v if j == i else v for j, v in enumerate(c)) for c in corners]
+        elif kind == "rigid":
+            moved = [(x + params["dx"], y + params["dy"], z + params["dz"]) for x, y, z in corners]
         elif kind == "scale":
             f = params["factor"]
             moved = [tuple(v * f for v in c) for c in corners]
@@ -521,6 +523,11 @@ class FakeKernel(GeometryKernel):
             out += [("line", (0.0, 0.0), (10.0, 0.0)), ("line", (10.0, 0.0), (10.0, 10.0)),
                     ("line", (10.0, 10.0), (0.0, 10.0)), ("line", (0.0, 10.0), (0.0, 0.0))]
         return out
+
+    def rib(self, shape, plane, segments, thickness):
+        n = dict(shape.native)
+        n["volume"] += thickness * 100.0          # stand-in: a 100 mm² rib
+        return Shape(n)
 
     def merge_faces(self, shape):
         """Shapes marked with "split_faces" lose that many faces."""

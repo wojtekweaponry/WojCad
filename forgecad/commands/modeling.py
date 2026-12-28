@@ -917,6 +917,60 @@ class CreateDimension(Command):
 
 @register_command
 @dataclass
+class CreateThinExtrude(Command):
+    """A wall `thickness` thick along a sketch's lines and arcs ("mid", "left" or
+    "right" of them), extruded like create_extrude."""
+
+    name = "create_thin_extrude"
+    label = "Thin wall"
+    sketch_id: str = ""
+    thickness: float = 2.0
+    side: str = "mid"
+    distance: float = 10.0
+    reversed: bool = False
+    symmetric: bool = False
+    operation: str = "new"
+    target: str = ""
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        _check_target(document, self.operation, self.target)
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature(
+            "thin_extrude", document.new_feature_id(), document.unique_name("Thin wall"),
+            {"sketch": self.sketch_id, "thickness": self.thickness, "side": self.side, "distance": self.distance,
+             "reversed": self.reversed, "symmetric": self.symmetric, "operation": self.operation,
+             "target": self.target if self.operation != "new" else ""})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateRib(Command):
+    """A rib from the open line(s) of a sketch on a plane through the body."""
+
+    name = "create_rib"
+    label = "Rib"
+    sketch_id: str = ""
+    target: str = ""
+    thickness: float = 3.0
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("rib", document.new_feature_id(), document.unique_name("Rib"),
+                                 {"sketch": self.sketch_id, "target": self.target, "thickness": self.thickness})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateMeshToFeatures(Command):
     """Rebuild the facet strips of a mesh-made body (STL) as true holes, bosses and rounds."""
 

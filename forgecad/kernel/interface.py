@@ -230,6 +230,13 @@ class GeometryKernel(ABC):
         """
 
     @abstractmethod
+    def rib(self, shape: Shape, plane: Plane, segments: Sequence, thickness: float) -> Shape:
+        """A rib: the open chain of `segments` (sketch coordinates on `plane`) is grown
+        in its plane until it meets the body, `thickness` thick and centred on the
+        plane, and joined to the body. Verified: the volume added equals the thickness
+        times the area the rib adds to the body's section in the plane."""
+
+    @abstractmethod
     def revolve(self, plane: Plane, regions: Sequence[Region], axis_point: Pt2, axis_dir: Pt2,
                 angle_deg: float) -> Shape:
         """Revolve the regions about an axis lying in the sketch plane (sketch
@@ -447,7 +454,8 @@ class GeometryKernel(ABC):
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
         "mirror" {plane: XY/XZ/YZ, offset along its normal (default 0)} |
-        "scale" {factor}, all about the origin."""
+        "scale" {factor}, all about the origin; "rigid" {point, axis, angle deg, dx, dy, dz}:
+        turn about the axis through the point, then move."""
 
     @abstractmethod
     def plane_cut(self, shape: Shape, plane: str, offset: float, keep: str) -> Shape:

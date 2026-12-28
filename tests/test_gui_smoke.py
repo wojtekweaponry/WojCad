@@ -753,3 +753,33 @@ def test_length_boxes_take_units_and_mirror_action(app, fake_kernel, monkeypatch
     assert any(c.type == "horizontal" for c in win.session.document.find(sid).sketch.constraints.values())
     win.session.document.dirty = False
     win.close()
+
+
+def test_thin_wall_rib_path_pattern_actions(app, fake_kernel, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 0})
+    s.execute_dict({"command": "sketch_add_line", "sketch_id": sid, "x1": 40, "y1": 0, "x2": 40, "y2": 30})
+    monkeypatch.setattr(win, "_pick_sketch", lambda *a, **k: sid)
+    values = iter([2.0, 10.0])
+    monkeypatch.setattr(win, "_value", lambda *a, **k: next(values))
+    monkeypatch.setattr("forgecad.ui.main_window.QInputDialog.getItem", lambda *a, **k: ("New body", True))
+    win.thin_wall()
+    wall = [f for f in s.document.features if f.type_name == "thin_extrude"][-1]
+    assert wall.params_to_dict()["thickness"] == 2.0 and wall.result is not None
+    monkeypatch.setattr(win, "_pick_body", lambda *a: wall.id)
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 3.0)
+    win.rib()
+    rib = [f for f in s.document.features if f.type_name == "rib"][-1]
+    assert rib.params_to_dict() == {"sketch": sid, "target": wall.id, "thickness": 3.0}
+    monkeypatch.setattr(win, "_pick_body", lambda *a: rib.id)
+    monkeypatch.setattr("forgecad.ui.main_window.QInputDialog.getInt", lambda *a, **k: (3, True))
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 0.0)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    win.path_pattern()
+    pat = [f for f in s.document.features if f.type_name == "pattern"][-1]
+    assert pat.params_to_dict()["options"] == {"sketch": sid, "count": 3, "spacing": 0.0, "align": True}
+    s.document.dirty = False
+    win.close()

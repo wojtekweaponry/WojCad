@@ -186,9 +186,12 @@ class ExtrudeFeature(Feature):
                 "distance2": self.distance2, "through_all": self.through_all,
                 "operation": self.operation, "target": self.target}
 
+    def _regions(self, source) -> list:
+        return extract_regions(source.sketch)
+
     def compute(self, ctx: ComputeContext) -> Shape | None:
         source = _sketch_source(ctx, self.sketch_id, "extruded")
-        regions = extract_regions(source.sketch)
+        regions = self._regions(source)
         distance, distance2, symmetric = self.distance, self.distance2, self.symmetric
         if self.through_all:
             body = _body(ctx, self.target)
@@ -206,6 +209,99 @@ class ExtrudeFeature(Feature):
             start, length = -distance2, distance + distance2
         tool = ctx.kernel.extrude(source.plane(), regions, start, length)
         return _apply_operation(ctx, self, tool)
+
+
+@register_feature
+class ThinExtrudeFeature(ExtrudeFeature):
+    """A wall of a given thickness along the lines and arcs of a sketch (open or
+    closed), extruded like an ordinary extrude: sheet-like brackets, enclosures, ribs
+    standing on a face."""
+
+    type_name = "thin_extrude"
+    display_type = "Thin wall"
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.thickness = 2.0
+        self.side = "mid"
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("thickness", "Wall thickness (mm)", "length", MIN_EXTRUDE),
+                ParamSpec("side", "Wall side", "choice",
+                          options=(("mid", "Centred on the line"), ("left", "Left of the line"),
+                                   ("right", "Right of the line")))] + super().param_specs()
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        thickness = require_number(merged, "thickness")
+        if thickness < MIN_EXTRUDE:
+            raise FeatureError("The wall thickness must be greater than zero.")
+        if merged.get("side") not in ("mid", "left", "right"):
+            raise FeatureError("The wall side must be mid, left or right.")
+        super().set_params(merged)
+        self.thickness, self.side = thickness, merged["side"]
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {**super().params_to_dict(), "thickness": self.thickness, "side": self.side}
+
+    def _regions(self, source) -> list:
+        from forgecad.core.errors import ProfileError
+        from forgecad.sketch.thin import chain, thin_region
+        try:
+            segments, closed = chain(source.sketch)
+            return [thin_region(segments, closed, self.thickness, self.side)]
+        except ProfileError as exc:
+            raise FeatureError(str(exc)) from None
+
+
+@register_feature
+class RibFeature(Feature):
+    """A rib: lines and arcs sketched on a plane through the part grow in that plane
+    until they meet the body, as a wall of the given thickness centred on the plane."""
+
+    type_name = "rib"
+    display_type = "Rib"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.sketch_id = ""
+        self.target = ""
+        self.thickness = 3.0
+
+    def dependencies(self) -> list[str]:
+        return [self.sketch_id, self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("thickness", "Rib thickness (mm)", "length", MIN_EXTRUDE)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        for key, what in (("sketch", "a sketch"), ("target", "the body to add it to")):
+            if not isinstance(merged.get(key), str) or not merged[key]:
+                raise FeatureError(f"A rib needs {what}.")
+        thickness = require_number(merged, "thickness")
+        if thickness < MIN_EXTRUDE:
+            raise FeatureError("The rib thickness must be greater than zero.")
+        self.sketch_id, self.target, self.thickness = merged["sketch"], merged["target"], thickness
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"sketch": self.sketch_id, "target": self.target, "thickness": self.thickness}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        from forgecad.core.errors import ProfileError
+        from forgecad.sketch.thin import chain
+        source = _sketch_source(ctx, self.sketch_id, "made into a rib")
+        try:
+            segments, closed = chain(source.sketch)
+        except ProfileError as exc:
+            raise FeatureError(str(exc)) from None
+        if closed:
+            raise FeatureError("A rib is an open line (or chain) whose ends reach the body.")
+        return ctx.kernel.rib(_body(ctx, self.target).result, source.plane(), segments, self.thickness)
 
 
 @register_feature
@@ -441,6 +537,8 @@ class PatternFeature(Feature):
     kind "circular": axis X/Y/Z through the origin, count, angle (total sweep, 360 = full circle)
     kind "mirror":   plane XY/XZ/YZ, optional offset along its normal (mm), and keep
                      (true: original plus mirror image, false: the mirror image only)
+    kind "path":     sketch (its lines and arcs, start to end), count, spacing (mm along the
+                     path; 0 = spread evenly from start to end), align (turn copies with the path)
     """
 
     type_name = "pattern"
@@ -454,6 +552,8 @@ class PatternFeature(Feature):
         self.options: dict = {"dx": 10.0, "dy": 0.0, "dz": 0.0, "count": 2}
 
     def dependencies(self) -> list[str]:
+        if self.kind == "path":
+            return [self.target, self.options["sketch"]]
         return [self.target]
 
     def consumes(self) -> list[str]:
@@ -464,10 +564,10 @@ class PatternFeature(Feature):
         target, kind, options = merged.get("target"), merged.get("kind"), merged.get("options")
         if not isinstance(target, str) or not target:
             raise FeatureError("A pattern needs a target body.")
-        if kind not in ("linear", "circular", "mirror") or not isinstance(options, dict):
-            raise FeatureError("The pattern kind must be linear, circular or mirror.")
+        if kind not in ("linear", "circular", "mirror", "path") or not isinstance(options, dict):
+            raise FeatureError("The pattern kind must be linear, circular, mirror or path.")
         o = dict(options)
-        if kind in ("linear", "circular"):
+        if kind in ("linear", "circular", "path"):
             count = o.get("count")
             if isinstance(count, bool) or not isinstance(count, int) or not 2 <= count <= 1000:
                 raise FeatureError("A pattern needs a count between 2 and 1000 (including the original).")
@@ -491,6 +591,13 @@ class PatternFeature(Feature):
             o["angle"] = require_number({**{"angle": 360.0}, **o}, "angle")
             if not 0 < abs(o["angle"]) <= 360:
                 raise FeatureError("The circular pattern angle must be more than 0 and at most 360.")
+        elif kind == "path":
+            if not isinstance(o.get("sketch"), str) or not o["sketch"]:
+                raise FeatureError("A path pattern needs the sketch holding the path.")
+            o["spacing"] = require_number({"spacing": 0.0, **o}, "spacing")
+            if o["spacing"] < 0:
+                raise FeatureError("The spacing cannot be negative (0 = spread evenly).")
+            o["align"] = require_bool({"align": False, **o}, "align")
         else:
             if o.get("plane") not in ("XY", "XZ", "YZ"):
                 raise FeatureError("A mirror needs a plane: XY, XZ or YZ.")
@@ -511,6 +618,8 @@ class PatternFeature(Feature):
             if not o.get("keep", True):
                 return image
             copies = [image]
+        elif self.kind == "path":
+            copies = self._path_copies(ctx, base)
         elif self.kind == "linear":
             copies = []
             for j in range(o.get("count2", 1)):
@@ -525,6 +634,43 @@ class PatternFeature(Feature):
             step = angle / n if abs(abs(angle) - 360.0) < 1e-9 else angle / (n - 1)
             copies = [k.transform(base, "rotate", {"axis": o["axis"], "angle": step * i}) for i in range(1, n)]
         return k.boolean("union", base, copies)
+
+    def _path_copies(self, ctx: ComputeContext, base: Shape) -> list:
+        o = self.options
+        path = _sketch_source(ctx, o["sketch"], "used as a path")
+        return [ctx.kernel.transform(base, "rigid", move)
+                for move in _path_placements(path, o["count"], o["spacing"], o["align"])]
+
+
+def _path_placements(sketch_feature, count: int, spacing: float, align: bool) -> list[dict]:
+    """Rigid moves taking the path's start to each copy's place along it."""
+    import math
+    from forgecad.core.errors import ProfileError
+    from forgecad.sketch.thin import chain, length, walk
+    try:
+        segments, closed = chain(sketch_feature.sketch)
+    except ProfileError as exc:
+        raise FeatureError(str(exc)) from None
+    total = length(segments)
+    if spacing == 0:
+        step = total / count if closed else total / (count - 1)
+    else:
+        step = spacing
+        if step * (count - 1) > total + 1e-9:
+            raise FeatureError(f"{count} copies {spacing:g} mm apart do not fit on a {total:.4g} mm path.")
+    plane = sketch_feature.plane()
+    p0, t0 = walk(segments, 0.0)
+    start = plane.to_3d(*p0)
+    out = []
+    for i in range(1, count):
+        p, t = walk(segments, step * i)
+        here = plane.to_3d(*p)
+        move = {"dx": here[0] - start[0], "dy": here[1] - start[1], "dz": here[2] - start[2],
+                "point": list(start), "axis": list(plane.normal), "angle": 0.0}
+        if align:
+            move["angle"] = math.degrees(math.atan2(t0[0] * t[1] - t0[1] * t[0], t0[0] * t[0] + t0[1] * t[1]))
+        out.append(move)
+    return out
 
 
 @register_feature
