@@ -237,6 +237,17 @@ class GeometryKernel(ABC):
         """The faces ("face") or edges ("edge") of a shape, in a stable order."""
 
     @abstractmethod
+    def related_faces(self, shape: Shape, face: dict) -> list[dict]:
+        """Faces related to the one face matched by `face`: [{"id": "coplanar" |
+        "parallel" | "equal_radius" | "coaxial" | "symmetric", "label", "count",
+        "faces": face rule for the picked face together with the related ones}]."""
+
+    @abstractmethod
+    def symmetric_faces(self, shape: Shape, face: dict) -> dict:
+        """Face rule for the picked flat face (or two opposite faces) and its mirror
+        counterpart across the nearest origin plane, for symmetric push/pull."""
+
+    @abstractmethod
     def edit_cut(self, shape: Shape, face: dict, changes: dict) -> Shape:
         """Rebuild the straight-walled cut (square pocket, slot...) that the one face
         matched by `face` belongs to: "dx", "dy", "dz" move it, "grow" grows (or

@@ -915,6 +915,7 @@ class PushPullFeature(Feature):
         self.faces: dict = {"select": "plane", "normal": "Z"}
         self.distance = 1.0
         self.up_to: dict | None = None
+        self.symmetric = False
         self.face_count = 0
 
     def dependencies(self) -> list[str]:
@@ -926,7 +927,8 @@ class PushPullFeature(Feature):
     def param_specs(self) -> list[ParamSpec]:
         if self.up_to:
             return []
-        return [ParamSpec("distance", "Distance (mm, + adds, - removes)", "length")]
+        return [ParamSpec("distance", "Distance (mm, + adds, - removes)", "length"),
+                ParamSpec("symmetric", "Symmetric (move the mirror face too)", "bool")]
 
     def set_params(self, params: dict[str, Any]) -> None:
         merged = {**self.params_to_dict(), **params}
@@ -939,11 +941,15 @@ class PushPullFeature(Feature):
             raise FeatureError("The push/pull distance cannot be zero.")
         self.target, self.faces, self.distance = merged["target"], _check_faces(merged.get("faces")), distance
         self.up_to = up_to
+        self.symmetric = bool(merged.get("symmetric", False))
+        if self.symmetric and up_to:
+            raise FeatureError("Symmetric push/pull moves by a distance, not up to a face.")
 
     def params_to_dict(self) -> dict[str, Any]:
         out = {"target": self.target, "faces": dict(self.faces), "distance": self.distance}
         if self.up_to:
             out["up_to"] = dict(self.up_to)
+        out["symmetric"] = self.symmetric
         return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
@@ -951,7 +957,8 @@ class PushPullFeature(Feature):
         if self.up_to:
             shape, self.face_count = ctx.kernel.push_pull_up_to(body, self.faces, self.up_to)
         else:
-            shape, self.face_count = ctx.kernel.push_pull(body, self.faces, self.distance)
+            faces = ctx.kernel.symmetric_faces(body, self.faces) if self.symmetric else self.faces
+            shape, self.face_count = ctx.kernel.push_pull(body, faces, self.distance)
         return shape
 
 

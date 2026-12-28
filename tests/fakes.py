@@ -179,6 +179,17 @@ class FakeKernel(GeometryKernel):
             raise KernelError("The target face cuts through the face being moved, or lies in its plane.")
         return self.push_pull(shape, faces, distance)
 
+    def related_faces(self, shape, face):
+        """Stand-in: a box face facing X has one parallel face (the opposite end)."""
+        if face.get("select") != "plane" or face.get("normal") != "X":
+            return []
+        return [{"id": "parallel", "label": "Parallel", "count": 1, "faces": {"select": "plane", "normal": "X"}}]
+
+    def symmetric_faces(self, shape, face):
+        if face.get("select") != "plane" or face.get("normal") != "X":
+            raise KernelError("Symmetric push/pull works on flat faces only")
+        return {"select": "plane", "normal": "X"}
+
     def edit_cut(self, shape, face, changes):
         """Stand-in: a 20 x 10 through cut in the box; grow/length/width change its area."""
         if face.get("select") != "plane":

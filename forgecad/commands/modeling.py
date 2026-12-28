@@ -713,6 +713,7 @@ class CreatePushPull(Command):
     faces: dict = field(default_factory=lambda: {"select": "plane", "normal": "Z"})
     distance: float = 1.0
     up_to: dict | None = None     # face rule for one target face: move the faces until they reach it
+    symmetric: bool = False       # also move the picked face's mirror twin across the nearest origin plane
 
     def validate(self, document) -> None:
         if self.target not in {f.id for f in document.bodies()}:
@@ -722,7 +723,9 @@ class CreatePushPull(Command):
         params = {"target": self.target, "faces": self.faces, "distance": self.distance}
         if self.up_to:
             params["up_to"] = self.up_to
-        name = "Push/pull to face" if self.up_to else "Push/pull"
+        if self.symmetric:
+            params["symmetric"] = True
+        name = "Push/pull to face" if self.up_to else ("Symmetric push/pull" if self.symmetric else "Push/pull")
         feature = create_feature("push_pull", document.new_feature_id(), document.unique_name(name), params)
         document.add_feature(feature)
         return {"feature_id": feature.id}

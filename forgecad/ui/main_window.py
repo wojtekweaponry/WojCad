@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         self.viewport.initFailed.connect(self._on_viewport_failed)
         self.viewport.selectionChanged.connect(self._on_pick)
         self._picked: list = []
+        self._related: tuple | None = None      # (body id, face rule, label) from Select Related Faces
         self.canvas = SketchCanvas()
         self.stack = QStackedWidget()
         self.stack.addWidget(self.viewport)
@@ -230,6 +231,8 @@ class MainWindow(QMainWindow):
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
         self.act_sel_stretch = a("&Stretch Selected Faces...", self.stretch_selection, "Ctrl+T")
+        self.act_sel_related = a("Select Re&lated Faces...", self.select_related, "Ctrl+L")
+        self.act_sel_symmetric = a("S&ymmetric Push/Pull...", self.symmetric_pushpull_selection)
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
         self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
         self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
@@ -244,11 +247,12 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addAction(self.act_related)
         select_menu.addSeparator()
+        select_menu.addAction(self.act_sel_related)
         select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_edit_cut,
                                 self.act_sel_resize_round,
                                 self.act_sel_remove_feature])
         select_menu.addSeparator()
-        select_menu.addActions([self.act_sel_pushpull, self.act_sel_stretch, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
+        select_menu.addActions([self.act_sel_pushpull, self.act_sel_symmetric, self.act_sel_stretch, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
                                 self.act_sel_dxf, self.act_sel_gcode, self.act_sel_flat])
         select_menu.addSeparator()
@@ -470,7 +474,8 @@ class MainWindow(QMainWindow):
                     self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch, self.act_sel_upto,
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
                     self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch,
-                    self.act_sel_resize_round, self.act_sel_edit_cut):
+                    self.act_sel_resize_round, self.act_sel_edit_cut, self.act_sel_related,
+                    self.act_sel_symmetric):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
         has_body = bool(doc.bodies())
@@ -846,10 +851,14 @@ class MainWindow(QMainWindow):
 
     def _on_pick(self, picked: list) -> None:
         self._picked = list(picked)
+        self._related = None
         self._describe_pick()
 
     def _picked_rules(self, want: str):
-        """(body id, combined rule) for the picked faces or edges, or None with a message."""
+        """(body id, combined rule) for the picked faces or edges, or None with a message.
+        After Select Related Faces, faces come from that rule until the next pick."""
+        if want == "face" and self._related is not None:
+            return self._related[0], self._related[1]
         items = []
         for fid, sub in self._picked:
             try:
@@ -963,6 +972,42 @@ class MainWindow(QMainWindow):
         distance = self._value("Push/pull", "Distance (mm, + adds material, - removes):", 5.0)
         if distance:
             self._after_create(self._run(lambda: self.session.execute(CreatePushPull(picked[0], picked[1], distance))))
+
+    def select_related(self) -> None:
+        self._related = None
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        body_id, rule = picked
+        if "any" in rule:
+            self._say("Pick one face to find the faces related to it.")
+            return
+        body = self.session.document.find(body_id)
+        try:
+            found = self.kernel.related_faces(body.result, rule)
+        except ForgeCadError as exc:
+            self._say(str(exc))
+            return
+        if not found:
+            self._say("No related faces: nothing else is coplanar, parallel, equal-radius, coaxial or symmetric to it.")
+            return
+        labels = [f"{r['label']} ({r['count']} more)" for r in found]
+        choice, ok = QInputDialog.getItem(self, "Select related faces", "Add the faces that are:", labels, 0, False)
+        if not ok:
+            return
+        r = found[labels.index(choice)]
+        self._related = (body_id, r["faces"], r["label"])
+        self._say(f"Selected the picked face and {r['count']} {r['label'].lower()} face(s); "
+                  "the next Selection action uses them all (pick again to clear).")
+
+    def symmetric_pushpull_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        distance = self._value("Symmetric push/pull", "Distance (mm, + adds material on both sides):", 5.0)
+        if distance:
+            self._after_create(self._run(lambda: self.session.execute(
+                CreatePushPull(picked[0], picked[1], distance, None, True))))
 
     def pushpull_up_to_selection(self) -> None:
         """The faces picked first move until they reach the face picked last."""

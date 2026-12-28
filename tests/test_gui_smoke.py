@@ -442,3 +442,26 @@ def test_edit_cut_from_one_pick(app, fake_kernel, monkeypatch):
     assert body.name.startswith("Edit cut") and body.signature.volume == pytest.approx(12000 + 2000 - 22 * 12 * 10)
     win.session.document.dirty = False
     win.close()
+
+
+def test_select_related_feeds_the_next_action(app, fake_kernel, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "plane", "normal": "X", "value": 40.0}))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a, **k: (a[3][0], True))
+    win._picked = [(base, Shape("end"))]
+    win.select_related()
+    assert win._picked_rules("face") == (base, {"select": "plane", "normal": "X"})
+    win._on_pick([])
+    assert win._related is None
+    win._picked = [(base, Shape("end"))]
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 5.0)
+    win.symmetric_pushpull_selection()
+    assert win.session.document.features[-1].name.startswith("Symmetric")
+    win.session.document.dirty = False
+    win.close()

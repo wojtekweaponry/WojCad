@@ -450,6 +450,32 @@ class OcctKernel(GeometryKernel):
         TopExp.MapShapes_s(shape.native, ta.TopAbs_FACE if kind == "face" else ta.TopAbs_EDGE, found)
         return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
 
+    def _rules_for(self, topology, ids) -> dict:
+        rules = [self.selector_for(Shape(topology.face(i)))[1] for i in ids]
+        return rules[0] if len(rules) == 1 else {"any": rules}
+
+    def related_faces(self, shape: Shape, face: dict) -> list[dict]:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_relations as rel
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one face (the rule matches {len(chosen)} faces).")
+        topology = ff.Topology(shape.native)
+        picked = topology.face_id(chosen[0][0])
+        out = []
+        for rule in rel.find_related(topology, picked):
+            out.append({"id": rule["id"], "label": rule["label"], "count": len(rule["faces"]),
+                        "faces": self._rules_for(topology, [picked, *rule["faces"]])})
+        return out
+
+    def symmetric_faces(self, shape: Shape, face: dict) -> dict:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_relations as rel
+        chosen = [f for f, _n in self._select_faces(shape, face)]
+        topology = ff.Topology(shape.native)
+        faces = rel.symmetric_faces(topology, chosen, [])
+        return self._rules_for(topology, [topology.face_id(f) for f in faces])
+
     def edit_cut(self, shape: Shape, face: dict, changes: dict) -> Shape:
         from forgecad.kernel import occt_features as ff
         from forgecad.kernel import occt_pliable as pl

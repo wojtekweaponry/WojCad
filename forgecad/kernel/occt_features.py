@@ -68,6 +68,10 @@ class Topology:
         i = self._faces.FindIndex(face)
         return i - 1 if i > 0 else None
 
+    def faces(self):
+        """(face id, face) for every face."""
+        return [(i, self.face(i)) for i in range(self.face_count)]
+
     def edge(self, edge_id: int):
         return TopoDS.Edge_s(self._edges.FindKey(edge_id + 1))
 

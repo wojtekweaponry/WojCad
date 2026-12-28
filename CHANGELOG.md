@@ -10,6 +10,16 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Select Related Faces (Selection menu, Ctrl+L): from one picked face, add the
+  coplanar, parallel, equal-radius, coaxial or symmetric faces; the next
+  Selection action (push/pull, remove, resize...) works on all of them until
+  the next pick. Kernel `related_faces`. Ported from Pliable.
+- Symmetric push/pull (Selection > Symmetric Push/Pull; `symmetric` option of
+  `create_push_pull` and the push/pull feature): the picked face and its
+  mirror twin across the nearest origin plane move together. Ported from
+  Pliable. Real-kernel tests: equal-radius holes pushed together (exact
+  volume), related faces of a box end, a symmetric push/pull, and a refusal
+  where no twin exists; GUI test.
 - Edit pockets and slots (Selection > Edit Pocket / Slot, Ctrl+K; command
   `edit_cut`), also on imported parts: pick one wall or the floor of a
   straight-walled cut (square, slot, any profile) and move it, grow or shrink

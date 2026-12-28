@@ -15,7 +15,7 @@ from forgecad.commands.modeling import (AddCircle, AddRectangle, CreateExtrude, 
 from forgecad.core.errors import CommandError, KernelError
 from forgecad.document.session import Session
 from forgecad.features.base import FeatureStatus
-from forgecad.kernel.types import STANDARD_PLANES, CircleLoop, PolyLoop, Region, compare_signatures
+from forgecad.kernel.types import STANDARD_PLANES, CircleLoop, PolyLoop, Region, Shape, compare_signatures
 
 pytest.importorskip("OCP", reason="OCCT bindings (cadquery-ocp) are not installed")
 
@@ -1141,3 +1141,39 @@ def test_edit_slot_and_refusals_on_occt(occt_kernel):
     _, plate = make_plate(s2)
     with pytest.raises(KernelError, match="Edit Hole"):
         occt_kernel.edit_cut(s2.document.find(plate).result, {"select": "cylinder"}, {"grow": 1})
+
+
+# --- related faces and symmetric push/pull (ported from Pliable) -------------------
+def test_related_faces_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s)                                   # two marks -> two M6 holes
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, size="M6")["feature_id"]
+    body = s.document.find(hid).result
+    wall = occt_kernel.selector_for(Shape(occt_kernel._select_faces(body, {"select": "cylinder"})[0][0]))[1]
+    found = {r["id"]: r for r in occt_kernel.related_faces(body, wall)}
+    assert found["equal_radius"]["count"] == 1
+    pid = _run(s, command="create_push_pull", target=hid, faces=found["equal_radius"]["faces"], distance=1.0)["feature_id"]
+    f = s.document.find(pid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.signature.volume == pytest.approx(12000 - 2 * math.pi * 2.3 ** 2 * 10, rel=1e-6)
+    side = {"select": "plane", "normal": "X", "value": 0.0}
+    found = {r["id"]: r for r in occt_kernel.related_faces(body, side)}
+    assert "parallel" not in found and found["symmetric"]["count"] == 1      # the far end faces the other way
+
+
+def test_symmetric_push_pull_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=-20, y1=-15, x2=20, y2=15)
+    e = _run(s, command="create_extrude", sketch_id=sid, distance=10)["feature_id"]
+    pid = _run(s, command="create_push_pull", target=e, faces={"select": "plane", "normal": "X", "value": 20.0},
+               distance=5.0, symmetric=True)["feature_id"]
+    f = s.document.find(pid)
+    assert f.status is FeatureStatus.OK, f.message
+    assert f.name.startswith("Symmetric") and f.signature.bbox == pytest.approx((-25, -15, 0, 25, 15, 10), abs=1e-6)
+    off = _run(s, command="create_extrude", sketch_id=sid, distance=10)["feature_id"]
+    _run(s, command="create_move_body", target=off, dx=100.0)
+    moved = s.document.bodies()[-1].id
+    bad = _run(s, command="create_push_pull", target=moved, faces={"select": "plane", "normal": "X", "value": 120.0},
+               distance=5.0, symmetric=True)["feature_id"]
+    assert s.document.find(bad).status is FeatureStatus.FAILED      # no twin across any origin plane
