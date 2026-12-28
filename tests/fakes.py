@@ -134,12 +134,11 @@ class FakeKernel(GeometryKernel):
         smallest = min([target, *tools], key=lambda t: t.native["volume"]).native
         return Shape(dict(smallest))
 
-    def fillet(self, shape, edges, radius, chamfer=False):
+    def fillet(self, shape, edges, radius, chamfer=False, size2=0.0, mode=""):
         """Stand-in: removes a nominal volume per selected 'edge'; real numbers come from OCCT tests."""
-        from forgecad.kernel.interface import check_edge_selector
+        from forgecad.kernel.interface import check_edge_selector, check_round_mode
         check_edge_selector(edges)
-        if radius <= 0:
-            raise KernelError("The size must be greater than zero.")
+        check_round_mode(chamfer, mode, radius, size2)
         n = dict(shape.native)
         x0, y0, z0, x1, y1, z1 = n["bbox"]
         if 2 * radius >= min(x1 - x0, y1 - y0, z1 - z0):
@@ -408,7 +407,12 @@ class FakeKernel(GeometryKernel):
             moved = [(x + params["dx"], y + params["dy"], z + params["dz"]) for x, y, z in corners]
         elif kind == "mirror":
             i = {"YZ": 0, "XZ": 1, "XY": 2}[params["plane"]]
-            moved = [tuple(-v if j == i else v for j, v in enumerate(c)) for c in corners]
+            off = params.get("offset", 0.0)
+            moved = [tuple(2 * off - v if j == i else v for j, v in enumerate(c)) for c in corners]
+        elif kind == "scale":
+            f = params["factor"]
+            moved = [tuple(v * f for v in c) for c in corners]
+            n["volume"] *= f ** 3
         elif kind == "rotate":
             a = math.radians(params["angle"])
             i, j = {"X": (1, 2), "Y": (2, 0), "Z": (0, 1)}[params["axis"]]
@@ -451,6 +455,21 @@ class FakeKernel(GeometryKernel):
         return ShapeDiagnosis(valid=not n.get("invalid"), solids=n["solids"], shells=n.get("shells", 0),
                               open_shells=n.get("open_shells", 0), free_faces=n.get("free_faces", 0),
                               faces=n["faces"], max_tolerance=n.get("tolerance", 1e-7))
+
+    def plane_cut(self, shape, plane, offset, keep):
+        n = dict(shape.native)
+        i = {"YZ": 0, "XZ": 1, "XY": 2}[plane]
+        lo, hi = n["bbox"][i], n["bbox"][i + 3]
+        if not lo < offset < hi:
+            raise KernelError("The plane does not cut the body.")
+        box = list(n["bbox"])
+        if keep == "above":
+            box[i] = offset
+        else:
+            box[i + 3] = offset
+        n["volume"] *= (box[i + 3] - box[i]) / (hi - lo)
+        n["bbox"] = box
+        return Shape(n)
 
     def merge_faces(self, shape):
         """Shapes marked with "split_faces" lose that many faces."""

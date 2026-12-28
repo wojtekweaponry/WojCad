@@ -198,6 +198,29 @@ def _direction(shape):
     return None
 
 
+def _midplane_rows(a, b) -> list:
+    """Two parallel flat faces: the plane halfway between them (a ForgeCAD addition), as a
+    point on it and its normal, plus the offset along X, Y or Z when the normal is an axis."""
+    if a.ShapeType() != TopAbs_FACE or b.ShapeType() != TopAbs_FACE:
+        return []
+    na, nb = _planar_normal(TopoDS.Face_s(a)), _planar_normal(TopoDS.Face_s(b))
+    if na is None or nb is None or not na.IsParallel(nb, 1e-9):
+        return []
+    pa = BRepAdaptor_Surface(TopoDS.Face_s(a)).Plane().Location()
+    pb = BRepAdaptor_Surface(TopoDS.Face_s(b)).Plane().Location()
+    n = gp_Vec(na)
+    gap = gp_Vec(pa, pb).Dot(n)
+    if abs(gap) < 1e-9:
+        return []
+    mid = gp_Vec(pa.XYZ()) + n * (gap / 2.0)
+    rows = [_row("Mid-plane point", (mid.X(), mid.Y(), mid.Z()), "mm"),
+            _row("Mid-plane normal", (na.X(), na.Y(), na.Z()), "")]
+    for name, axis in (("X", (1, 0, 0)), ("Y", (0, 1, 0)), ("Z", (0, 0, 1))):
+        if abs(abs(na.X() * axis[0] + na.Y() * axis[1] + na.Z() * axis[2]) - 1.0) < 1e-9:
+            rows.append(_row(f"Mid-plane at {name}", mid.X() * axis[0] + mid.Y() * axis[1] + mid.Z() * axis[2], "mm"))
+    return rows
+
+
 def pair_rows(a, b) -> list:
     """Centre distance for two holes or bosses, centre-to-face for a hole and a flat face,
     otherwise the closest distance; the angle when both define a direction."""
@@ -215,6 +238,7 @@ def pair_rows(a, b) -> list:
     extrema = BRepExtrema_DistShapeShape(a, b)
     if extrema.IsDone():
         rows.append(_row("Distance", extrema.Value(), "mm"))
+    rows += _midplane_rows(a, b)
     da, db = _direction(a), _direction(b)
     if da is not None and db is not None:
         angle = math.degrees(da.Angle(db))

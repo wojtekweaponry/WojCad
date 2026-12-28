@@ -10,6 +10,22 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Tool pack:
+  - Chamfer by two distances or by distance and angle; variable-radius fillet
+    (start radius to end radius along each edge). Fillet / Chamfer dialogs
+    have a Type list; old documents and scripts are unchanged.
+  - Model > Scale Body (uniform, about the origin; 25.4 turns inches into mm).
+  - Model > Cut With Plane: XY / XZ / YZ at an offset, keep either side.
+    Refuses a plane that misses the body; the two sides must add up to the
+    original volume.
+  - Linear patterns can be grids (a second direction and row count).
+  - Mirror about an offset plane, and mirror without keeping the original.
+  - Measure two parallel flat faces to get the mid-plane between them.
+  - The property panel edits choice parameters (axis, plane, side) as lists;
+    they used to show as checkboxes.
+  Real-kernel tests with exact volumes (chamfers exact; variable fillet
+  between the R-start and R-end volumes).
+  Not done yet: pattern along a path.
 - Clean up split faces: STEP / IGES imports now join faces that lie on one
   surface but were split by the exporting system (cylinders, cones, spheres,
   tori and planes, compared by the surfaces themselves, not just how the file

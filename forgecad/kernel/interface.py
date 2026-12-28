@@ -30,6 +30,26 @@ EDGE_SELECTORS = """Edge selectors (plain data, also used by commands):
 Selectors can be narrowed with "within": [xmin, ymin, zmin, xmax, ymax, zmax]."""
 
 
+ROUND_MODES = {False: ("", "variable"), True: ("", "two_distances", "distance_angle")}
+
+
+def check_round_mode(chamfer: bool, mode: str, size: float, size2: float) -> None:
+    """Fillet modes: "" (constant radius `size`), "variable" (radius `size` at the edge's
+    start to `size2` at its end). Chamfer modes: "" (equal distances), "two_distances"
+    (`size` on the first face, `size2` on the other), "distance_angle" (`size` and an
+    angle of `size2` degrees)."""
+    what = "chamfer" if chamfer else "fillet"
+    if mode not in ROUND_MODES[bool(chamfer)]:
+        raise KernelError(f"Unknown {what} mode '{mode}'.")
+    if not size > 0:
+        raise KernelError("The size must be greater than zero.")
+    if mode == "distance_angle":
+        if not 0 < size2 < 90:
+            raise KernelError("The chamfer angle must be between 0 and 90 degrees.")
+    elif mode and not size2 > 0:
+        raise KernelError("The second size must be greater than zero.")
+
+
 def check_edge_selector(edges: dict) -> None:
     if isinstance(edges, dict) and isinstance(edges.get("any"), list) and edges["any"]:
         for sub in edges["any"]:
@@ -202,9 +222,11 @@ class GeometryKernel(ABC):
         """operation: "union" | "subtract" | "intersect". Must verify the result."""
 
     @abstractmethod
-    def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False) -> tuple[Shape, int]:
+    def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False,
+               size2: float = 0.0, mode: str = "") -> tuple[Shape, int]:
         """Round (or chamfer, with `radius` as the chamfer distance) the edges chosen
-        by `edges` (see EDGE_SELECTORS). Returns the shape and the number of edges."""
+        by `edges` (see EDGE_SELECTORS); `mode` and `size2` as in check_round_mode.
+        Returns the shape and the number of edges."""
 
     @abstractmethod
     def push_pull(self, shape: Shape, faces: dict, distance: float) -> tuple[Shape, int]:
@@ -365,7 +387,12 @@ class GeometryKernel(ABC):
     @abstractmethod
     def transform(self, shape: Shape, kind: str, params: dict) -> Shape:
         """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
-        "mirror" {plane: XY/XZ/YZ}, all about the origin."""
+        "mirror" {plane: XY/XZ/YZ, offset along its normal (default 0)} |
+        "scale" {factor}, all about the origin."""
+
+    @abstractmethod
+    def plane_cut(self, shape: Shape, plane: str, offset: float, keep: str) -> Shape:
+        """Cut with plane XY/XZ/YZ moved `offset` along its normal; keep "above" or "below"."""
 
     @abstractmethod
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],

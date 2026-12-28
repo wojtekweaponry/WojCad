@@ -330,6 +330,8 @@ class FilletFeature(Feature):
         self.size = 1.0
         self.chamfer = False
         self.edges: dict = {"select": "all"}
+        self.size2 = 0.0
+        self.mode = ""
         self.edge_count = 0
 
     @property
@@ -343,11 +345,18 @@ class FilletFeature(Feature):
         return [self.target]
 
     def param_specs(self) -> list[ParamSpec]:
-        return [ParamSpec("size", "Radius / distance (mm)", "length", 1e-6)]
+        specs = [ParamSpec("size", "Radius / distance (mm)", "length", 1e-6)]
+        if self.mode == "variable":
+            specs.append(ParamSpec("size2", "End radius (mm)", "length", 1e-6))
+        elif self.mode == "two_distances":
+            specs.append(ParamSpec("size2", "Second distance (mm)", "length", 1e-6))
+        elif self.mode == "distance_angle":
+            specs.append(ParamSpec("size2", "Angle (degrees)", "angle", 1e-6, 89.999))
+        return specs
 
     def set_params(self, params: dict[str, Any]) -> None:
         from forgecad.core.errors import KernelError
-        from forgecad.kernel.interface import check_edge_selector
+        from forgecad.kernel.interface import check_edge_selector, check_round_mode
         merged = {**self.params_to_dict(), **params}
         target = merged.get("target")
         if not isinstance(target, str) or not target:
@@ -357,18 +366,29 @@ class FilletFeature(Feature):
             raise FeatureError("The fillet radius or chamfer distance must be greater than zero.")
         chamfer = require_bool(merged, "chamfer")
         edges = merged.get("edges")
+        mode = merged.get("mode") or ""
+        size2 = require_number({"size2": merged.get("size2", 0.0)}, "size2")
         try:
             check_edge_selector(edges)
+            check_round_mode(chamfer, mode, size, size2)
         except KernelError as exc:
             raise FeatureError(str(exc)) from None
         self.target, self.size, self.chamfer, self.edges = target, size, chamfer, dict(edges)
+        self.mode, self.size2 = mode, (size2 if mode else 0.0)
 
     def params_to_dict(self) -> dict[str, Any]:
-        return {"target": self.target, "size": self.size, "chamfer": self.chamfer, "edges": dict(self.edges)}
+        out = {"target": self.target, "size": self.size, "chamfer": self.chamfer, "edges": dict(self.edges)}
+        if self.mode:
+            out.update(mode=self.mode, size2=self.size2)
+        return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
-        shape, self.edge_count = ctx.kernel.fillet(_body(ctx, self.target).result, self.edges,
-                                                   self.size, self.chamfer)
+        if self.mode:
+            shape, self.edge_count = ctx.kernel.fillet(_body(ctx, self.target).result, self.edges,
+                                                       self.size, self.chamfer, self.size2, self.mode)
+        else:
+            shape, self.edge_count = ctx.kernel.fillet(_body(ctx, self.target).result, self.edges,
+                                                       self.size, self.chamfer)
         return shape
 
 
@@ -376,9 +396,11 @@ class FilletFeature(Feature):
 class PatternFeature(Feature):
     """Linear pattern, circular pattern or mirror of a body, merged with the original.
 
-    kind "linear":   dx, dy, dz spacing between copies, count (total, including the original)
+    kind "linear":   dx, dy, dz spacing between copies, count (total, including the original);
+                     optional second direction dx2, dy2, dz2 and count2 for a grid
     kind "circular": axis X/Y/Z through the origin, count, angle (total sweep, 360 = full circle)
-    kind "mirror":   plane XY/XZ/YZ through the origin
+    kind "mirror":   plane XY/XZ/YZ, optional offset along its normal (mm), and keep
+                     (true: original plus mirror image, false: the mirror image only)
     """
 
     type_name = "pattern"
@@ -414,14 +436,28 @@ class PatternFeature(Feature):
                 o[k] = require_number(o, k)
             if abs(o["dx"]) + abs(o["dy"]) + abs(o["dz"]) < 1e-9:
                 raise FeatureError("The pattern spacing cannot be zero.")
+            count2 = o.get("count2", 1)
+            if isinstance(count2, bool) or not isinstance(count2, int) or not 1 <= count2 <= 1000 \
+                    or o["count"] * count2 > 10000:
+                raise FeatureError("The second direction needs a count between 1 and 1000 (at most 10000 copies).")
+            if count2 > 1:
+                for k in ("dx2", "dy2", "dz2"):
+                    o[k] = require_number({k: 0.0, **o}, k)
+                if abs(o["dx2"]) + abs(o["dy2"]) + abs(o["dz2"]) < 1e-9:
+                    raise FeatureError("The second spacing cannot be zero.")
         elif kind == "circular":
             if o.get("axis") not in ("X", "Y", "Z"):
                 raise FeatureError("A circular pattern needs an axis: X, Y or Z.")
             o["angle"] = require_number({**{"angle": 360.0}, **o}, "angle")
             if not 0 < abs(o["angle"]) <= 360:
                 raise FeatureError("The circular pattern angle must be more than 0 and at most 360.")
-        elif o.get("plane") not in ("XY", "XZ", "YZ"):
-            raise FeatureError("A mirror needs a plane: XY, XZ or YZ.")
+        else:
+            if o.get("plane") not in ("XY", "XZ", "YZ"):
+                raise FeatureError("A mirror needs a plane: XY, XZ or YZ.")
+            if "offset" in o:
+                o["offset"] = require_number(o, "offset")
+            if "keep" in o:
+                o["keep"] = require_bool(o, "keep", True)
         self.target, self.kind, self.options = target, kind, o
 
     def params_to_dict(self) -> dict[str, Any]:
@@ -431,10 +467,19 @@ class PatternFeature(Feature):
         base = _body(ctx, self.target).result
         k, o = ctx.kernel, self.options
         if self.kind == "mirror":
-            copies = [k.transform(base, "mirror", {"plane": o["plane"]})]
+            image = k.transform(base, "mirror", {"plane": o["plane"], "offset": o.get("offset", 0.0)})
+            if not o.get("keep", True):
+                return image
+            copies = [image]
         elif self.kind == "linear":
-            copies = [k.transform(base, "translate", {"dx": o["dx"] * i, "dy": o["dy"] * i, "dz": o["dz"] * i})
-                      for i in range(1, o["count"])]
+            copies = []
+            for j in range(o.get("count2", 1)):
+                for i in range(o["count"]):
+                    if i == 0 and j == 0:
+                        continue
+                    copies.append(k.transform(base, "translate", {
+                        "dx": o["dx"] * i + o.get("dx2", 0.0) * j, "dy": o["dy"] * i + o.get("dy2", 0.0) * j,
+                        "dz": o["dz"] * i + o.get("dz2", 0.0) * j}))
         else:
             n, angle = o["count"], o["angle"]
             step = angle / n if abs(abs(angle) - 360.0) < 1e-9 else angle / (n - 1)
@@ -497,6 +542,91 @@ class MoveBodyFeature(Feature):
         if abs(self.dx) + abs(self.dy) + abs(self.dz) > 1e-12:
             shape = k.transform(shape, "translate", {"dx": self.dx, "dy": self.dy, "dz": self.dz})
         return shape
+
+
+@register_feature
+class ScaleBodyFeature(Feature):
+    """Scale a body uniformly about the origin (factor > 0; 25.4 turns inches into mm)."""
+
+    type_name = "scale_body"
+    display_type = "Scale body"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.factor = 1.0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("factor", "Scale factor", "length", 1e-6, 1e6)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        target = merged.get("target")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("Choose the body to scale.")
+        factor = require_number(merged, "factor")
+        if not 1e-6 < factor < 1e6 or abs(factor - 1.0) < 1e-12:
+            raise FeatureError("The scale factor must be greater than zero and not 1.")
+        self.target, self.factor = target, factor
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "factor": self.factor}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        return ctx.kernel.transform(_body(ctx, self.target).result, "scale", {"factor": self.factor})
+
+
+@register_feature
+class PlaneCutFeature(Feature):
+    """Cut a body with a plane (XY, XZ or YZ moved `offset` mm along its normal) and keep
+    one side: "above" (+ side of the normal) or "below"."""
+
+    type_name = "plane_cut"
+    display_type = "Cut with plane"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.plane = "XY"
+        self.offset = 0.0
+        self.keep = "below"
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("plane", "Plane", "choice", options=(("XY", "XY"), ("XZ", "XZ"), ("YZ", "YZ"))),
+                ParamSpec("offset", "Offset along the normal (mm)", "length"),
+                ParamSpec("keep", "Keep", "choice", options=(("below", "Below (- side)"), ("above", "Above (+ side)")))]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        target = merged.get("target")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("Choose the body to cut.")
+        if merged.get("plane") not in ("XY", "XZ", "YZ"):
+            raise FeatureError("The cutting plane must be XY, XZ or YZ.")
+        if merged.get("keep") not in ("above", "below"):
+            raise FeatureError("Keep the part above or below the plane.")
+        self.target, self.plane, self.keep = target, merged["plane"], merged["keep"]
+        self.offset = require_number(merged, "offset")
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "plane": self.plane, "offset": self.offset, "keep": self.keep}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        return ctx.kernel.plane_cut(_body(ctx, self.target).result, self.plane, self.offset, self.keep)
 
 
 @register_feature

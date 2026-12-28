@@ -297,14 +297,16 @@ class MainWindow(QMainWindow):
         self.act_mirror = a("&Mirror...", lambda: self.pattern("mirror"))
         self.act_move_body = a("M&ove / Rotate Body...", self.move_body)
         self.act_merge_faces = a("Clean &Up Faces...", self.merge_faces)
+        self.act_scale_body = a("Sc&ale Body...", self.scale_body)
+        self.act_plane_cut = a("Cut With &Plane...", self.plane_cut)
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
-        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces]
+        self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut, self.act_helical])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_move_body,
-                               self.act_merge_faces])
+                               self.act_scale_body, self.act_plane_cut, self.act_merge_faces])
         model_menu.addSeparator()
         model_menu.addAction(self.act_boolean)
         model_menu.addSeparator()
@@ -1266,7 +1268,8 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         target, size, edges = dialog.result()
-        result = self._run(lambda: self.session.execute(CreateFillet(target, size, chamfer, edges)))
+        mode, size2 = dialog.round_mode()
+        result = self._run(lambda: self.session.execute(CreateFillet(target, size, chamfer, edges, size2, mode)))
         self._after_create(result)
         if result:
             feature = self.session.document.find(result["feature_id"])
@@ -1307,6 +1310,41 @@ class MainWindow(QMainWindow):
             return
         from forgecad.commands.modeling import CreateMoveBody
         self._after_create(self._run(lambda: self.session.execute(CreateMoveBody(target, *values, axis, angle))))
+
+    def _pick_body(self, title: str) -> str | None:
+        bodies = self.session.document.bodies()
+        if not bodies:
+            return None
+        names = [f.name for f in bodies]
+        choice, ok = QInputDialog.getItem(self, title, "Body:", names, len(names) - 1, False)
+        return bodies[names.index(choice)].id if ok else None
+
+    def scale_body(self) -> None:
+        target = self._pick_body("Scale body")
+        if target is None:
+            return
+        factor = self._value("Scale body", "Scale factor about the origin (25.4 = inches to mm):", 2.0, 0.000001)
+        if factor:
+            from forgecad.commands.modeling import CreateScaleBody
+            self._after_create(self._run(lambda: self.session.execute(CreateScaleBody(target, factor))))
+
+    def plane_cut(self) -> None:
+        target = self._pick_body("Cut with plane")
+        if target is None:
+            return
+        plane, ok = QInputDialog.getItem(self, "Cut with plane", "Plane:", ["XY", "XZ", "YZ"], 0, False)
+        if not ok:
+            return
+        offset = self._value("Cut with plane", f"Offset of the {plane} plane along its normal (mm):", 0.0, -1e6)
+        if offset is None:
+            return
+        keep, ok = QInputDialog.getItem(self, "Cut with plane", "Keep:",
+                                        ["below (- side)", "above (+ side)"], 0, False)
+        if not ok:
+            return
+        from forgecad.commands.modeling import CreatePlaneCut
+        self._after_create(self._run(lambda: self.session.execute(
+            CreatePlaneCut(target, plane, offset, keep.split()[0]))))
 
     def merge_faces(self) -> None:
         bodies = self.session.document.bodies()

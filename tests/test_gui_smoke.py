@@ -537,3 +537,24 @@ def test_clean_up_faces_action(app, fake_kernel, monkeypatch):
         s.execute(CreateMergeFaces(clean.id))
     s.document.dirty = False
     win.close()
+
+
+def test_choice_parameters_edit_as_lists(app, fake_kernel):
+    from PySide6.QtWidgets import QComboBox
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    b = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})["feature_id"]
+    cut = s.execute_dict({"command": "create_plane_cut", "target": b, "plane": "XY", "offset": 4.0, "keep": "below"})
+    feature = s.document.find(cut["feature_id"])
+    win.props.show_feature(feature)
+    keep = win.props._editors["keep"]
+    assert isinstance(keep, QComboBox) and keep.currentData() == "below"
+    edited = []
+    win.props.paramsEdited.connect(lambda fid, changed: edited.append(changed))
+    keep.setCurrentIndex(keep.findData("above"))
+    win.props._on_apply()
+    assert edited == [{"keep": "above"}]
+    s.document.dirty = False
+    win.close()

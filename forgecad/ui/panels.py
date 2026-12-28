@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from forgecad.features.base import Feature, FeatureStatus
@@ -122,6 +122,11 @@ class PropertyEditor(QWidget):
                                 spec.maximum if spec.maximum is not None else 1e6)
                 editor.setValue(float(values[spec.name]))
                 editor.setKeyboardTracking(False)
+            elif spec.kind == "choice":
+                editor = QComboBox()
+                for value, label in spec.options:
+                    editor.addItem(label, value)
+                editor.setCurrentIndex(max(0, editor.findData(values[spec.name])))
             else:
                 editor = QCheckBox()
                 editor.setChecked(bool(values[spec.name]))
@@ -161,6 +166,9 @@ class PropertyEditor(QWidget):
                 value = editor.value()
                 if abs(value - float(self._original[name])) > 0.5 * 10 ** -editor.decimals():
                     changed[name] = value
+            elif isinstance(editor, QComboBox):
+                if editor.currentData() != self._original[name]:
+                    changed[name] = editor.currentData()
             elif editor.isChecked() != self._original[name]:
                 changed[name] = editor.isChecked()
         if changed and self._feature_id:

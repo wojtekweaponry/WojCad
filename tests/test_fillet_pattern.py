@@ -81,3 +81,41 @@ def test_bad_patterns_rejected(fake_kernel, kind, options):
     base = box(s)
     with pytest.raises(CommandError):
         run(s, command="create_pattern", target=base, kind=kind, options=options)
+
+
+def test_round_modes_and_tool_pack_plumbing(fake_kernel):
+    from forgecad.kernel.interface import check_round_mode
+    check_round_mode(False, "variable", 1.0, 2.0)
+    check_round_mode(True, "distance_angle", 1.0, 45.0)
+    for bad in ((False, "two_distances", 1.0, 2.0), (True, "variable", 1.0, 2.0), (True, "distance_angle", 1.0, 90.0),
+                (True, "two_distances", 1.0, 0.0), (False, "", 0.0, 0.0), (True, "wavy", 1.0, 1.0)):
+        with pytest.raises(KernelError):
+            check_round_mode(*bad)
+    s = Session(fake_kernel)
+    b = box(s)
+    fid = run(s, command="create_fillet", target=b, size=2.0, chamfer=True, mode="two_distances", size2=1.0)["feature_id"]
+    feature = s.document.find(fid)
+    assert feature.status == FeatureStatus.OK and feature.params_to_dict()["mode"] == "two_distances"
+    assert [p.name for p in feature.param_specs()] == ["size", "size2"]
+    s.undo()
+    plain = s.document.find(run(s, command="create_fillet", target=b, size=2.0)["feature_id"])
+    assert "mode" not in plain.params_to_dict()        # old documents and scripts are unchanged
+    s.undo()
+    with pytest.raises(CommandError):
+        run(s, command="create_fillet", target=b, size=2.0, mode="variable", size2=-1.0)
+    scaled = s.document.find(run(s, command="create_scale_body", target=b, factor=0.5)["feature_id"])
+    assert scaled.result.native["volume"] == pytest.approx(1500.0) and scaled.result.native["bbox"][3] == 20
+    s.undo()
+    with pytest.raises(CommandError):
+        run(s, command="create_scale_body", target=b, factor=1.0)
+    cut = s.document.find(run(s, command="create_plane_cut", target=b, plane="YZ", offset=10.0, keep="below")["feature_id"])
+    assert cut.result.native["volume"] == pytest.approx(3000.0)
+    s.undo()
+    with pytest.raises(CommandError):
+        run(s, command="create_plane_cut", target=b, plane="AB", offset=1.0, keep="below")
+    with pytest.raises(CommandError):
+        run(s, command="create_pattern", target=b, kind="linear", options={"dx": 50, "dy": 0, "dz": 0, "count": 2,
+                                                                           "count2": 3, "dx2": 0, "dy2": 0, "dz2": 0})
+    image = s.document.find(run(s, command="create_pattern", target=b, kind="mirror",
+                                options={"plane": "YZ", "offset": 50.0, "keep": False})["feature_id"])
+    assert image.result.native["bbox"][0] == 60 and image.result.native["bbox"][3] == 100

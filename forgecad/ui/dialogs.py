@@ -194,6 +194,14 @@ class FilletDialog(_FormDialog):
         self.axis.addItems(["Z", "X", "Y"])
         self._form.addRow("Axis", self.axis)
         self.value = self._spin("Coordinate", 0.0)
+        self.mode = QComboBox()
+        modes = ((("", "Equal distances"), ("two_distances", "Two distances"), ("distance_angle", "Distance and angle"))
+                 if chamfer else (("", "Constant radius"), ("variable", "Variable: start to end radius")))
+        for value, label in modes:
+            self.mode.addItem(label, value)
+        self._form.addRow("Type", self.mode)
+        self.size2 = self._spin("Second size / end radius / angle", 2.0 if not chamfer else 45.0, 0.0001)
+        self.mode.currentIndexChanged.connect(self._sync)
         self.rule.currentIndexChanged.connect(self._sync)
         self._sync()
         self._finish()
@@ -202,6 +210,13 @@ class FilletDialog(_FormDialog):
         rule = self.rule.currentData()
         self.axis.setEnabled(rule in ("parallel", "at"))
         self.value.setEnabled(rule == "at")
+        self.size2.setEnabled(bool(self.mode.currentData()))
+        self.size2.setSuffix(" \u00b0" if self.mode.currentData() == "distance_angle" else " mm")
+
+    def round_mode(self) -> tuple[str, float]:
+        """("", 0) or (mode, second size) for CreateFillet."""
+        mode = self.mode.currentData()
+        return (mode, self.size2.value()) if mode else ("", 0.0)
 
     def result(self) -> tuple[str, float, dict]:
         rule = self.rule.currentData()
@@ -229,6 +244,12 @@ class PatternDialog(_FormDialog):
             self._form.addRow("Count (incl. original)", self.count)
         if kind == "linear":
             self.dx, self.dy, self.dz = self._spin("Spacing X", 20.0), self._spin("Spacing Y", 0.0), self._spin("Spacing Z", 0.0)
+            self.count2 = QSpinBox()
+            self.count2.setRange(1, 1000)
+            self.count2.setValue(1)
+            self._form.addRow("Rows (second direction)", self.count2)
+            self.dx2, self.dy2, self.dz2 = (self._spin("Row spacing X", 0.0), self._spin("Row spacing Y", 20.0),
+                                            self._spin("Row spacing Z", 0.0))
         elif kind == "circular":
             self.axis = QComboBox()
             self.axis.addItems(["Z", "X", "Y"])
@@ -242,15 +263,22 @@ class PatternDialog(_FormDialog):
             self.plane = QComboBox()
             self.plane.addItems(["YZ", "XZ", "XY"])
             self._form.addRow("Mirror plane", self.plane)
+            self.offset = self._spin("Plane offset", 0.0)
+            self.keep = QCheckBox()
+            self.keep.setChecked(True)
+            self._form.addRow("Keep the original", self.keep)
         self._finish()
 
     def result(self) -> tuple[str, dict]:
         if self.kind == "linear":
             options = {"dx": self.dx.value(), "dy": self.dy.value(), "dz": self.dz.value(), "count": self.count.value()}
+            if self.count2.value() > 1:
+                options.update(count2=self.count2.value(), dx2=self.dx2.value(), dy2=self.dy2.value(),
+                               dz2=self.dz2.value())
         elif self.kind == "circular":
             options = {"axis": self.axis.currentText(), "count": self.count.value(), "angle": self.angle.value()}
         else:
-            options = {"plane": self.plane.currentText()}
+            options = {"plane": self.plane.currentText(), "offset": self.offset.value(), "keep": self.keep.isChecked()}
         return self.target.currentData(), options
 
 

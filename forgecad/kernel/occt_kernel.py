@@ -45,7 +45,7 @@ from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
-from OCP.TopTools import TopTools_IndexedMapOfShape, TopTools_ListOfShape
+from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_IndexedMapOfShape, TopTools_ListOfShape
 from OCP.BRepOffsetAPI import (BRepOffsetAPI_DraftAngle, BRepOffsetAPI_MakePipe, BRepOffsetAPI_MakeThickSolid,
                                BRepOffsetAPI_ThruSections)
 from OCP.STEPCAFControl import STEPCAFControl_Writer
@@ -56,7 +56,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from forgecad.core.errors import KernelError
-from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_hole_changes, check_face_selector, face_matches, check_revolve_input, edge_matches,
+from forgecad.kernel.interface import (GeometryKernel, check_edge_selector, check_hole_changes, check_round_mode, check_face_selector, face_matches, check_revolve_input, edge_matches,
                                        revolve_volume)
 from forgecad.kernel.types import (CircleLoop, PathLoop, Plane, PolyLoop, Pt2, Region, Seg, Shape,
                                    ShapeDiagnosis, ShapeSignature)
@@ -248,10 +248,10 @@ class OcctKernel(GeometryKernel):
             raise KernelError("OCCT could not check the Boolean result.")
         return self._volume(op.Shape())
 
-    def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False) -> tuple[Shape, int]:
+    def fillet(self, shape: Shape, edges: dict, radius: float, chamfer: bool = False,
+               size2: float = 0.0, mode: str = "") -> tuple[Shape, int]:
         check_edge_selector(edges)
-        if not radius > 0:
-            raise KernelError("The size must be greater than zero.")
+        check_round_mode(chamfer, mode, radius, size2)
         what = "chamfer" if chamfer else "fillet"
         found = TopTools_IndexedMapOfShape()
         TopExp.MapShapes_s(shape.native, ta.TopAbs_EDGE, found)
@@ -275,8 +275,20 @@ class OcctKernel(GeometryKernel):
         if not chosen:
             raise KernelError(f"No edges match the {what} edge selection.")
         maker = BRepFilletAPI_MakeChamfer(shape.native) if chamfer else BRepFilletAPI_MakeFillet(shape.native)
+        faces_of = TopTools_IndexedDataMapOfShapeListOfShape()
+        TopExp.MapShapesAndAncestors_s(shape.native, ta.TopAbs_EDGE, ta.TopAbs_FACE, faces_of)
         for edge in chosen:
-            maker.Add(float(radius), edge)
+            if mode == "variable":
+                maker.Add(float(radius), float(size2), edge)
+            elif mode in ("two_distances", "distance_angle"):
+                # the first distance is measured on the edge's first face (as OCCT lists them)
+                face = TopoDS.Face_s(faces_of.FindFromKey(edge).First())
+                if mode == "two_distances":
+                    maker.Add(float(radius), float(size2), edge, face)
+                else:
+                    maker.AddDA(float(radius), math.radians(float(size2)), edge, face)
+            else:
+                maker.Add(float(radius), edge)
         try:
             maker.Build()
         except Exception as exc:   # OCCT raises Standard_Failure for impossible fillets
@@ -1036,7 +1048,13 @@ class OcctKernel(GeometryKernel):
             trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), axes[params["axis"]]), math.radians(float(params["angle"])))
         elif kind == "mirror":
             normal = {"XY": axes["Z"], "XZ": axes["Y"], "YZ": axes["X"]}[params["plane"]]
-            trsf.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), normal))
+            off = float(params.get("offset", 0.0))
+            trsf.SetMirror(gp_Ax2(gp_Pnt(normal.X() * off, normal.Y() * off, normal.Z() * off), normal))
+        elif kind == "scale":
+            factor = float(params["factor"])
+            if not 1e-6 < factor < 1e6:
+                raise KernelError("The scale factor must be greater than zero.")
+            trsf.SetScale(gp_Pnt(0, 0, 0), factor)
         else:
             raise KernelError(f"Unknown transform '{kind}'.")
         maker = BRepBuilderAPI_Transform(shape.native, trsf, True)
@@ -1045,8 +1063,42 @@ class OcctKernel(GeometryKernel):
         result = Shape(maker.Shape())
         if self.check(result):
             raise KernelError("The transformed body is not valid.")
-        if abs(self._volume(result.native) - self._volume(shape.native)) > 1e-7 * max(1.0, self._volume(shape.native)):
-            raise KernelError("The transformed body changed volume; refusing it.")
+        expected = self._volume(shape.native) * (float(params["factor"]) ** 3 if kind == "scale" else 1.0)
+        if abs(self._volume(result.native) - expected) > 1e-7 * max(1.0, abs(expected)):
+            raise KernelError("The transformed body has the wrong volume; refusing it.")
+        return result
+
+    def plane_cut(self, shape: Shape, plane: str, offset: float, keep: str) -> Shape:
+        """Cut a body with the plane XY / XZ / YZ moved `offset` along its normal and keep
+        the part "above" (on the + side) or "below"."""
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeHalfSpace
+        if plane not in ("XY", "XZ", "YZ") or keep not in ("above", "below"):
+            raise KernelError("Cut with a plane needs XY, XZ or YZ and a side: above or below.")
+        n = {"XY": (0, 0, 1), "XZ": (0, 1, 0), "YZ": (1, 0, 0)}[plane]
+        o = float(offset)
+        face = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(n[0] * o, n[1] * o, n[2] * o), gp_Dir(*n))).Face()
+        sign = 1 if keep == "above" else -1
+        ref = gp_Pnt(n[0] * (o + sign), n[1] * (o + sign), n[2] * (o + sign))
+        other = gp_Pnt(n[0] * (o - sign), n[1] * (o - sign), n[2] * (o - sign))
+        halves = []
+        for point in (ref, other):
+            space = BRepPrimAPI_MakeHalfSpace(face, point).Solid()
+            op = BRepAlgoAPI_Common(shape.native, space)
+            halves.append(op.Shape() if op.IsDone() else None)
+        kept, rest = halves
+        if kept is None or rest is None:
+            raise KernelError("OCCT could not cut the body with this plane.")
+        total, v_kept, v_rest = self._volume(shape.native), self._volume(kept), self._volume(rest)
+        if v_kept < 1e-9 * max(total, 1.0) or self._count(kept, ta.TopAbs_SOLID) == 0:
+            raise KernelError("Nothing of the body is on that side of the plane.")
+        if v_rest < 1e-9 * max(total, 1.0):
+            raise KernelError("The plane does not cut the body: all of it is on the kept side.")
+        if abs(v_kept + v_rest - total) > 1e-6 * max(total, 1.0):
+            raise KernelError("The two sides of the cut do not add up to the body; refusing it.")
+        result = Shape(kept)
+        problems = self.check(result)
+        if problems:
+            raise KernelError("The cut produced invalid geometry: " + "; ".join(problems))
         return result
 
     def wireframe(self, plane: Plane, segments: Sequence[tuple[Pt2, Pt2]],

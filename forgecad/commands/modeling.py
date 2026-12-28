@@ -462,6 +462,8 @@ class CreateFillet(Command):
     size: float = 1.0
     chamfer: bool = False
     edges: dict = field(default_factory=lambda: {"select": "all"})
+    size2: float = 0.0
+    mode: str = ""
 
     def validate(self, document) -> None:
         if self.target not in {f.id for f in document.bodies()}:
@@ -471,7 +473,7 @@ class CreateFillet(Command):
         feature = create_feature("fillet", document.new_feature_id(),
                                  document.unique_name("Chamfer" if self.chamfer else "Fillet"),
                                  {"target": self.target, "size": self.size, "chamfer": bool(self.chamfer),
-                                  "edges": self.edges})
+                                  "edges": self.edges, "size2": self.size2, "mode": self.mode})
         document.add_feature(feature)
         return {"feature_id": feature.id}
 
@@ -673,6 +675,52 @@ class EditHole(Command):
         params = {k: getattr(self, k) for k in ("target", "face", "diameter", "depth", "through", "head",
                                                 "head_diameter", "head_depth", "head_angle")}
         feature = create_feature("edit_hole", document.new_feature_id(), document.unique_name("Edit hole"), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateScaleBody(Command):
+    """Scale a body uniformly about the origin by `factor`."""
+
+    name = "create_scale_body"
+    label = "Scale body"
+    target: str = ""
+    factor: float = 1.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("scale_body", document.new_feature_id(), document.unique_name("Scale"),
+                                 {"target": self.target, "factor": self.factor})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreatePlaneCut(Command):
+    """Cut a body with plane XY / XZ / YZ (moved `offset` mm along its normal) and keep
+    the part "above" or "below" it."""
+
+    name = "create_plane_cut"
+    label = "Cut with plane"
+    target: str = ""
+    plane: str = "XY"
+    offset: float = 0.0
+    keep: str = "below"
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("plane_cut", document.new_feature_id(), document.unique_name("Plane cut"),
+                                 {"target": self.target, "plane": self.plane, "offset": self.offset,
+                                  "keep": self.keep})
         document.add_feature(feature)
         return {"feature_id": feature.id}
 

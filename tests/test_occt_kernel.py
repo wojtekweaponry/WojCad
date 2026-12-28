@@ -1225,6 +1225,9 @@ def test_measure_report_on_occt(occt_kernel):
     side = Shape(occt_kernel._select_faces(body, {"select": "plane", "normal": "X", "value": 0.0})[0][0])
     summary = {r["label"]: r["value"] for r in occt_kernel.measure_report([walls[0], side], body)["summary"]}
     assert summary["Center to face"] == pytest.approx(10.0)
+    ends = [Shape(occt_kernel._select_faces(body, {"select": "plane", "normal": "X", "value": v})[0][0]) for v in (0.0, 40.0)]
+    summary = {r["label"]: r["value"] for r in occt_kernel.measure_report(ends, body)["summary"]}
+    assert summary["Distance"] == pytest.approx(40.0) and summary["Mid-plane at X"] == pytest.approx(20.0)
     rep = occt_kernel.body_report(body, 2700.0)
     rows = {r["label"]: r["value"] for r in rep["rows"]}
     assert rows["Mass"] == pytest.approx(rows["Volume"] * 2.7e-3) and rows["Size (X x Y x Z)"] == "40 x 30 x 10"
@@ -1277,3 +1280,59 @@ def test_import_joins_split_faces_and_clean_up_command_on_occt(occt_kernel, tmp_
     assert feature.status == FeatureStatus.OK and occt_kernel._count(feature.result.native, TopAbs_FACE) == 7
     with pytest.raises(CommandError, match="No split faces"):
         s.execute(CreateMergeFaces(fid))
+
+
+# --- tool pack: chamfer / fillet modes, scale, mirror offset, plane cut, grids --------------
+def _box_session(k):
+    s = Session(k)
+    return s, _box(s)
+
+
+def _vol(s, k, fid):
+    feature = s.document.find(fid)
+    assert feature.status == FeatureStatus.OK, feature.message
+    return k._volume(feature.result.native)
+
+
+def test_chamfer_and_fillet_modes_on_occt(occt_kernel):
+    s, box = _box_session(occt_kernel)
+    z = {"select": "parallel", "axis": "Z"}
+    two = _run(s, command="create_fillet", target=box, size=3.0, chamfer=True, edges=z, mode="two_distances", size2=1.0)
+    assert 12000 - _vol(s, occt_kernel, two["feature_id"]) == pytest.approx(4 * 10 * 3 * 1 / 2, abs=1e-6)
+    s.undo()
+    da = _run(s, command="create_fillet", target=box, size=3.0, chamfer=True, edges=z, mode="distance_angle", size2=30.0)
+    assert 12000 - _vol(s, occt_kernel, da["feature_id"]) == pytest.approx(
+        4 * 10 * 3 * 3 * math.tan(math.radians(30)) / 2, abs=1e-6)
+    s.undo()
+    var = _run(s, command="create_fillet", target=box, size=2.0, edges=z, mode="variable", size2=4.0)
+    removed = 12000 - _vol(s, occt_kernel, var["feature_id"])
+    corner = 4 * 10 * (1 - math.pi / 4)
+    assert corner * 4 < removed < corner * 16        # between an R2 and an R4 fillet
+    assert removed == pytest.approx(corner * (4 + 8 + 16) / 3, rel=0.02)   # about a linear radius change
+    with pytest.raises(CommandError):
+        _run(s, command="create_fillet", target=var["feature_id"], size=1.0, chamfer=True, edges=z,
+             mode="distance_angle", size2=95.0)
+
+
+def test_scale_mirror_offset_plane_cut_and_grid_on_occt(occt_kernel):
+    s, box = _box_session(occt_kernel)
+    scaled = _run(s, command="create_scale_body", target=box, factor=2.0)["feature_id"]
+    assert _vol(s, occt_kernel, scaled) == pytest.approx(96000.0, rel=1e-9)
+    s.undo()
+    image = _run(s, command="create_pattern", target=box, kind="mirror",
+                 options={"plane": "YZ", "offset": 50.0, "keep": False})["feature_id"]
+    assert occt_kernel.signature(s.document.find(image).result).bbox[0] == pytest.approx(60.0)
+    assert _vol(s, occt_kernel, image) == pytest.approx(12000.0)
+    s.undo()
+    both = _run(s, command="create_pattern", target=box, kind="mirror", options={"plane": "YZ", "offset": 50.0})
+    assert _vol(s, occt_kernel, both["feature_id"]) == pytest.approx(24000.0)
+    s.undo()
+    grid = _run(s, command="create_pattern", target=box, kind="linear",
+                options={"dx": 50.0, "dy": 0.0, "dz": 0.0, "count": 3, "count2": 2, "dx2": 0.0, "dy2": 40.0, "dz2": 0.0})
+    assert _vol(s, occt_kernel, grid["feature_id"]) == pytest.approx(6 * 12000.0)
+    s.undo()
+    half = _run(s, command="create_plane_cut", target=box, plane="XY", offset=4.0, keep="above")["feature_id"]
+    assert _vol(s, occt_kernel, half) == pytest.approx(40 * 30 * 6, rel=1e-9)
+    s.undo()
+    miss = _run(s, command="create_plane_cut", target=box, plane="XY", offset=20.0, keep="above")["feature_id"]
+    assert s.document.find(miss).status == FeatureStatus.FAILED
