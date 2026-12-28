@@ -183,8 +183,27 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Lengths typed in inches or as sums anywhere (1.5in, 3/8", 10 + 2in).
 - Body colours kept in STEP files.
 - AI/scripting: command catalogue and JSON script runner.
+- Reference planes (offset, at an angle, tangent to a cylinder, midway,
+  through 3 points) that sketches and cuts follow; kept relationships
+  between faces (keep coplanar, coaxial, offset).
+- Assemblies of part files: mate, align, axial, insert, connect, parallel,
+  angle, tangent, center, lock and ground, picked on faces and edges;
+  interference check; STEP export with one named solid per part.
+- Drafting: drawings of parts and assemblies, every view at once (one per
+  sheet or together), US title block and revision history, inch (.xxx) or
+  mm; snapped smart/horizontal/vertical/aligned, radius, diameter and angle
+  dimensions; hole callouts with count, THRU/depth, counterbores and thread
+  sizes (all holes in one click); notes, leaders, balloons; section views
+  with hatching, detail views; parts lists and part balloons for assemblies;
+  dimensions follow the part on refresh; PDF (one page per sheet) and DXF.
+- Export sets: STEP, IGES, STL, 3MF, 3DM and a drawing written together,
+  each verified, with dated backups, optionally on every save.
+- IGES/STEP made of splines only (as some CAD systems write them) is rebuilt
+  as true planes, cylinders and cones on import, so holes and flats behave.
+- Ribbon window with ForgeCAD's own icons, model tree over properties,
+  view cube.
 
-## Known limitations (0.9.0)
+## Known limitations (0.10.0)
 
 - Interactive viewport and 3D picking not yet verified on a real screen.
 - Direct editing has push/pull, stretch, hole / pocket / fillet edits,
@@ -207,8 +226,16 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Flat patterns need straight bends and corner relief where flanges meet;
   K-factor is one value per part.
 - 2D profile G-code has no router (Z / tool-radius) mode; 3D milling is
-  finishing passes only (no roughing step-downs yet); drawings show overall
-  dimensions only.
+  finishing passes only (no roughing step-downs yet).
+- Drawings: no ordinate dimensions, GD&T frames or surface-finish symbols
+  yet; section views are full sections from a straight line (no offset or
+  broken-out sections).
+- Assemblies: no motion (gear, cam, path, limits); mates are solved part by
+  part in the order parts were placed.
+- Spline-only imports: faces that do not validate after conversion stay
+  splines (blends, some hole walls), so a hole there reads as a plain
+  diameter.
+- Parasolid files cannot be written (it needs Siemens' licensed kernel).
 - Rhino .3dm export writes meshes (rhino3dm cannot write trimmed NURBS);
   use STEP for exact geometry.
 

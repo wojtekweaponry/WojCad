@@ -131,25 +131,29 @@ docs/THIRD_PARTY.md.
   through edits - the design input for M4's stable references.
 - Hole standards and thread tables (PartDesign Hole): metric/inch drill,
   tap, clearance, counterbore and countersink sizes for the Hole feature.
-- TechDraw: reference for 2D drawings later.
+- TechDraw: reference for GD&T and more drawing annotation types.
 
 ## Later, as separate modules
 Assemblies, 2D drawings, sheet metal, surfacing, CAM.
 
-Started in 0.5.0: drawings (HLR views with overall dimensions) and 2D
-profile-cutting G-code. Since then: kerf compensation (0.7.0), sheet-metal
-flat patterns (0.6.0), and 3-axis raster finishing with ForgeCAD's own
-drop-cutter (0.7.0; opencamlib has no wheels for current Python).
-Assemblies started after 0.9.0: parts placed by mate, align and axial
-mates, interference check, STEP export, File > Open Assembly and a
-command-line tool. Mates are made by picking faces and edges (Assembly menu): mate, align,
-axial, insert, connect, parallel, angle, tangent, center, lock, ground.
-Motion relationships (gear, cam, path, sliding limits) are not done. Next: an assembly tree
-with show/hide, opening a part from the assembly to edit it, and parts that
-move within limits.
-Next: roughing (step-downs / waterline) and rest machining, router mode with
-tool-radius offset for 2D profiles, pattern along a path, detail dimensions
-and hole callouts on drawings.
+Status after 0.10.0:
+- Drawings: a drafting workspace (.fcdrw files) with all views at once,
+  snapped dimensions, hole callouts read from the 3D part, notes, balloons,
+  section and detail views, angle dimensions, parts lists for assemblies,
+  PDF and DXF. Next: ordinate dimensions, GD&T feature control frames and
+  datums, surface-finish symbols, offset and broken-out sections, auxiliary
+  views, a sheet template editor.
+- Assemblies: parts placed by mate, align, axial, insert, connect, parallel,
+  angle, tangent, center, lock and ground; interference; STEP export;
+  drawings with parts lists. Next: an assembly tree with show/hide, opening
+  a part from the assembly to edit it, motion (gear, cam, path, limits),
+  exploded views.
+- Interchange: export sets (several formats at once, verified, backed up);
+  spline-only IGES/STEP rebuilt as true geometry on import. Next: the
+  remaining spline faces (blends, some hole walls) and tori/spheres in STL.
+- CAM: kerf compensation (0.7.0), sheet-metal flat patterns (0.6.0), 3-axis
+  raster finishing (0.7.0). Next: roughing (step-downs / waterline), rest
+  machining, router mode with tool-radius offset for 2D profiles.
 
 ## Quick versus substantial
 | Quick (OCCT does the work) | Substantial (design work, not API calls) |

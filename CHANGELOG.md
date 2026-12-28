@@ -9,6 +9,8 @@ screen (rendering, mouse navigation), which must be checked by hand.
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-28
+
 ### Added
 - Assembly drawings: New Drawing accepts an assembly (.fcasm, or the open
   assembly) and draws all its placed parts; views start without hidden lines.
