@@ -548,6 +548,21 @@ def _hidden_lines(p):                                                           
 def _view_scale(p): _sheet(p); text(p, "2:1", 24, 36, 14, REF)                                   # noqa: E704
 def _close_drawing(p): _sheet(p); badge(p, "cross", 50, 14, 9)                                   # noqa: E704
 def _style(p): text(p, ".xxx", 32, 38, 18, RELATE)                                              # noqa: E704
+def _section_view(p):                                                                           # noqa: E302
+    _poly(p, [(8, 16), (56, 16), (56, 50), (8, 50)], QColor("white"), OUTLINE, 2.5)
+    p.save(); p.setClipRect(QRectF(8, 16, 48, 34)); p.setPen(_pen(DARK, 1.5))                   # noqa: E702
+    for i in range(-40, 60, 7):
+        p.drawLine(QPointF(8 + i, 50), QPointF(42 + i, 16))
+    p.restore(); _poly(p, [(26, 16), (38, 16), (38, 50), (26, 50)], QColor("white"), OUTLINE, 2)  # noqa: E702
+    text(p, "A", 32, 12, 11, CUT)
+def _detail_view(p):                                                                            # noqa: E302
+    _poly(p, [(4, 30), (30, 30), (30, 56), (4, 56)], SOLID_TOP, OUTLINE, 2)
+    p.setPen(_pen(CUT, 2, True)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(QPointF(26, 34), 8, 8)  # noqa: E702
+    p.setPen(_pen(OUTLINE, 2.5)); p.drawEllipse(QPointF(46, 20), 15, 15); text(p, "B", 46, 26, 14, CUT)  # noqa: E702
+def _dim_angle(p):                                                                              # noqa: E302
+    p.setPen(_pen(DARK, 3)); p.drawLine(QPointF(8, 54), QPointF(58, 54)); p.drawLine(QPointF(8, 54), QPointF(42, 14))  # noqa: E702
+    p.setPen(_pen(RELATE, 2)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawArc(QRectF(-22, 24, 60, 60), 0, 50 * 16)  # noqa: E702
+    text(p, "°", 50, 38, 16, RELATE)
 
 
 DRAW.update({
@@ -556,7 +571,7 @@ DRAW.update({
     "hole_callout": _hole_callout, "note": _note, "leader": _leader, "balloon": _balloon,
     "title_block": _title_block, "pdf": _pdf, "refresh": _refresh, "select": _arrow_select,
     "hidden_lines": _hidden_lines, "view_scale": _view_scale, "close_drawing": _close_drawing, "style": _style,
-    "sheet": _sheet,
+    "sheet": _sheet, "section_view": _section_view, "detail_view": _detail_view, "dim_angle": _dim_angle,
 })
 
 

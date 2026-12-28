@@ -70,11 +70,64 @@ class DraftSession:
         if reload:
             self.load_part()
         self.geoms = {}
-        for sheet in self.drawing.sheets:
-            for v in sheet.views:
-                self.geoms[v.id] = view_geometry(*self.projection(v.orient))
+        views = [v for s in self.drawing.sheets for v in s.views]
+        for kind in ("standard", "section", "detail"):          # parents before the views made from them
+            for v in views:
+                if v.kind == kind:
+                    try:
+                        self.geoms[v.id] = self._geometry(v)
+                    except (ForgeCadError, KeyError) as exc:
+                        self.geoms[v.id] = view_geometry([], [])
+                        v.ref["problem"] = str(exc)
         self.detached = resnap(self.drawing, self.geoms)
         return self.detached
+
+    def _geometry(self, v: View):
+        if v.kind == "standard":
+            return view_geometry(*self.projection(v.orient))
+        parent = self.geoms[v.ref["parent"]]
+        if v.kind == "detail":
+            cx, cy = v.ref["center"]
+            r = v.ref["radius"]
+            g = view_geometry(parent.visible, parent.hidden)
+            g.points = [p for p in g.points if math.hypot(p[0] - cx, p[1] - cy) <= r]
+            g.circles = [c for c in g.circles if math.hypot(c[0] - cx, c[1] - cy) + c[2] <= r + 1e-9]
+            g.hatch = parent.hatch
+            g.clip = (cx, cy, r)
+            g.bounds = (cx - r, cy - r, cx + r, cy + r)
+            return g
+        key = ("section", v.ref["parent_orient"], tuple(v.ref["p1"]), tuple(v.ref["p2"]), bool(v.ref.get("flip")))
+        if key not in self._projections:
+            from forgecad.drafting.curves import recognise
+            from forgecad.exchange.drawing import clean
+            toward, xdir, origin = self.section_plane(v.ref)
+            visible, hidden, loops = self.kernel.section_view(self.shapes, toward, xdir, origin)
+            visible, hidden = clean(recognise(visible), recognise(hidden))
+            self._projections[key] = (visible, hidden, loops)
+        visible, hidden, loops = self._projections[key]
+        g = view_geometry(visible, hidden)
+        g.hatch = loops
+        return g
+
+    @staticmethod
+    def section_plane(ref: dict):
+        """(toward the viewer, view x axis, a point) of a section from its cutting line,
+        drawn in an orthographic parent view. Arrows on the line point the way it is seen."""
+        t, xd = (_v(c) for c in DRAWING_VIEWS[ref["parent_orient"]])
+        yd = _cross(t, xd)
+        p1 = [ref["p1"][0] * xd[i] + ref["p1"][1] * yd[i] for i in range(3)]
+        p2 = [ref["p2"][0] * xd[i] + ref["p2"][1] * yd[i] for i in range(3)]
+        L = _v([p2[i] - p1[i] for i in range(3)])
+        n = _v(_cross(t, L))
+        if ref.get("flip"):
+            n = [-c for c in n]
+        # keep the section the right way up: its y axis toward world up (Z), or toward the
+        # parent's up when the section looks straight down or up
+        up = [0.0, 0.0, 1.0] if abs(n[2]) < 0.9 else yd
+        y = _cross(n, L)
+        if sum(y[i] * up[i] for i in range(3)) < 0:
+            L = [-c for c in L]
+        return tuple(n), tuple(L), tuple(p1)
 
     def weight_text(self) -> str:
         try:
@@ -171,6 +224,84 @@ class DraftSession:
             return v
         return self.change(run)
 
+    def add_section_view(self, sheet: Sheet, p1, p2, at, flip: bool = False, reach: float = 3.0) -> View:
+        """A section from a cutting line drawn across an orthographic view (ends snap to
+        geometry when near), placed at `at` on `sheet` at the parent's scale."""
+        from forgecad.drafting.model import next_letter
+        mid = ((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2)     # section lines usually run past the part
+        parent = self.view_at(sheet, *mid, pad=5.0) or self.view_at(sheet, *p1, pad=5.0) or \
+            self.view_at(sheet, *p2, pad=5.0)
+        if parent is None:
+            raise DrawingError("Draw the section line across a view.")
+        if parent.kind != "standard" or parent.orient not in ORTHO:
+            raise DrawingError("Draw the section line on a front, top or side view.")
+        ends = []
+        for p in (p1, p2):
+            hit = self.snap(sheet, *p, reach)
+            ends.append(list(hit[1][:2]) if hit and hit[0].id == parent.id else list(to_view(parent, *p)))
+        if math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]) < 1e-6:
+            raise DrawingError("The section line needs two different ends.")
+
+        def run():
+            ref = {"parent": parent.id, "parent_orient": parent.orient, "p1": ends[0], "p2": ends[1],
+                   "flip": bool(flip), "letter": next_letter(self.drawing)}
+            v = View(new_id(), parent.orient, parent.scale, [0.0, 0.0], hidden=False, kind="section", ref=ref)
+            sheet.views.append(v)
+            self.geoms[v.id] = self._geometry(v)
+            b = self.geoms[v.id].bounds
+            v.origin = [at[0] - (b[0] + b[2]) / 2 * v.scale, at[1] - (b[1] + b[3]) / 2 * v.scale]
+            return v
+        return self.change(run)
+
+    def add_detail_view(self, sheet: Sheet, centre, rim, at, scale: float | None = None, reach: float = 3.0) -> View:
+        """A detail: the part of a view inside a circle (centre, a point on its rim),
+        enlarged (twice the parent's scale, to the next standard scale) and placed at `at`."""
+        from forgecad.drafting.model import SCALES, next_letter
+        parent = self.view_at(sheet, *centre, pad=0.0)
+        if parent is None:
+            raise DrawingError("Click the middle of the detail inside a view.")
+        hit = self.snap(sheet, *centre, reach)
+        c = list(hit[1][:2]) if hit and hit[0].id == parent.id else list(to_view(parent, *centre))
+        rr = math.hypot(*(a - b for a, b in zip(to_view(parent, *rim), c)))
+        if rr <= 1e-6:
+            raise DrawingError("Click again further out for the size of the detail circle.")
+        if scale is None:
+            bigger = [s for s in SCALES if s >= 2 * parent.scale - 1e-9]
+            scale = min(bigger) if bigger else SCALES[0]
+
+        def run():
+            ref = {"parent": parent.id, "center": c, "radius": rr, "letter": next_letter(self.drawing)}
+            v = View(new_id(), parent.orient, float(scale), [at[0] - c[0] * scale, at[1] - c[1] * scale],
+                     hidden=parent.hidden, kind="detail", ref=ref)
+            sheet.views.append(v)
+            return v
+        return self.change(run)
+
+    def add_angle(self, sheet: Sheet, pick1, pick2, at, reach: float = 3.0) -> dict:
+        """Angle between two straight edges of one view; `at` picks the sector and holds the text."""
+        from forgecad.drafting.model import angle_parts, nearest_line
+        found = []
+        for p in (pick1, pick2):
+            best = None
+            for v in sheet.views:
+                hit = nearest_line(self.geoms[v.id], *to_view(v, *p), reach / v.scale)
+                if hit is not None:
+                    best = (v, hit)
+                    break
+            if best is None:
+                raise DrawingError("Click on two straight edges.")
+            found.append(best)
+        (va, la), (vb, lb) = found
+        if va.id != vb.id:
+            raise DrawingError("Both edges must be in the same view.")
+        if va.orient not in ORTHO:
+            raise DrawingError("Measure angles in the front, top or side views: isometric angles are distorted.")
+        ann = {"id": new_id(), "type": "angle", "view": va.id, "l1": [list(la[0]), list(la[1])],
+               "l2": [list(lb[0]), list(lb[1])], "at": list(to_view(va, *at))}
+        angle_parts(ann)                             # parallel lines refuse here
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
     def set_view(self, view_id: str, **changes) -> None:
         _sheet, view = self.drawing.find_view(view_id)
 
@@ -195,8 +326,14 @@ class DraftSession:
         sheet, view = self.drawing.find_view(view_id)
 
         def run():
-            sheet.views.remove(view)
-            sheet.annotations[:] = [a for a in sheet.annotations if a.get("view") != view_id]
+            gone = {view_id}
+            for s in self.drawing.sheets:            # views made from it go with it
+                for v in s.views:
+                    if v.ref.get("parent") in gone:
+                        gone.add(v.id)
+            for s in self.drawing.sheets:
+                s.views[:] = [v for v in s.views if v.id not in gone]
+                s.annotations[:] = [a for a in s.annotations if a.get("view") not in gone]
         self.change(run)
 
     def delete_sheet(self, sheet: Sheet) -> None:

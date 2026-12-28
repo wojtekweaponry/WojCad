@@ -503,6 +503,13 @@ class GeometryKernel(ABC):
         Front looks along +Y, top along -Z, right along -X (third-angle layout)."""
 
     @abstractmethod
+    def section_view(self, shapes: list[Shape], toward, xdir, origin) -> tuple[list, list, list]:
+        """Section: cut by the plane through `origin` facing `toward` (toward the viewer),
+        keep what is behind it and project that with view x axis `xdir`:
+        (visible, hidden, loops), loops being the cut faces' outlines (2D polygons) to
+        hatch. `projected_view` also takes a (toward, xdir) pair for any direction."""
+
+    @abstractmethod
     def face_frame(self, shape: Shape, face: dict) -> Plane:
         """A sketch plane on the one flat face matched by `face` (any slope): origin at
         its centre, normal pointing out of the part, X along its longest straight edge."""

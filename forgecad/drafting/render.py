@@ -177,6 +177,14 @@ def render_sheet(p: QPainter, session, sheet, selected: str = "", snap=None, pre
         g = session.geoms.get(v.id)
         if g is None:
             continue
+        p.save()
+        if g.clip is not None:                       # a detail shows only its circle of the parent
+            cx, cy = to_paper(v, g.clip[0], g.clip[1])
+            clip = QPainterPath()
+            clip.addEllipse(QPointF(cx, cy), g.clip[2] * v.scale, g.clip[2] * v.scale)
+            p.setClipPath(clip)
+        if g.hatch:
+            _hatch(P, v, g.hatch, thin_w)
         if v.hidden:
             P.pen(INK, thin_w, dash=[1.6 * th / 2, 0.8 * th / 2])
             for e in g.hidden:
@@ -184,6 +192,11 @@ def render_sheet(p: QPainter, session, sheet, selected: str = "", snap=None, pre
         P.pen(INK, visible_w)
         for e in g.visible:
             P.entity(e, v)
+        p.restore()
+        if g.clip is not None:
+            cx, cy = to_paper(v, g.clip[0], g.clip[1])
+            P.pen(INK, thin_w)
+            p.drawEllipse(QPointF(cx, cy), g.clip[2] * v.scale, g.clip[2] * v.scale)
         if v.orient != "iso":                 # centre marks on circles seen end on
             P.pen(DIM, thin_w)
             for cx, cy, r, full in g.circles:
@@ -193,8 +206,11 @@ def render_sheet(p: QPainter, session, sheet, selected: str = "", snap=None, pre
                     P.line((c[0] - s, c[1]), (c[0] + s, c[1]))
                     P.line((c[0], c[1] - s), (c[0], c[1] + s))
         x0, y0, x1, _y1 = session.view_bounds_paper(v)
-        caption = v.label or f"{VIEW_NAMES[v.orient]}   SCALE {scale_text(v.scale)}"
+        name = {"section": f"SECTION {v.ref.get('letter', '')}-{v.ref.get('letter', '')}",
+                "detail": f"DETAIL {v.ref.get('letter', '')}"}.get(v.kind, VIEW_NAMES.get(v.orient, ""))
+        caption = v.label or f"{name}   SCALE {scale_text(v.scale)}"
         P.text(caption, (x0 + x1) / 2, y0 - 2.2 * th, 0.7 * th, INK, bold=False)
+    _view_marks(P, session, sheet)
     for ann in sheet.annotations:
         colour = SELECT if ann["id"] == selected else (DETACHED if ann.get("detached") else DIM)
         try:
@@ -213,6 +229,76 @@ def render_sheet(p: QPainter, session, sheet, selected: str = "", snap=None, pre
             p.drawPolygon(QPolygonF([QPointF(x - s, y - s), QPointF(x + s, y - s), QPointF(x, y + s)]))
         else:
             p.drawRect(QRectF(x - s, y - s, 2 * s, 2 * s))
+
+
+def _hatch(P: Painter, view, loops, width) -> None:
+    """45° section lines inside the cut faces (holes in them left clear)."""
+    p = P.p
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.OddEvenFill)
+    xs, ys = [], []
+    for loop in loops:
+        pts = [to_paper(view, *q) for q in loop]
+        xs += [q[0] for q in pts]
+        ys += [q[1] for q in pts]
+        path.addPolygon(QPolygonF([QPointF(*q) for q in pts + pts[:1]]))
+    if not xs:
+        return
+    p.save()
+    p.setClipPath(path, Qt.ClipOperation.IntersectClip)
+    P.pen(INK, width)
+    step = max(1.2, 0.55 * P.th)
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    span = (x1 - x0) + (y1 - y0)
+    k = 0.0
+    while k <= span:
+        P.line((x0 - (y1 - y0) + k, y0), (x0 + k, y1))
+        k += step
+    p.restore()
+
+
+def _view_marks(P: Painter, session, sheet) -> None:
+    """On a parent view: the cutting line of each section made from it (chain line,
+    arrows the way it is seen, letters) and the circle of each detail."""
+    here = {v.id: v for v in sheet.views}
+    th = P.th
+    for s in session.drawing.sheets:
+        for v in s.views:
+            parent = here.get(v.ref.get("parent"))
+            if parent is None:
+                continue
+            letter = v.ref.get("letter", "")
+            if v.kind == "detail":
+                cx, cy = to_paper(parent, *v.ref["center"])
+                r = v.ref["radius"] * parent.scale
+                P.pen(INK, 0.08 * th, dash=[1.6 * th, 0.4 * th, 0.3 * th, 0.4 * th])
+                P.p.drawEllipse(QPointF(cx, cy), r, r)
+                P.text(letter, cx + r * 0.75 + 0.8 * th, cy + r * 0.75 + 0.8 * th, 1.0 * th, bold=True)
+            elif v.kind == "section":
+                a, b = to_paper(parent, *v.ref["p1"]), to_paper(parent, *v.ref["p2"])
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                L = math.hypot(dx, dy) or 1.0
+                ux, uy = dx / L, dy / L
+                ext = 2.0 * th
+                a2, b2 = (a[0] - ux * ext, a[1] - uy * ext), (b[0] + ux * ext, b[1] + uy * ext)
+                P.pen(INK, 0.12 * th, dash=[3.0 * th, 0.5 * th, 0.6 * th, 0.5 * th])
+                P.line(a2, b2)
+                toward, _xdir, _o = session.section_plane(v.ref)
+                from forgecad.kernel.interface import DRAWING_VIEWS
+                t, xd = DRAWING_VIEWS[parent.orient]
+                tn = math.sqrt(sum(c * c for c in t))
+                t = [c / tn for c in t]
+                yd = [t[1] * xd[2] - t[2] * xd[1], t[2] * xd[0] - t[0] * xd[2], t[0] * xd[1] - t[1] * xd[0]]
+                sx = -sum(toward[i] * xd[i] for i in range(3))      # arrows: the way it is seen
+                sy = -sum(toward[i] * yd[i] for i in range(3))
+                n = math.hypot(sx, sy) or 1.0
+                sx, sy = sx / n, sy / n
+                for end in (a2, b2):
+                    tip = (end[0] + sx * 3.0 * th, end[1] + sy * 3.0 * th)
+                    P.pen(INK, 0.12 * th)
+                    P.line(end, tip)
+                    P.arrow(tip, end, INK, 1.2 * th)
+                    P.text(letter, tip[0] + sx * 1.6 * th, tip[1] + sy * 1.6 * th, 1.0 * th, bold=True)
 
 
 def _view_of(session, sheet, ann):
@@ -285,6 +371,39 @@ def _annotation(P: Painter, session, sheet, ann: dict, colour) -> None:
         P.line(start, bend)
         P.line(bend, edge)
         P.arrow(edge, bend, colour, arrow)
+        return
+    if t == "angle" and view is not None:
+        from forgecad.drafting.model import angle_parts
+        vtx, u1, u2, deg = angle_parts(ann)
+        c = to_paper(view, *vtx)
+        at = to_paper(view, *ann["at"])
+        r = math.hypot(at[0] - c[0], at[1] - c[1])
+        a1, a2 = math.atan2(u1[1], u1[0]), math.atan2(u2[1], u2[0])
+        sweep = (a2 - a1) % (2 * math.pi)
+        if sweep > math.pi:                          # draw the short way between the two directions
+            a1, a2, sweep = a2, a1, 2 * math.pi - sweep
+        P.pen(colour, thin)
+        path = QPainterPath()
+        steps = max(8, int(math.degrees(sweep) / 3))
+        for i in range(steps + 1):
+            a = a1 + sweep * i / steps
+            q = QPointF(c[0] + r * math.cos(a), c[1] + r * math.sin(a))
+            path.moveTo(q) if i == 0 else path.lineTo(q)
+        P.p.drawPath(path)
+        for a, s in ((a1, 1), (a2, -1)):
+            end = (c[0] + r * math.cos(a), c[1] + r * math.sin(a))
+            back = (c[0] + r * math.cos(a + s * 0.2), c[1] + r * math.sin(a + s * 0.2))
+            P.arrow(end, back, colour, arrow)
+        # extension along each line out to the arc
+        for (q1, q2) in (ann["l1"], ann["l2"]):
+            ends = [to_paper(view, *q1), to_paper(view, *q2)]
+            far = max(ends, key=lambda e: math.hypot(e[0] - c[0], e[1] - c[1]))
+            if math.hypot(far[0] - c[0], far[1] - c[1]) < r:
+                ux, uy = far[0] - c[0], far[1] - c[1]
+                n = math.hypot(ux, uy) or 1.0
+                P.pen(colour, thin)
+                P.line(far, (c[0] + ux / n * (r + 0.6 * th), c[1] + uy / n * (r + 0.6 * th)))
+        P.text(rows[0], at[0], at[1], h, colour, box=True)
         return
     if t in ("note", "balloon"):
         at = ann["sheet_at"]

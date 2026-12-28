@@ -443,7 +443,8 @@ class MainWindow(QMainWindow):
         for tool, text in (("select", "Select"), ("dimension", "Smart Dimension"), ("horizontal", "Horizontal Dimension"),
                            ("vertical", "Vertical Dimension"), ("aligned", "Aligned Dimension"),
                            ("radius", "Radius"), ("diameter", "Diameter"), ("hole", "Hole Callout"),
-                           ("note", "Note"), ("leader", "Leader Note"), ("balloon", "Balloon")):
+                           ("note", "Note"), ("leader", "Leader Note"), ("balloon", "Balloon"),
+                           ("angle", "Angle Dimension"), ("section", "Section View"), ("detail", "Detail View")):
             act = a(text, lambda t=tool: self.drawing_editor.canvas.set_tool(t), None, True)
             tool_group.addAction(act)
             self._dwg_tools[tool] = act
@@ -723,6 +724,8 @@ class MainWindow(QMainWindow):
         g.small(self.act_dwg_add_view, "Add View", "view_add")
         g.small(self.act_dwg_scale, "Scale", "view_scale")
         g.small(self.act_dwg_hidden, "Hidden Lines", "hidden_lines")
+        g.small(self._dwg_tools["section"], "Section", "section_view")
+        g.small(self._dwg_tools["detail"], "Detail", "detail_view")
         g = dw.group("Sheets")
         g.small(self.act_dwg_sheet_add, "Add Sheet", "sheet_add")
         g.small(self.act_dwg_sheet_size, "Sheet Size", "sheet_size")
@@ -735,6 +738,7 @@ class MainWindow(QMainWindow):
         g.small(self._dwg_tools["aligned"], "Aligned", "dim")
         g.small(self._dwg_tools["radius"], "Radius", "dim_radius")
         g.small(self._dwg_tools["diameter"], "Diameter", "dim_diameter")
+        g.small(self._dwg_tools["angle"], "Angle", "dim_angle")
         g = dw.group("Callouts")
         g.large(self._dwg_tools["hole"], "Hole", "hole_callout")
         g.large(self.act_dwg_callouts, "All Holes", "hole_callout")

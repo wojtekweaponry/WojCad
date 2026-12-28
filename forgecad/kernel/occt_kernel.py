@@ -1512,11 +1512,14 @@ class OcctKernel(GeometryKernel):
         from OCP.BRepLib import BRepLib
         from OCP.HLRAlgo import HLRAlgo_Projector
         from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
-        if view not in self._VIEWS:
-            raise KernelError(f"Unknown drawing view '{view}'.")
+        if isinstance(view, str):
+            if view not in self._VIEWS:
+                raise KernelError(f"Unknown drawing view '{view}'.")
+            d, xd = self._VIEWS[view]
+        else:                                        # (toward the viewer, view x axis)
+            d, xd = view
         if not shapes:
             raise KernelError("There is no body to draw.")
-        d, xd = self._VIEWS[view]
         algo = HLRBRep_Algo()
         for shape in shapes:
             algo.Add(shape.native)
@@ -1540,6 +1543,71 @@ class OcctKernel(GeometryKernel):
         if not visible:
             raise KernelError(f"The {view} view came out empty.")
         return visible, hidden
+
+    def section_view(self, shapes: list[Shape], toward, xdir, origin) -> tuple[list, list, list]:
+        """Cut the shapes by the plane through `origin` facing `toward`, keep what lies
+        behind it, and project that: (visible, hidden, loops) where loops are the cut
+        faces' boundaries as 2D polygons (to hatch), in the same view coordinates."""
+        import numpy as np
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeHalfSpace
+        from OCP.BRepTools import BRepTools_WireExplorer
+        n = np.array(toward, float)
+        n /= np.linalg.norm(n)
+        x = np.array(xdir, float)
+        x = x - (x @ n) * n
+        x /= np.linalg.norm(x)
+        y = np.cross(n, x)
+        o = np.array(origin, float)
+        face = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(*o), gp_Dir(*n))).Face()
+        behind = gp_Pnt(*(o - n))
+        kept = []
+        for shape in shapes:
+            half = BRepPrimAPI_MakeHalfSpace(face, behind).Solid()
+            op = BRepAlgoAPI_Common(shape.native, half)
+            if not op.IsDone():
+                raise KernelError("OCCT could not cut the part for the section.")
+            result = op.Shape()
+            if self._volume(result) > 1e-9:
+                kept.append(Shape(result))
+        if not kept:
+            raise KernelError("The section line misses the part.")
+        visible, hidden = self.projected_view(kept, (tuple(n), tuple(x)))
+        loops = []
+        for shape in kept:
+            ex = TopExp_Explorer(shape.native, ta.TopAbs_FACE)
+            while ex.More():
+                f = TopoDS.Face_s(ex.Current())
+                ex.Next()
+                surf = BRepAdaptor_Surface(f)
+                if surf.GetType() != GeomAbs_Plane:
+                    continue
+                pn = surf.Plane().Axis().Direction()
+                if abs(abs(pn.X() * n[0] + pn.Y() * n[1] + pn.Z() * n[2]) - 1) > 1e-7:
+                    continue
+                q = surf.Plane().Location()
+                if abs((q.X() - o[0]) * n[0] + (q.Y() - o[1]) * n[1] + (q.Z() - o[2]) * n[2]) > 1e-6:
+                    continue
+                wx = TopExp_Explorer(f, ta.TopAbs_WIRE)
+                while wx.More():
+                    poly = []
+                    we = BRepTools_WireExplorer(TopoDS.Wire_s(wx.Current()), f)
+                    while we.More():
+                        e = we.Current()
+                        c = BRepAdaptor_Curve(e)
+                        t0, t1 = c.FirstParameter(), c.LastParameter()
+                        k = 1 if c.GetType() == GeomAbs_Line else 24
+                        ts = [t0 + (t1 - t0) * i / k for i in range(k + 1)]
+                        if e.Orientation() == ta.TopAbs_REVERSED:
+                            ts.reverse()
+                        for t in ts[:-1]:
+                            p = c.Value(t)
+                            v = np.array([p.X(), p.Y(), p.Z()])
+                            poly.append((float(v @ x), float(v @ y)))
+                        we.Next()
+                    if len(poly) >= 3:
+                        loops.append(poly)
+                    wx.Next()
+        return visible, hidden, loops
 
     def _select_edges(self, shape: Shape, edges: dict) -> list:
         found = TopTools_IndexedMapOfShape()

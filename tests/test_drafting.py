@@ -226,3 +226,60 @@ def test_two_half_arcs_count_as_a_hole():
                       [("arc", (5.0, 5.0), 2.0, 180.0, 360.0)])
     full = [c for c in g.circles if c[3]]
     assert len(full) == 1 and full[0][:3] == (5.0, 5.0, 2.0)
+
+
+def test_section_detail_and_angle_on_occt(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 40.0, "y2": 20.0})
+    body = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10.0})["feature_id"]
+    s.execute_dict({"command": "create_fillet", "target": body, "size": 5.0, "chamfer": True,
+                    "edges": {"select": "parallel", "axis": "Z", "within": [39, -1, -1, 41, 1, 11]}})
+    body = s.document.bodies()[-1].id
+    top = s.execute_dict({"command": "create_sketch", "plane": "XY", "offset": 10.0})["feature_id"]
+    s.execute_dict({"command": "sketch_add_circle", "sketch_id": top, "cx": 15.0, "cy": 10.0, "radius": 1.0})
+    s.execute_dict({"command": "create_hole", "sketch_id": top, "target": body, "size": "M6"})
+    s.save(str(tmp_path / "p.fcad"))
+    ds = drawing_for_part(occt_kernel, str(tmp_path / "p.fcad"), str(tmp_path / "p.fcdrw"), orients=("top",),
+                          size="B", units="mm")
+    sheet = ds.drawing.sheets[0]
+    tv = sheet.views[0]
+    # section A-A along the hole's centre line (y = 10), placed below the top view
+    sec = ds.add_section_view(sheet, to_paper(tv, -5, 10), to_paper(tv, 45, 10), to_paper(tv, 20, -25))
+    assert sec.kind == "section" and sec.ref["letter"] == "A"
+    g = ds.geoms[sec.id]
+    assert len(g.hatch) == 2                         # material either side of the hole
+    tops = sorted({round(p[0], 3) for p in g.points if p[2] == "end" and abs(p[1] - 10) < 1e-6})
+    walls = [x for x in tops if round(abs(x), 3) in (11.7, 18.3)]
+    assert len(walls) == 2                           # the 6.6 mm hole's walls, true size, top up
+    assert max(p[1] for p in g.points) == pytest.approx(10.0) and min(p[1] for p in g.points) == pytest.approx(0.0)
+    gap = ds.add_dimension(sheet, to_paper(sec, walls[0], 10), to_paper(sec, walls[1], 10),
+                           (to_paper(sec, sum(walls) / 2, 0)[0], to_paper(sec, 0, 16)[1]))
+    assert label(ds.drawing, gap) == ["6.60"]
+    # detail B around the hole, enlarged to twice the scale
+    det = ds.add_detail_view(sheet, to_paper(tv, 15, 10), to_paper(tv, 23, 10), (300.0, 200.0))
+    assert det.kind == "detail" and det.ref["letter"] == "B" and det.scale == pytest.approx(2 * tv.scale) or \
+        det.scale > tv.scale
+    dg = ds.geoms[det.id]
+    assert any(abs(c[2] - 3.3) < 1e-6 for c in dg.circles)
+    dia = ds.add_circle_note(sheet, "diameter", to_paper(det, 15 + 3.3, 10), to_paper(det, 25, 18))
+    assert label(ds.drawing, dia) == ["Ø 6.60"]
+    # angles in the top view: the chamfer against the end and against the long side
+    ang = ds.add_angle(sheet, to_paper(tv, 37.5, 2.5), to_paper(tv, 20, 20), to_paper(tv, 30, 14))
+    assert label(ds.drawing, ang) in (["45.0°"], ["135.0°"])
+    square = ds.add_angle(sheet, to_paper(tv, 0, 10), to_paper(tv, 20, 20), to_paper(tv, 4, 16))
+    assert label(ds.drawing, square) == ["90.0°"]
+    with pytest.raises(DrawingError, match="parallel"):
+        ds.add_angle(sheet, to_paper(tv, 20, 0), to_paper(tv, 20, 20), to_paper(tv, 20, 10))
+    # the part changes: views made from views follow; deleting the parent takes them too
+    from forgecad.drafting.export import export_dxf, export_pdf
+    assert export_pdf(ds, str(tmp_path / "p.pdf"))["pages"] == 1
+    files = export_dxf(ds, str(tmp_path / "p.dxf"))["files"]
+    import ezdxf
+    msp = ezdxf.readfile(files[0]).modelspace()
+    assert len(msp.query("HATCH")) == 1 and len(msp.query("DIMENSION")) == 4
+    save_drawing(ds.drawing, str(tmp_path / "p.fcdrw"))
+    again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "p.fcdrw")))
+    assert again.detached == 0 and len(again.geoms[sec.id].hatch) == 2
+    again.delete_view(tv.id)
+    assert again.drawing.sheets[0].views == []

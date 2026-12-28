@@ -10,6 +10,24 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Drawings: section views, detail views and angle dimensions (Drawing tab).
+  Section: click the two ends of a cutting line across a front, top or side
+  view (ends snap to centres and corners), then where the section goes; the
+  part is cut by that plane, what lies behind is projected true size, the cut
+  faces are hatched at 45°, the parent shows the chain-line cutting plane with
+  arrows (the way it is seen) and letters, and the view is captioned
+  SECTION A-A. Detail: click the middle of an area, its radius, and where the
+  detail goes; it is enlarged to twice the parent's scale (next standard
+  scale), clipped to its circle, and the parent shows the lettered circle.
+  Both can be dimensioned like any view and follow the part on Refresh;
+  deleting a parent deletes the views made from it. Angle: click two straight
+  edges and where the arc goes (that picks the angle's side). DXF gets real
+  hatches, clipped detail geometry and angular dimensions. Kernel:
+  `projected_view` takes any (toward, x axis) direction; new `section_view`.
+  Tested (real kernel): a section through an M6 clearance hole hatches the
+  two sides and dimensions the hole 6.60 across; a detail around it reads
+  Ø 6.60 at twice the scale; a 45° chamfer and a 90° corner measure exactly;
+  parallel edges refused; PDF, DXF (1 hatch, 4 dimensions) and save/load.
 - Spline-only imports get true geometry. Many IGES (and some STEP) files from
   other CAD systems store every face as a spline surface and every edge as a
   spline curve, so holes, flats and rounds are not recognised as such. On

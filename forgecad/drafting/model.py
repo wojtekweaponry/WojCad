@@ -71,6 +71,10 @@ class View:
     origin: list                       # paper position of the part's origin (mm)
     hidden: bool = True                # draw hidden lines dashed
     label: str = ""                    # caption under the view; "" = name and scale
+    kind: str = "standard"             # standard | section | detail
+    ref: dict = field(default_factory=dict)
+    # section: {"parent", "p1", "p2" (cutting line in the parent's view coordinates), "flip", "letter"}
+    # detail:  {"parent", "center", "radius" (in the parent's view coordinates), "letter"}
 
 
 @dataclass
@@ -211,6 +215,11 @@ class ViewGeometry:
     bounds: tuple                  # xmin, ymin, xmax, ymax in view coordinates
     points: list                   # snap points [(x, y, kind)] kind: end, mid, centre, quad
     circles: list                  # [(cx, cy, r, full)] circles and arcs (full=False for arcs)
+    hatch: list = field(default_factory=list)     # section: cut-face outlines to hatch
+    clip: tuple | None = None                     # detail: (cx, cy, r) shown of the parent
+
+    def lines(self) -> list:
+        return [e for e in self.visible + self.hidden if e[0] == "line"]
 
 
 def _bounds(entities) -> tuple:
@@ -277,6 +286,45 @@ def nearest_point(geom: ViewGeometry, x: float, y: float, reach: float):
     return best
 
 
+def nearest_line(geom: ViewGeometry, x: float, y: float, reach: float):
+    """The straight edge passing nearest (x, y): ((x1, y1), (x2, y2)) or None."""
+    best, best_d = None, reach
+    for e in geom.lines():
+        (x1, y1), (x2, y2) = e[1], e[2]
+        dx, dy = x2 - x1, y2 - y1
+        L2 = dx * dx + dy * dy
+        if L2 < 1e-18:
+            continue
+        t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / L2))
+        d = math.hypot(x - (x1 + t * dx), y - (y1 + t * dy))
+        if d <= best_d:
+            best, best_d = ((x1, y1), (x2, y2)), d
+    return best
+
+
+def angle_parts(ann: dict):
+    """(vertex, unit direction 1, unit direction 2, degrees) of an angle dimension: the
+    sector between the two lines that holds the dimension's placement."""
+    (a1, b1), (a2, b2) = ann["l1"], ann["l2"]
+    d1 = (b1[0] - a1[0], b1[1] - a1[1])
+    d2 = (b2[0] - a2[0], b2[1] - a2[1])
+    den = d1[0] * d2[1] - d1[1] * d2[0]
+    n1, n2 = math.hypot(*d1), math.hypot(*d2)
+    if abs(den) < 1e-12 * n1 * n2:
+        raise DrawingError("Those lines are parallel: no angle between them.")
+    t = ((a2[0] - a1[0]) * d2[1] - (a2[1] - a1[1]) * d2[0]) / den
+    v = (a1[0] + t * d1[0], a1[1] + t * d1[1])
+    u1, u2 = (d1[0] / n1, d1[1] / n1), (d2[0] / n2, d2[1] / n2)
+    at = ann["at"]
+    w = (at[0] - v[0], at[1] - v[1])
+    if w[0] * u1[0] + w[1] * u1[1] < 0:
+        u1 = (-u1[0], -u1[1])
+    if w[0] * u2[0] + w[1] * u2[1] < 0:
+        u2 = (-u2[0], -u2[1])
+    deg = math.degrees(math.acos(max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1]))))
+    return v, u1, u2, deg
+
+
 def nearest_circle(geom: ViewGeometry, x: float, y: float, reach: float):
     """The circle or arc whose curve passes nearest (x, y)."""
     best, best_d = None, reach
@@ -314,7 +362,7 @@ def measure(ann: dict) -> float:
     if t in ("diameter", "hole"):
         return 2 * ann["r"]
     if t == "angle":
-        return ann["degrees"]
+        return angle_parts(ann)[3]
     return 0.0
 
 
@@ -350,6 +398,8 @@ def label(drawing: Drawing, ann: dict) -> list[str]:
             lines.append(stage)
         lines += [s for s in ann.get("notes", []) if s]
         return lines
+    if t == "angle":
+        return [f"{angle_parts(ann)[3]:.1f}°"]
     if t in ("note", "balloon"):
         return [s for s in str(ann.get("text", "")).splitlines()] or [""]
     return []
@@ -427,12 +477,38 @@ def resnap(drawing: Drawing, geoms: dict) -> int:
                     ok = False
                 else:
                     ann["center"], ann["r"] = [best[0], best[1]], best[2]
+            elif ann["type"] == "angle":
+                for key in ("l1", "l2"):
+                    ends = []
+                    for q in ann[key]:
+                        hit = nearest_point(g, *q, SNAP)
+                        if hit is None:
+                            break
+                        ends.append([hit[0], hit[1]])
+                    if len(ends) == 2:
+                        ann[key] = ends
+                    else:
+                        ok = False
             elif ann.get("leader_view_point") is not None:
                 hit = nearest_point(g, *ann["leader_view_point"], SNAP)
                 ok = hit is not None or ann.get("leader_free", False)
             ann["detached"] = not ok
             detached += int(not ok)
     return detached
+
+
+def next_letter(drawing: Drawing) -> str:
+    """The next free view letter (A, B, ... skipping I, O and Q, as drafting practice does)."""
+    used = {v.ref.get("letter") for s in drawing.sheets for v in s.views if v.kind != "standard"}
+    for c in "ABCDEFGHJKLMNPRSTUVWXYZ":
+        if c not in used:
+            return c
+    n = 2
+    while True:
+        for c in "ABCDEFGHJKLMNPRSTUVWXYZ":
+            if c * n not in used:
+                return c * n
+        n += 1
 
 
 # ---- generation ----------------------------------------------------------------------------

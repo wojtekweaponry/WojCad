@@ -399,6 +399,9 @@ class FakeKernel(GeometryKernel):
             out += [("line", c[k], c[(k + 1) % 4]) for k in range(4)]
         return out, []
 
+    def section_view(self, shapes, toward, xdir, origin):
+        raise KernelError("The test kernel cannot draw sections.")
+
     def face_profile(self, face):
         raise KernelError("Picking is not available in the test kernel.")
 

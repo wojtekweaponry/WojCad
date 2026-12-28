@@ -92,7 +92,7 @@ def export_dxf(session, path: str) -> dict:
         target = path if len(d.sheets) == 1 else f"{base}_sheet{i + 1}{ext or '.dxf'}"
         doc = ezdxf.new("R2010", setup=True)
         doc.units = ezdxf.units.MM
-        for name, colour, ltype in (("BORDER", 7, "CONTINUOUS"), ("VISIBLE", 7, "CONTINUOUS"),
+        for name, colour, ltype in (("BORDER", 7, "CONTINUOUS"), ("VISIBLE", 7, "CONTINUOUS"), ("HATCH", 8, "CONTINUOUS"),
                                     ("HIDDEN", 8, "DASHED"), ("CENTER", 5, "CENTER"), ("DIMENSIONS", 5, "CONTINUOUS"),
                                     ("NOTES", 5, "CONTINUOUS"), ("TITLE", 7, "CONTINUOUS")):
             doc.layers.add(name, color=colour, linetype=ltype if ltype in doc.linetypes else "CONTINUOUS")
@@ -122,11 +122,28 @@ def _write_sheet(msp, session, sheet) -> dict:
         g = session.geoms[v.id]
         for layer, entities in (("VISIBLE", g.visible), ("HIDDEN", g.hidden if v.hidden else [])):
             for e in entities:
-                _entity(msp, e, v, layer)
-                counts[layer] += 1
+                if g.clip is not None:
+                    counts[layer] += _clipped(msp, e, v, layer, g.clip)
+                else:
+                    _entity(msp, e, v, layer)
+                    counts[layer] += 1
+        if g.clip is not None:
+            msp.add_circle(to_paper(v, g.clip[0], g.clip[1]), g.clip[2] * v.scale, dxfattribs={"layer": "NOTES"})
+        if g.hatch:
+            hatch = msp.add_hatch(dxfattribs={"layer": "HATCH"})
+            hatch.set_pattern_fill("ANSI31", scale=0.5 * th)
+            for loop in g.hatch:
+                pts = [to_paper(v, *q) for q in loop]
+                if g.clip is not None:
+                    c = to_paper(v, g.clip[0], g.clip[1])
+                    if not all(math.hypot(q[0] - c[0], q[1] - c[1]) <= g.clip[2] * v.scale for q in pts):
+                        continue                     # a detail keeps only the hatching fully inside it
+                hatch.paths.add_polyline_path(pts, is_closed=True)
         x0, y0, x1, _ = session.view_bounds_paper(v)
         from forgecad.drafting.model import VIEW_NAMES, scale_text
-        msp.add_text(v.label or f"{VIEW_NAMES[v.orient]}   SCALE {scale_text(v.scale)}", height=0.7 * th,
+        letter = v.ref.get("letter", "")
+        name = {"section": f"SECTION {letter}-{letter}", "detail": f"DETAIL {letter}"}.get(v.kind, VIEW_NAMES.get(v.orient, ""))
+        msp.add_text(v.label or f"{name}   SCALE {scale_text(v.scale)}", height=0.7 * th,
                      dxfattribs={"layer": "NOTES"}).set_placement(((x0 + x1) / 2, y0 - 2.2 * th),
                                                                   align=_align("MIDDLE_CENTER"))
     for ann in sheet.annotations:
@@ -166,6 +183,36 @@ def _entity(msp, e, v, layer):
         msp.add_arc(to_paper(v, *e[1]), e[2] * v.scale, e[3], e[4], dxfattribs=attrs)
 
 
+def _clipped(msp, e, v, layer, clip) -> int:
+    """Write the part of an entity inside a detail's circle (as polylines); returns how
+    many curves were written."""
+    from forgecad.exchange.drawing import _points
+    cx, cy, r = clip
+    if e[0] == "line":
+        (x1, y1), (x2, y2) = e[1], e[2]
+        pts = [(x1 + (x2 - x1) * i / 64, y1 + (y2 - y1) * i / 64) for i in range(65)]
+    elif e[0] == "circle":
+        (ox, oy), rr = e[1], e[2]
+        pts = [(ox + rr * math.cos(2 * math.pi * i / 96), oy + rr * math.sin(2 * math.pi * i / 96)) for i in range(97)]
+    else:
+        pts = _points(e) if e[0] == "arc" else list(e[1])
+    runs, run = [], []
+    for q in pts:
+        if math.hypot(q[0] - cx, q[1] - cy) <= r:
+            run.append(to_paper(v, *q))
+        elif run:
+            runs.append(run)
+            run = []
+    if run:
+        runs.append(run)
+    n = 0
+    for run in runs:
+        if len(run) >= 2:
+            msp.add_lwpolyline(run, dxfattribs={"layer": layer})
+            n += 1
+    return n
+
+
 def _annotation(msp, session, sheet, ann, th) -> bool:
     d = session.drawing
     view = next((v for v in sheet.views if v.id == ann.get("view")), None)
@@ -200,6 +247,13 @@ def _annotation(msp, session, sheet, ann, th) -> bool:
             for k, extra in enumerate(rows[1:], start=1):
                 msp.add_text(extra, height=0.75 * th, dxfattribs={"layer": "NOTES"}).set_placement(
                     (at[0], at[1] - 1.6 * 0.75 * th * k), align=_align("MIDDLE_CENTER"))
+        return True
+    if t == "angle" and view is not None:
+        l1 = [to_paper(view, *q) for q in ann["l1"]]
+        l2 = [to_paper(view, *q) for q in ann["l2"]]
+        dim = msp.add_angular_dim_2l(base=to_paper(view, *ann["at"]), line1=l1, line2=l2, text=rows[0],
+                                     override=style_over, dxfattribs=attrs)
+        dim.render()
         return True
     if t in ("note", "balloon"):
         at = ann["sheet_at"]

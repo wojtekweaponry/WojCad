@@ -28,7 +28,7 @@ from forgecad.drafting.model import to_paper, to_view
 from forgecad.drafting.render import paper_transform, render_sheet
 
 TOOLS = ("select", "dimension", "horizontal", "vertical", "aligned", "radius", "diameter", "hole", "note",
-         "leader", "balloon")
+         "leader", "balloon", "angle", "section", "detail")
 PROMPTS = {
     "select": "Select: click a dimension, note or view; drag to move; Delete removes; double-click edits text.",
     "dimension": "Dimension: click the first point (ends, midpoints and centres snap).",
@@ -41,6 +41,9 @@ PROMPTS = {
     "note": "Note: click where the note goes.",
     "leader": "Leader note: click what the note points at.",
     "balloon": "Balloon: click the part it points at.",
+    "angle": "Angle: click the first straight edge.",
+    "section": "Section: click one end of the cutting line across a view (centres and ends snap).",
+    "detail": "Detail: click the middle of the area to enlarge.",
 }
 
 
@@ -225,6 +228,28 @@ class SheetCanvas(QWidget):
                     edge = to_paper(v, cx + r, cy)
                     ann = self.session.add_circle_note(sheet, self.tool, edge, (x, y), thread, reach=0.01)
                     self._done(ann, PROMPTS[self.tool])
+            elif self.tool in ("angle", "section", "detail"):
+                self._clicks.append((x, y))
+                if len(self._clicks) < 3:
+                    self.message.emit({"angle": ("Click the second straight edge.", "Click where the angle goes."),
+                                       "section": ("Click the other end of the cutting line.",
+                                                   "Click where the section view goes (on this sheet)."),
+                                       "detail": ("Click to set the size of the circle.",
+                                                  "Click where the enlarged detail goes.")}[self.tool][len(self._clicks) - 1])
+                    return
+                a, b, c = self._clicks
+                self._clicks = []
+                if self.tool == "angle":
+                    ann = self.session.add_angle(sheet, a, b, c, self.reach())
+                    self._done(ann, PROMPTS["angle"])
+                else:
+                    if self.tool == "section":
+                        v = self.session.add_section_view(sheet, a, b, c, reach=self.reach())
+                    else:
+                        v = self.session.add_detail_view(sheet, a, b, c, reach=self.reach())
+                    self.selected, self.selected_view = "", v.id
+                    self.changed.emit()
+                    self.message.emit(f"Added {('section ' + v.ref['letter'] + '-' + v.ref['letter']) if v.kind == 'section' else 'detail ' + v.ref['letter']}.")
             elif self.tool == "note":
                 text = self.ask_text("Note")
                 if text:
