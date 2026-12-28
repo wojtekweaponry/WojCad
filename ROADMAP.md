@@ -89,6 +89,12 @@ sketch-based features (like Solid Edge's synchronous + ordered modes).
    constraint solver; there is no open-source equivalent of Siemens' one)
 Depends on viewport selection (M2) and stable face references (M4).
 
+Status after 0.7.0: items 1-3 are done (push/pull up to faces, curved
+push/pull, stretch with neighbours following, edit holes, pockets and slots,
+resize fillets and chamfers, remove features), mostly ported from Pliable.
+Part of item 4 is done: related-face selection (same radius, coplanar,
+coaxial) and symmetric push/pull. Live rules and 3D driving dimensions remain.
+
 ## M6 - Interchange and production use
 - STEP with names, colours and units through XDE (AP242) (M)
 - Legacy Solid Edge parts (M): `.par` is a proprietary format that OCCT
@@ -120,10 +126,12 @@ docs/THIRD_PARTY.md.
 Assemblies, 2D drawings, sheet metal, surfacing, CAM.
 
 Started in 0.5.0: drawings (HLR views with overall dimensions) and 2D
-profile-cutting G-code. Next for these: kerf compensation (OCCT 2D offset),
-detail dimensions and hole callouts on drawings, router mode with tool-radius
-offset and step-downs, then 3-axis toolpaths (opencamlib, LGPL, as a
-separate library).
+profile-cutting G-code. Since then: kerf compensation (0.7.0), sheet-metal
+flat patterns (0.6.0), and 3-axis raster finishing with ForgeCAD's own
+drop-cutter (0.7.0; opencamlib has no wheels for current Python).
+Next: roughing (step-downs / waterline) and rest machining, router mode with
+tool-radius offset for 2D profiles, pattern along a path, detail dimensions
+and hole callouts on drawings.
 
 ## Quick versus substantial
 | Quick (OCCT does the work) | Substantial (design work, not API calls) |

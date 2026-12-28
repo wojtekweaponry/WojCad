@@ -155,7 +155,6 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Parametric variables: named values and expressions (`width/2 + 1in`,
   `sqrt(a**2 + b**2)`) that drive feature parameters and sketch dimensions.
 - Move / rotate bodies.
-- Measure; materials and mass.
 - History tree with failed/blocked/suppressed states; every edit a validated,
   logged, undoable command; incremental recompute; autosave and recovery.
 - STEP (with body names), IGES and STL export, each verified by read-back;
@@ -172,13 +171,16 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Profile-cutting G-code for plasma, laser and waterjet: holes first, lead-ins
   from the scrap side, cut direction for the good side, kerf compensation,
   checked by replaying the program. Always dry-run in your controller.
+- Measuring that knows holes, fillets and centre distances; body mass in the
+  chosen material.
 - AI/scripting: command catalogue and JSON script runner.
 
-## Known limitations (0.6.0)
+## Known limitations (0.7.0)
 
 - Interactive viewport and 3D picking not yet verified on a real screen.
-- Push/pull moves flat faces and offsets curved ones (cylinders, cones);
-  moving faces with neighbours stretching, and live rules, are not done yet. Sketch on face supports X/Y/Z-facing faces.
+- Direct editing has push/pull, stretch, hole / pocket / fillet edits and
+  related-face selection; live rules (keep concentric, tangent ...) and 3D
+  driving dimensions are not done yet. Sketch on face supports X/Y/Z-facing faces.
 - Picked faces are remembered as geometric rules, so an upstream change that
   moves a face can make a later edit miss it; the edit then fails visibly
   rather than hitting the wrong face.
@@ -188,8 +190,11 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Linux needs X11 or XWayland for the viewport.
 - Flat patterns need straight bends and corner relief where flanges meet;
   K-factor is one value per part.
-- G-code has no router (Z / tool-radius) mode;
-  drawings show overall dimensions only.
+- 2D profile G-code has no router (Z / tool-radius) mode; 3D milling is
+  finishing passes only (no roughing step-downs yet); drawings show overall
+  dimensions only.
+- Rhino .3dm export writes meshes (rhino3dm cannot write trimmed NURBS);
+  use STEP for exact geometry.
 
 ## Project layout
 

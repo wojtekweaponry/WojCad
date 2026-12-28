@@ -7,7 +7,7 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
-## Unreleased
+## 0.7.0 - 2026-12-27
 
 ### Added
 - 3D milling: File > Export 3D Finishing G-code (mill). Parallel zig-zag
