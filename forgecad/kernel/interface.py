@@ -308,6 +308,20 @@ class GeometryKernel(ABC):
         nothing is added."""
 
     @abstractmethod
+    def dimension_value(self, shape: Shape, kind: str, faces: Sequence[dict]) -> tuple[float, float]:
+        """A dimension on the solid and how it responds to push/pull of its first face:
+        (current value, change per mm of push/pull). kind "distance": two parallel
+        flat faces (the first moves); "radius": one cylindrical face (a hole's radius
+        falls as its wall is pulled in)."""
+
+    @abstractmethod
+    def drive_dimension(self, shape: Shape, kind: str, faces: Sequence[dict], value: float,
+                        rules: Sequence[str] = ()) -> tuple[Shape, float]:
+        """Push/pull the first face of the dimension (with live `rules`) until the
+        dimension reads `value`; the result is measured again and refused unless it
+        does. Returns (shape, value before)."""
+
+    @abstractmethod
     def equal_holes(self, shape: Shape, face: dict) -> list[dict]:
         """One face rule per hole whose wall has the same radius as the hole wall matched
         by `face` (that hole first), for editing them all alike."""

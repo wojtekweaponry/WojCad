@@ -242,6 +242,7 @@ class MainWindow(QMainWindow):
         self.act_sel_related = a("Select Re&lated Faces...", self.select_related, "Ctrl+L")
         self.act_sel_symmetric = a("S&ymmetric Push/Pull...", self.symmetric_pushpull_selection)
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
+        self.act_sel_dim = a("Driving &Dimension (pick the face to move first)...", self.dimension_selection, "Shift+D")
         self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
         self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
         self.act_sel_shell = a("&Shell, Leaving Selected Faces Open...", self.shell_selection)
@@ -262,6 +263,7 @@ class MainWindow(QMainWindow):
                                 self.act_sel_resize_round,
                                 self.act_sel_remove_feature])
         select_menu.addSeparator()
+        select_menu.addAction(self.act_sel_dim)
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_symmetric, self.act_sel_stretch, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
                                 self.act_sel_dxf, self.act_sel_gcode, self.act_sel_flat])
@@ -493,7 +495,7 @@ class MainWindow(QMainWindow):
                     self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch, self.act_sel_upto,
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
                     self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch,
-                    self.act_sel_resize_round, self.act_sel_edit_cut, self.act_sel_related,
+                    self.act_sel_resize_round, self.act_sel_edit_cut, self.act_sel_related, self.act_sel_dim,
                     self.act_sel_symmetric, self.act_sel_thread):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
@@ -1088,6 +1090,33 @@ class MainWindow(QMainWindow):
         if distance:
             self._after_create(self._run(lambda: self.session.execute(
                 CreatePushPull(picked[0], picked[1], distance, None, True, self._live_rules()))))
+
+    def dimension_selection(self) -> None:
+        """Two flat faces: their distance, the first one moving. One cylindrical face: its radius."""
+        items = []
+        for fid, sub in self._picked:
+            try:
+                kind, rule = self.kernel.selector_for(sub)
+            except ForgeCadError as exc:
+                self._say(str(exc))
+                return
+            if kind == "face":
+                items.append((fid, rule))
+        if not items or len({fid for fid, _r in items}) != 1 or len(items) > 2:
+            self._say("Pick two parallel flat faces (the one to move first) or one hole / boss wall, on one body.")
+            return
+        body_id, faces = items[0][0], [r for _f, r in items]
+        kind = "distance" if len(faces) == 2 else "radius"
+        body = self.session.document.find(body_id)
+        current = self._run(lambda: self.kernel.dimension_value(body.result, kind, faces))
+        if current is None:
+            return
+        label = "Distance between the faces (mm):" if kind == "distance" else "Radius (mm):"
+        value = self._value("Driving dimension", f"{label}\n(now {current[0]:.4g} mm)", round(current[0], 4), 0.0001)
+        if value:
+            from forgecad.commands.modeling import CreateDimension
+            self._after_create(self._run(lambda: self.session.execute(
+                CreateDimension(body_id, kind, faces, value, self._live_rules()))))
 
     def pushpull_up_to_selection(self) -> None:
         """The faces picked first move until they reach the face picked last."""

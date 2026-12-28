@@ -627,3 +627,24 @@ def test_rebuild_from_mesh_action(app, fake_kernel, monkeypatch):
     assert said[-1] == "Rebuilt: 3 x round R1."
     s.document.dirty = False
     win.close()
+
+
+def test_driving_dimension_action(app, fake_kernel, monkeypatch):
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    b = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})["feature_id"]
+    rules = {"top": {"select": "plane", "normal": "Z", "value": 10.0}, "bottom": {"select": "plane", "normal": "Z", "value": 0.0}}
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", rules[sub.native]))
+    win._picked = [(b, Shape("top")), (b, Shape("bottom"))]
+    asked = []
+    monkeypatch.setattr(win, "_value", lambda title, label, value, low=0: asked.append((label, value)) or 25.0)
+    win.dimension_selection()
+    assert "now 10 mm" in asked[-1][0] and asked[-1][1] == 10.0
+    dim = [f for f in s.document.features if f.type_name == "dimension"][-1]
+    assert dim.params_to_dict()["value"] == 25.0 and dim.params_to_dict()["rules"] == ["coplanar"]
+    assert dim.result.native["volume"] == pytest.approx(30000.0)
+    s.document.dirty = False
+    win.close()

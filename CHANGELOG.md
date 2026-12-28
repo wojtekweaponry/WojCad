@@ -10,6 +10,15 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Driving dimensions on the solid (Selection > Driving Dimension, Shift+D):
+  pick two parallel flat faces (the one to move first) for a distance, or one
+  hole / boss wall for its radius, and type the value. The face moves (with
+  the live rules switched on) and the dimension stays in the feature tree:
+  edit its value in the properties panel or bind it to a variable and the
+  part follows. Every result is measured again and refused unless it reads
+  the value. Works on imported and STL-rebuilt solids too. Tests: wall
+  distances both ways round, coplanar faces following, one hole and all
+  equal holes to a new radius, non-parallel faces refused.
 - Mesh to features: STL imports now come back with real holes, counterbores,
   blind holes, bosses and rounds instead of strips of flat facets. Facet
   strips are fitted to cylinders (diameters snapped to 0.001 mm when the file

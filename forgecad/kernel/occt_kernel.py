@@ -370,6 +370,82 @@ class OcctKernel(GeometryKernel):
         subs = list(faces["any"]) if "any" in faces else [faces]
         return {"any": subs + extra}, len(extra)
 
+    def dimension_value(self, shape: Shape, kind: str, faces: Sequence[dict]) -> tuple[float, float]:
+        from forgecad.kernel import occt_relations as rel
+        if kind == "distance":
+            if len(faces) != 2:
+                raise KernelError("A distance needs two faces: the one that moves and the one it is measured from.")
+            picked = []
+            for rule in faces:
+                found = self._select_faces(shape, rule)
+                if not found:
+                    raise KernelError("A face of the dimension is no longer on the body.")
+                face = found[0][0]
+                normal = rel.planar_normal(face)
+                if normal is None:
+                    raise KernelError("Distances are measured between flat faces.")
+                point = BRepAdaptor_Surface(face).Plane().Location()
+                picked.append((normal, point))
+            (na, pa), (nb, pb) = picked
+            if abs(abs(na.Dot(nb)) - 1.0) > 1e-9:
+                raise KernelError("The two faces are not parallel.")
+            signed = (pa.X() - pb.X()) * na.X() + (pa.Y() - pb.Y()) * na.Y() + (pa.Z() - pb.Z()) * na.Z()
+            if abs(signed) < 1e-9:
+                raise KernelError("The two faces lie in one plane.")
+            return abs(signed), (1.0 if signed > 0 else -1.0)
+        if kind == "radius":
+            if len(faces) != 1:
+                raise KernelError("A radius needs one cylindrical face.")
+            found = self._select_faces(shape, faces[0])
+            if not found:
+                raise KernelError("The face of the dimension is no longer on the body.")
+            key = rel._cylinder_key(found[0][0])
+            if key is None:
+                raise KernelError("A radius is measured on a cylindrical face.")
+            return key[0], (1.0 if key[3] else -1.0)
+        raise KernelError(f"Unknown dimension kind '{kind}'.")
+
+    def drive_dimension(self, shape: Shape, kind: str, faces: Sequence[dict], value: float,
+                        rules: Sequence[str] = ()) -> tuple[Shape, float]:
+        from forgecad.kernel import occt_relations as rel
+        if not value > 0:
+            raise KernelError("The dimension must be greater than zero.")
+        before, gain = self.dimension_value(shape, kind, faces)
+        move = (value - before) * gain
+        if abs(move) < 1e-9:
+            return shape, before
+        face = self._select_faces(shape, faces[0])[0][0]
+        moving, _added = self.live_faces(shape, faces[0], rules) if rules else (faces[0], 0)
+        result, _n = self.push_pull(shape, moving, move)
+        # find the moved face by geometry: the same kind of face, shifted along its
+        # normal by `move` (flat) or grown by `move` (cylinder), and measure again
+        if kind == "distance":
+            n = rel.planar_normal(face)
+            box = Bnd_Box()
+            BRepBndLib.Add_s(face, box)
+            lo, hi = box.CornerMin(), box.CornerMax()
+            d = (n.X() * move, n.Y() * move, n.Z() * move)
+            grow = abs(move) + 1e-4                 # neighbours may stretch the face sideways
+            within = [lo.X() + d[0] - grow, lo.Y() + d[1] - grow, lo.Z() + d[2] - grow,
+                      hi.X() + d[0] + grow, hi.Y() + d[1] + grow, hi.Z() + d[2] + grow]
+            moved = {"select": "plane", "normal": [n.X(), n.Y(), n.Z()], "within": within}
+            centre = BRepAdaptor_Surface(face).Plane().Location()
+            target_point = (centre.X() + d[0], centre.Y() + d[1], centre.Z() + d[2])
+            candidates = [f for f, *_r in self._select_faces(result, moved)
+                          if abs(_plane_offset(f, n) - (n.X() * target_point[0] + n.Y() * target_point[1]
+                                                        + n.Z() * target_point[2])) < 1e-7]
+        else:
+            key = rel._cylinder_key(face)
+            radius = key[0] + (move if key[3] else -move)
+            candidates = [f for f, *_r in self._select_faces(result, {"select": "cylinder", "radius": radius})
+                          if rel._same_line(rel._cylinder_key(f)[1:3], key[1:3])]
+        if not candidates:
+            raise KernelError("After the change the moved face could not be found again; refusing it.")
+        after, _g = self.dimension_value(result, kind, [self.selector_for(Shape(candidates[0]))[1]] + list(faces[1:]))
+        if abs(after - value) > 1e-6 * max(1.0, value):
+            raise KernelError(f"The dimension came out at {after:.6g} mm instead of {value:g} mm; refusing it.")
+        return result, before
+
     def equal_holes(self, shape: Shape, face: dict) -> list[dict]:
         from forgecad.kernel import occt_features as ff
         from forgecad.kernel import occt_relations as rel
@@ -1511,3 +1587,9 @@ def _same_measures(after, before, rel: float = 1e-6) -> bool:
     fused shapes are only about 1e-7 exact)."""
     return (abs(after[0] - before[0]) <= rel * max(abs(before[0]), 1e-9)
             and abs(after[1] - before[1]) <= rel * max(before[1], 1e-9))
+
+
+def _plane_offset(face, normal) -> float:
+    """Signed offset of a flat face's plane along `normal`."""
+    p = BRepAdaptor_Surface(face).Plane().Location()
+    return normal.X() * p.X() + normal.Y() * p.Y() + normal.Z() * p.Z()

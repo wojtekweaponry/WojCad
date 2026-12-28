@@ -630,6 +630,73 @@ class PlaneCutFeature(Feature):
 
 
 @register_feature
+class DrivingDimensionFeature(Feature):
+    """A dimension on the solid that drives it (synchronous-style): the distance
+    between two parallel flat faces, or the radius of a hole or boss. Editing the
+    value moves the first face (with live rules) until the dimension reads it; the
+    result is measured again and refused unless it does."""
+
+    type_name = "dimension"
+    display_type = "Driving dimension"
+    produces_body = True
+    KINDS = (("distance", "Distance between faces"), ("radius", "Radius"))
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target = ""
+        self.kind = "distance"
+        self.faces: list[dict] = []
+        self.value = 1.0
+        self.rules: list[str] = []
+        self.before = 0.0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        label = "Distance (mm)" if self.kind == "distance" else "Radius (mm)"
+        return [ParamSpec("value", label, "length", 1e-6)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        from forgecad.core.errors import KernelError
+        from forgecad.kernel.interface import check_live_rules
+        merged = {**self.params_to_dict(), **params}
+        target = merged.get("target")
+        if not isinstance(target, str) or not target:
+            raise FeatureError("Choose the body the dimension is on.")
+        kind = merged.get("kind")
+        if kind not in dict(self.KINDS):
+            raise FeatureError("A driving dimension is a distance or a radius.")
+        faces = merged.get("faces")
+        need = 2 if kind == "distance" else 1
+        if not isinstance(faces, list) or len(faces) != need:
+            raise FeatureError(f"A {kind} dimension needs {need} face{'s' if need > 1 else ''}.")
+        faces = [_check_faces(f) for f in faces]
+        value = require_number(merged, "value")
+        if not value > 0:
+            raise FeatureError("The dimension must be greater than zero.")
+        try:
+            rules = check_live_rules(merged.get("rules"))
+        except KernelError as exc:
+            raise FeatureError(str(exc)) from None
+        self.target, self.kind, self.faces, self.value, self.rules = target, kind, faces, value, rules
+
+    def params_to_dict(self) -> dict[str, Any]:
+        out = {"target": self.target, "kind": self.kind, "faces": [dict(f) for f in self.faces], "value": self.value}
+        if self.rules:
+            out["rules"] = list(self.rules)
+        return out
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        shape, self.before = ctx.kernel.drive_dimension(_body(ctx, self.target).result, self.kind, self.faces,
+                                                        self.value, self.rules)
+        return shape
+
+
+@register_feature
 class MeshToFeaturesFeature(Feature):
     """Rebuild facet strips of a mesh-made body (STL) as true holes, bosses and rounds."""
 

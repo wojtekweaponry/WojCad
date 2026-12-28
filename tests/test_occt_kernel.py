@@ -1504,3 +1504,47 @@ def test_mesh_to_features_leaves_what_it_cannot_fit_on_occt(occt_kernel, tmp_pat
     shape, done, skipped = occt_kernel.mesh_to_features(mesh)
     # a countersink's cone is not recognised yet: the hole under it must not be forced
     assert done == [] and skipped == ["hole R3.3"] and shape is mesh
+
+
+# --- driving dimensions ------------------------------------------------------------------------
+def _z(v):
+    return {"select": "plane", "normal": "Z", "value": v}
+
+
+def test_driving_distance_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    box = _box(s)
+    dim = _run(s, command="create_dimension", target=box, faces=[_z(10.0), _z(0.0)], value=15.0)["feature_id"]
+    f = s.document.find(dim)
+    assert f.before == pytest.approx(10.0) and _vol(s, occt_kernel, dim) == pytest.approx(18000.0)
+    _run(s, command="set_feature_params", feature_id=dim, params={"value": 6.0})
+    assert _vol(s, occt_kernel, dim) == pytest.approx(7200.0)
+    # the moving face's normal points away from the other face either way round
+    left = {"select": "plane", "normal": "X", "value": 0.0}
+    right = {"select": "plane", "normal": "X", "value": 40.0}
+    wide = _run(s, command="create_dimension", target=dim, faces=[left, right], value=50.0)["feature_id"]
+    assert _vol(s, occt_kernel, wide) == pytest.approx(50 * 30 * 6.0)
+    assert occt_kernel.signature(s.document.find(wide).result).bbox[0] == pytest.approx(-10.0)
+    moved_left = {"select": "plane", "normal": "X", "value": -10.0}
+    bad = _run(s, command="create_dimension", target=wide, faces=[_z(6.0), moved_left], value=5.0)["feature_id"]
+    assert s.document.find(bad).status == FeatureStatus.FAILED and "parallel" in s.document.find(bad).message
+
+
+def test_driving_distance_with_live_rule_and_radius_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    body = _slotted_box(s)
+    left_top = {"select": "plane", "normal": "Z", "value": 10.0, "within": [-0.1, -0.1, 9.9, 15.1, 30.1, 10.1]}
+    dim = _run(s, command="create_dimension", target=body, faces=[left_top, _z(0.0)], value=12.0,
+               rules=["coplanar"])["feature_id"]
+    assert _vol(s, occt_kernel, dim) == pytest.approx(12000 - 1200 + 2 * 15 * 30 * 2)
+    t = Session(occt_kernel)
+    base, top = _plate_marks(t)
+    hid = _run(t, command="create_hole", sketch_id=top, target=base, size="M6")["feature_id"]
+    wall = {"select": "cylinder", "radius": 3.3, "within": [6.6, 6.6, -0.1, 13.4, 13.4, 10.1]}
+    one = _run(t, command="create_dimension", target=hid, kind="radius", faces=[wall], value=4.0)["feature_id"]
+    assert t.document.find(one).before == pytest.approx(3.3)
+    assert _vol(t, occt_kernel, one) == pytest.approx(12000 - math.pi * (16 + 3.3 ** 2) * 10, rel=1e-7)
+    t.undo()
+    both = _run(t, command="create_dimension", target=hid, kind="radius", faces=[wall], value=4.0,
+                rules=["equal_radius"])["feature_id"]
+    assert _vol(t, occt_kernel, both) == pytest.approx(12000 - 2 * math.pi * 16 * 10, rel=1e-7)

@@ -478,6 +478,21 @@ class FakeKernel(GeometryKernel):
         check_face_selector(faces)
         return faces, len(rules)
 
+    def dimension_value(self, shape, kind, faces):
+        """Stand-in: the distance between two Z faces given by their "value"s; radius from the rule."""
+        if kind == "distance":
+            a, b = faces
+            return abs(a["value"] - b["value"]), (1.0 if a["value"] > b["value"] else -1.0)
+        if kind == "radius":
+            return faces[0]["radius"], -1.0
+        raise KernelError(f"Unknown dimension kind '{kind}'.")
+
+    def drive_dimension(self, shape, kind, faces, value, rules=()):
+        before, gain = self.dimension_value(shape, kind, faces)
+        n = dict(shape.native)
+        n["volume"] = n["volume"] * value / before if kind == "distance" else n["volume"]
+        return Shape(n), before
+
     def equal_holes(self, shape, face):
         return [face, {**face, "copy": 1}]
 

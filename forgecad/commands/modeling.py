@@ -729,6 +729,34 @@ class CreatePlaneCut(Command):
 
 @register_command
 @dataclass
+class CreateDimension(Command):
+    """A driving dimension on a body: "distance" between two parallel flat faces (the
+    first moves) or "radius" of a hole or boss, held at `value` mm."""
+
+    name = "create_dimension"
+    label = "Driving dimension"
+    target: str = ""
+    kind: str = "distance"
+    faces: list = field(default_factory=list)
+    value: float = 1.0
+    rules: list = field(default_factory=list)
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {"target": self.target, "kind": self.kind, "faces": self.faces, "value": self.value}
+        if self.rules:
+            params["rules"] = list(self.rules)
+        base = "Distance" if self.kind == "distance" else "Radius"
+        feature = create_feature("dimension", document.new_feature_id(), document.unique_name(base), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateMeshToFeatures(Command):
     """Rebuild the facet strips of a mesh-made body (STL) as true holes, bosses and rounds."""
 
