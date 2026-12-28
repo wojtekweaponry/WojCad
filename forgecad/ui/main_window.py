@@ -172,7 +172,6 @@ class MainWindow(QMainWindow):
         self.act_export_raster = a("Export 3D &Finishing G-code (mill)...", self.export_raster_gcode)
         self.act_export_set = a("Export Se&t (several formats at once)...", self.export_set)
         self.act_export_set_again = a("Export Set A&gain", self.export_set_again, "Ctrl+Shift+E")
-        self.act_open_assembly = a("Open &Assembly (view, check, export)...", self.open_assembly)
         self.act_export_drawing = a("Export &Drawing (DXF + printable SVG)...", self.export_drawing, "Ctrl+D")
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl, self.act_export_3mf, self.act_export_3dm]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
@@ -182,7 +181,6 @@ class MainWindow(QMainWindow):
         file_menu.addActions([self.act_export_set, self.act_export_set_again])
         file_menu.addAction(self.act_export_section)
         file_menu.addAction(self.act_export_raster)
-        file_menu.addAction(self.act_open_assembly)
         file_menu.addAction(self.act_export_drawing)
         file_menu.addAction(self.act_batch)
         file_menu.addSeparator()
@@ -384,6 +382,18 @@ class MainWindow(QMainWindow):
         model_menu.addSeparator()
         model_menu.addAction(a("Material...", self.choose_material))
 
+        asm_menu = mb.addMenu("&Assembly")
+        self.act_new_assembly = asm_menu.addAction("&New Assembly from Parts...", self.new_assembly)
+        self.act_open_assembly = asm_menu.addAction("&Open Assembly...", self.open_assembly)
+        self.act_add_part = asm_menu.addAction("&Add Part...", self.add_assembly_part)
+        asm_menu.addSeparator()
+        self.act_asm_mate = asm_menu.addAction("&Mate (faces touching)", lambda: self.assembly_mate("mate"))
+        self.act_asm_align = asm_menu.addAction("A&lign (faces flush)", lambda: self.assembly_mate("align"))
+        self.act_asm_axial = asm_menu.addAction("A&xial (same axis)", lambda: self.assembly_mate("axial"))
+        self.act_asm_undo = asm_menu.addAction("&Remove Last Mate", self.remove_last_mate)
+        asm_menu.addSeparator()
+        self.act_asm_check = asm_menu.addAction("Check &Interference", self.check_interference)
+        self.act_asm_step = asm_menu.addAction("&Export Assembly STEP...", self.export_assembly_step)
         view_menu = mb.addMenu("&View")
         self._view_actions = []
         for key, name in (("1", "front"), ("Ctrl+1", "back"), ("3", "right"), ("Ctrl+3", "left"),
@@ -498,6 +508,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _set_session(self, session: Session) -> None:
+        self._assembly = None            # an assembly view is replaced by whatever opens next
         if self._slot is not None:
             self._slot.clear()
         self.session = session
@@ -1924,40 +1935,208 @@ class MainWindow(QMainWindow):
             self._say(report["summary"])
             QMessageBox.information(self, APP_NAME, report["summary"])
 
+    # --- assemblies: part files placed by mates ------------------------------------
+    # The assembly is its own file (.fcasm); the view is a document with one body per
+    # component, rebuilt after every change. Part files are never changed from here.
     def open_assembly(self, path: str | None = None) -> None:
-        """Solve an assembly file and show its placed parts as a new document (one body
-        per component, named after it), ready to check and export as STEP."""
+        """Solve an assembly file and show its placed parts, one body per component."""
         if not self._confirm_discard():
             return
         if path is None:
             path, _ = QFileDialog.getOpenFileName(self, "Open assembly", "", "ForgeCAD assemblies (*.fcasm)")
             if not path:
                 return
-        from forgecad.assembly.model import interference, load_assembly, solve
+        from forgecad.assembly.model import load_assembly
+        asm = self._run(lambda: load_assembly(path))
+        if asm is not None:
+            self._show_assembly(asm)
+
+    def new_assembly(self, parts: list[str] | None = None, path: str | None = None) -> None:
+        """Start an assembly from part files; the first one stays fixed (grounded)."""
+        if not self._confirm_discard():
+            return
+        if parts is None:
+            parts, _ = QFileDialog.getOpenFileNames(self, "Parts for the assembly (the first stays fixed)", "",
+                                                    "Parts (*.fcad *.step *.stp *.iges *.igs *.stl *.3dm)")
+            if not parts:
+                return
+        if path is None:
+            folder = os.path.dirname(parts[0])
+            path, _ = QFileDialog.getSaveFileName(self, "Save assembly as", os.path.join(folder, "assembly.fcasm"),
+                                                  "ForgeCAD assemblies (*.fcasm)")
+            if not path:
+                return
+        if not path.lower().endswith(".fcasm"):
+            path += ".fcasm"
+        from forgecad.assembly.model import Assembly, save_assembly
+        asm = Assembly(path=path)
+        for i, part in enumerate(parts):
+            asm.add(self._component_name(asm, part), self._relative(part, path), grounded=(i == 0))
+        if self._show_assembly(asm):
+            self._run(lambda: save_assembly(asm, path))
+
+    @staticmethod
+    def _component_name(asm, part: str) -> str:
+        base = os.path.splitext(os.path.basename(part))[0] or "part"
+        names = {c.name for c in asm.components}
+        name, n = base, 1
+        while name in names:
+            n += 1
+            name = f"{base} ({n})"
+        return name
+
+    @staticmethod
+    def _relative(part: str, asm_path: str) -> str:
+        try:
+            return os.path.relpath(part, os.path.dirname(os.path.abspath(asm_path)))
+        except ValueError:                 # another drive on Windows
+            return os.path.abspath(part)
+
+    def add_assembly_part(self, part: str | None = None) -> None:
+        if not self._assembly:
+            self._say("Open or start an assembly first (Assembly menu).")
+            return
+        if part is None:
+            part, _ = QFileDialog.getOpenFileName(self, "Add part", os.path.dirname(self._assembly.path),
+                                                  "Parts (*.fcad *.step *.stp *.iges *.igs *.stl *.3dm)")
+            if not part:
+                return
+        asm = self._assembly
+        name = self._component_name(asm, part)
+        asm.add(name, self._relative(part, asm.path))
+        if not self._save_and_show(asm, f"Added {name}. Pick a face on it and a face on a placed part, "
+                                        "then choose a mate."):
+            asm.components.pop()
+
+    def assembly_mate(self, kind: str) -> None:
+        """Two faces picked on two components: the first one's part moves to meet the second."""
+        if not self._assembly:
+            self._say("Open or start an assembly first (Assembly menu).")
+            return
+        from forgecad.assembly.model import part_face
+        items = []
+        for fid, sub in self._picked:
+            try:
+                what, rule = self.kernel.selector_for(sub)
+            except ForgeCadError:
+                continue
+            if what == "face" and fid in self._asm_bodies:
+                items.append((self._asm_bodies[fid], rule))
+        if len(items) != 2 or items[0][0] == items[1][0]:
+            self._say("Pick a face on the part that should move, then a face on the part it goes to.")
+            return
+        asm = self._assembly
+        offset = 0.0
+        if kind in ("mate", "align"):
+            offset = self._value("Gap", "Gap between the faces (mm, 0 for touching / flush):", 0.0, -1e6)
+            if offset is None:
+                return
+
+        def faces():
+            out = []
+            for name, rule in items:
+                comp = asm.component(name)
+                out.append(part_face(self.kernel, self._asm_parts[name], comp.placement,
+                                     self._asm_result["placed"][name], rule))
+            return out
+        found = self._run(faces)
+        if not found:
+            return
+        try:
+            asm.mate(kind, items[0][0], found[0], items[1][0], found[1], offset)
+        except ForgeCadError as exc:
+            self._say(str(exc))
+            return
+        if not self._save_and_show(asm, f"{kind.capitalize()}: {items[0][0]} to {items[1][0]}."):
+            asm.mates.pop()                    # it could not be solved: the assembly stays as it was
+
+    def remove_last_mate(self) -> None:
+        if not self._assembly or not self._assembly.mates:
+            self._say("There is no mate to remove.")
+            return
+        m = self._assembly.mates.pop()
+        if not self._save_and_show(self._assembly, f"Removed the {m.kind} mate between {m.a} and {m.b}."):
+            self._assembly.mates.append(m)
+
+    def check_interference(self) -> None:
+        if not self._assembly:
+            self._say("Open or start an assembly first (Assembly menu).")
+            return
+        from forgecad.assembly.model import interference
+        clashes = self._run(lambda: interference(self.kernel, self._asm_result["placed"], tol=1e-3))
+        if clashes is None:
+            return
+        text = ("No interference: no two parts share any volume." if not clashes else
+                "Interference: " + "; ".join(f"{a} and {b} overlap by {v:.3f} mm³" for a, b, v in clashes) + ".")
+        self._say(text)
+        QMessageBox.information(self, APP_NAME, text)
+
+    def export_assembly_step(self, path: str | None = None) -> None:
+        if not self._assembly:
+            self._say("Open or start an assembly first (Assembly menu).")
+            return
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "Export assembly STEP",
+                                                  os.path.splitext(self._assembly.path)[0] + ".step",
+                                                  "STEP (*.step *.stp)")
+            if not path:
+                return
+        from forgecad.assembly.model import export_step
+        report = self._run(lambda: export_step(self._assembly, self.kernel, path))
+        if report is not None:
+            self._say(report.summary())
+
+    def _save_and_show(self, asm, message: str) -> bool:
+        """Solve and show the changed assembly, then save it. False (nothing saved) when
+        it cannot be solved or written."""
+        from forgecad.assembly.model import save_assembly
+        before = [list(map(list, c.placement)) for c in asm.components]
+        if not self._show_assembly(asm, self._asm_parts):
+            for c, p in zip(asm.components, before):
+                c.placement = p
+            return False
+        if self._run(lambda: save_assembly(asm, asm.path) or True) is None:
+            return False
+        self._say(message)
+        return True
+
+    def _show_assembly(self, asm, parts=None) -> bool:
+        from forgecad.assembly.model import interference, load_parts, solve
         from forgecad.document.session import Session
         from forgecad.features.base import create_feature
         from forgecad.features.engine import recompute
 
         def build():
-            asm = load_assembly(path)
-            result = solve(asm, self.kernel)
+            have = dict(parts or {})
+            missing = [c for c in asm.components if c.name not in have]
+            if missing:
+                from forgecad.assembly.model import Assembly
+                have.update(load_parts(Assembly(missing, [], asm.path), self.kernel))
+            result = solve(asm, self.kernel, have)
             session = Session(self.kernel)
+            bodies = {}
             for name, shape in result["placed"].items():
+                fid = session.document.new_feature_id()
                 session.document.add_feature(create_feature(
-                    "imported_body", session.document.new_feature_id(), name,
-                    {"source": name, "brep": self.kernel.serialize(shape)}))
+                    "imported_body", fid, name, {"source": name, "brep": self.kernel.serialize(shape)}))
+                bodies[fid] = name
             recompute(session.document, self.kernel)
+            session.document.name = os.path.splitext(os.path.basename(asm.path))[0] or "assembly"
             session.document.dirty = False
-            return session, result, interference(self.kernel, result["placed"], tol=1e-3)
+            return session, result, have, bodies, interference(self.kernel, result["placed"], tol=1e-3)
         built = self._run(build)
         if not built:
-            return
-        session, result, clashes = built
+            return False
+        session, result, have, bodies, clashes = built
         self._set_session(session)
-        for line in result["report"] + result["problems"]:
+        self._assembly, self._asm_parts, self._asm_result, self._asm_bodies = asm, have, result, bodies
+        for line in result["report"]:
             self._say(line)
+        for line in result["problems"]:
+            self._say("Problem: " + line + " Use Assembly > Remove Last Mate to take it back.")
         self._say("No interference." if not clashes else
-                  "; ".join(f"{a} and {b} overlap by {v:.3f} mm³" for a, b, v in clashes))
+                  "Interference: " + "; ".join(f"{a} and {b} overlap by {v:.3f} mm³" for a, b, v in clashes))
+        return True
 
     def export_raster_gcode(self) -> None:
         from forgecad.ui.dialogs import RasterDialog

@@ -10,6 +10,18 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Assembly menu: New Assembly from Parts (the first part stays fixed), Open
+  Assembly, Add Part, then Mate, Align and Axial by picking a face on the
+  part that should move and a face on the part it goes to (Mate and Align
+  ask for a gap). Faces picked on a part that has already moved are stored
+  in that part's own terms, so the mate still holds when it moves again.
+  Every change is solved before it is saved; a mate that cannot be solved
+  is taken back. Remove Last Mate, Check Interference and Export Assembly
+  STEP. Part files are never changed from the assembly. Test (real kernel,
+  driving the window): a cap mated onto a base, then aligned flush on two
+  sides by picking its faces after it moved, lands at exactly
+  (30,20,10)-(40,30,15); the saved file reopens the same; removing a mate
+  and exporting STEP work.
 - Export sets (File > Export Set, then Export Set Again, Ctrl+Shift+E):
   pick any of STEP, IGES, STL, 3MF, Rhino 3DM and a DXF/SVG drawing, and
   one click writes them all into "<part> exports" next to the part (or a

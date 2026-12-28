@@ -336,6 +336,27 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
     return {"placed": shapes, "unplaced": unplaced, "problems": problems, "report": report}
 
 
+def part_face(kernel: GeometryKernel, part: Shape, placement, placed: Shape, rule: dict) -> dict:
+    """A face picked on a placed component (rule in assembly coordinates) as a rule on
+    the part in its own coordinates, so the mate still finds it after the part moves."""
+    m = np.array(placement, float)
+    if np.allclose(m, np.array(IDENTITY)):
+        return dict(rule)
+    hint = kernel.face_hint(placed, rule)
+    if hint is None:
+        raise AssemblyError("That face could not be found on the part.")
+    R, t = m[:, :3], m[:, 3]
+    local = dict(hint)
+    for key in ("normal", "axis"):
+        if key in hint:
+            local[key] = (R.T @ np.array(hint[key], float)).tolist()
+    local["centre"] = (R.T @ (np.array(hint["centre"], float) - t)).tolist()
+    try:
+        return kernel.refind_face(part, local)
+    except KernelError as exc:
+        raise AssemblyError(f"That face could not be found on the part file: {exc}") from None
+
+
 def interference(kernel: GeometryKernel, shapes: dict[str, Shape], tol: float = 1e-6) -> list[tuple[str, str, float]]:
     """Pairs of components that overlap, with the volume they share."""
     names = list(shapes)

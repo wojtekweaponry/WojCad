@@ -142,8 +142,9 @@ flat patterns (0.6.0), and 3-axis raster finishing with ForgeCAD's own
 drop-cutter (0.7.0; opencamlib has no wheels for current Python).
 Assemblies started after 0.9.0: parts placed by mate, align and axial
 mates, interference check, STEP export, File > Open Assembly and a
-command-line tool. Next: picking mates by clicking faces in the 3D view, an
-assembly tree with show/hide, and parts that move within limits.
+command-line tool. Mates are made by picking faces (Assembly menu). Next: an assembly tree
+with show/hide, opening a part from the assembly to edit it, and parts that
+move within limits.
 Next: roughing (step-downs / waterline) and rest machining, router mode with
 tool-radius offset for 2D profiles, pattern along a path, detail dimensions
 and hole callouts on drawings.

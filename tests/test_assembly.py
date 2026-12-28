@@ -118,3 +118,55 @@ def test_assemble_command_line_on_occt(occt_kernel, tmp_path, capsys):
     save_assembly(asm, asm.path)
     main([asm.path])
     assert "INTERFERENCE: base and cap share 2400.000 mm^3" in capsys.readouterr().out
+
+
+def test_mate_by_picking_faces_in_the_window_on_occt(occt_kernel, tmp_path, monkeypatch):
+    """New assembly from two parts, then three mates made by picking faces, as a user would."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from forgecad.ui.main_window import MainWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    _block(occt_kernel, tmp_path / "base.fcad", 40.0, 30.0, 10.0)
+    _block(occt_kernel, tmp_path / "cap.fcad", 10.0, 10.0, 5.0)
+    win = MainWindow(occt_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    monkeypatch.setattr("forgecad.ui.widgets.ask_length", lambda *a, **k: 0.0)
+    win.new_assembly([str(tmp_path / "base.fcad"), str(tmp_path / "cap.fcad")], str(tmp_path / "a.fcasm"))
+    assert (tmp_path / "a.fcasm").exists()
+
+    def face(name, test):
+        fid = next(f for f, n in win._asm_bodies.items() if n == name)
+        shape = win._asm_result["placed"][name]
+        for f in occt_kernel.subshapes(shape, "face"):
+            rule = occt_kernel.selector_for(f)[1]
+            if test(rule):
+                return fid, f
+        raise AssertionError(f"no such face on {name}")
+
+    def plane(normal, value):
+        return lambda r: r.get("select") == "plane" and r.get("normal") == normal and r.get("value") == pytest.approx(value)
+
+    # cap's bottom onto base's top: the cap rises to z = 10..15
+    win._picked = [face("cap", plane("Z", 0.0)), face("base", plane("Z", 10.0))]
+    win.assembly_mate("mate")
+    assert occt_kernel.signature(win._asm_result["placed"]["cap"]).bbox[2] == pytest.approx(10.0)
+    # now the cap has moved: its faces are picked where they are now, and stored in its own terms
+    win._picked = [face("cap", plane("X", 10.0)), face("base", plane("X", 40.0))]
+    win.assembly_mate("align")
+    win._picked = [face("cap", plane("Y", 10.0)), face("base", plane("Y", 30.0))]
+    win.assembly_mate("align")
+    bb = occt_kernel.signature(win._asm_result["placed"]["cap"]).bbox
+    assert bb == pytest.approx((30.0, 20.0, 10.0, 40.0, 30.0, 15.0), abs=1e-6)
+    # it was saved: reopening gives the same placement
+    from forgecad.assembly import load_assembly, solve
+    again = solve(load_assembly(str(tmp_path / "a.fcasm")), occt_kernel)
+    assert occt_kernel.signature(again["placed"]["cap"]).bbox == pytest.approx(bb, abs=1e-6)
+    win.remove_last_mate()
+    assert len(load_assembly(str(tmp_path / "a.fcasm")).mates) == 2
+    win.export_assembly_step(str(tmp_path / "a.step"))
+    assert any("verified" in line.lower() for line in said)
+    win.close()
