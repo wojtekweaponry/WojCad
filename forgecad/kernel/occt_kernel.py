@@ -1476,6 +1476,106 @@ class OcctKernel(GeometryKernel):
             n = (-n[0], -n[1], -n[2])
         return _frame(Plane((c.X(), c.Y(), c.Z()), x, n))
 
+    def reference_plane(self, shape: Shape | None, kind: str, params: dict) -> Plane:
+        from forgecad.kernel import occt_relations as rel
+
+        def need(name):
+            if name not in params:
+                raise KernelError(f"A {kind} plane needs '{name}'.")
+            return params[name]
+
+        def unit(v):
+            length = math.sqrt(sum(c * c for c in v))
+            if length < 1e-12:
+                raise KernelError("Those points or faces do not fix a plane.")
+            return tuple(c / length for c in v)
+
+        def cross(a, b):
+            return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+        if kind == "points":
+            p1, p2, p3 = (tuple(float(c) for c in need(k)) for k in ("p1", "p2", "p3"))
+            u = tuple(b - a for a, b in zip(p1, p2))
+            w = tuple(b - a for a, b in zip(p1, p3))
+            n = unit(cross(u, w))
+            return _frame(Plane(p1, unit(u), n))
+        if shape is None:
+            raise KernelError(f"A {kind} plane is made from a body's faces or edges.")
+        if kind == "offset":
+            base = self.face_frame(shape, need("face"))
+            return base.offset(float(params.get("distance", 0.0)))
+        if kind == "mid":
+            a = self.face_frame(shape, need("face"))
+            b = self.face_frame(shape, need("face2"))
+            if abs(abs(sum(x * y for x, y in zip(a.normal, b.normal))) - 1.0) > 1e-9:
+                raise KernelError("A midplane needs two parallel flat faces.")
+            gap = sum(n * (q - p) for n, p, q in zip(a.normal, a.origin, b.origin))
+            if abs(gap) < 1e-9:
+                raise KernelError("The two faces lie in one plane.")
+            origin = tuple(p + n * gap / 2 for p, n in zip(a.origin, a.normal))
+            return _frame(Plane(origin, a.x_dir, a.normal))
+        if kind == "angle":
+            edges = self._select_edges(shape, need("edge"))
+            lines = [e for e in edges if BRepAdaptor_Curve(e).GetType() == GeomAbs_Line]
+            if len(lines) != 1:
+                raise KernelError("Pick one straight edge for the plane to turn about.")
+            curve = BRepAdaptor_Curve(lines[0])
+            d = curve.Line().Direction()
+            axis = (d.X(), d.Y(), d.Z())
+            m = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2)
+            base = self.face_frame(shape, need("face"))
+            if abs(sum(a * b for a, b in zip(axis, base.normal))) > 1e-9:
+                raise KernelError("The edge must lie in the face the angle is measured from.")
+            a = math.radians(float(need("angle")))
+            # turn the face's normal about the edge by the angle
+            n0 = base.normal
+            k = axis
+            kxn = cross(k, n0)
+            n = tuple(c * math.cos(a) + x * math.sin(a) for c, x in zip(n0, kxn))
+            return _frame(Plane((m.X(), m.Y(), m.Z()), axis, unit(n)))
+        if kind == "tangent":
+            chosen = self._select_faces(shape, need("face"))
+            if len(chosen) != 1:
+                raise KernelError("Pick one cylindrical face for the tangent plane.")
+            key = rel._cylinder_key(chosen[0][0])
+            if key is None:
+                raise KernelError("A tangent plane touches a cylindrical face.")
+            surf = BRepAdaptor_Surface(chosen[0][0]).Cylinder()
+            ax = surf.Axis()
+            a_dir = (ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z())
+            if a_dir[max(range(3), key=lambda i: abs(a_dir[i]))] < 0:
+                a_dir = tuple(-c for c in a_dir)      # angles count anticlockwise seen from +axis
+            ref = (0.0, 1.0, 0.0) if abs(a_dir[0]) > 0.9 else (1.0, 0.0, 0.0)
+            dot = sum(x * y for x, y in zip(ref, a_dir))
+            u = unit(tuple(r - dot * d for r, d in zip(ref, a_dir)))
+            v = cross(a_dir, u)
+            ang = math.radians(float(params.get("angle", 0.0)))
+            radial = tuple(math.cos(ang) * x + math.sin(ang) * y for x, y in zip(u, v))
+            box = Bnd_Box()
+            BRepBndLib.Add_s(chosen[0][0], box)
+            x0, y0, z0, x1, y1, z1 = box.Get()
+            mid = ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+            loc = ax.Location()
+            base = (loc.X(), loc.Y(), loc.Z())
+            t = sum((m - b) * d for m, b, d in zip(mid, base, a_dir))
+            r = surf.Radius()
+            origin = tuple(b + t * d + r * q for b, d, q in zip(base, a_dir, radial))
+            return _frame(Plane(origin, a_dir, radial))
+        raise KernelError(f"Unknown reference plane kind '{kind}'.")
+
+    def point_of(self, sub: Shape) -> tuple[float, float, float]:
+        native = sub.native
+        if native.ShapeType() == ta.TopAbs_VERTEX:
+            p = BRep_Tool.Pnt_s(TopoDS.Vertex_s(native))
+            return (p.X(), p.Y(), p.Z())
+        props = GProp_GProps()
+        if native.ShapeType() == ta.TopAbs_EDGE:
+            BRepGProp.LinearProperties_s(native, props)
+        else:
+            BRepGProp.SurfaceProperties_s(native, props)
+        c = props.CentreOfMass()
+        return (c.X(), c.Y(), c.Z())
+
     def project_edges(self, shape: Shape, rules: Sequence[dict], plane: Plane) -> list[tuple]:
         edges = []
         for rule in rules:

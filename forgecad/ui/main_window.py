@@ -332,6 +332,12 @@ class MainWindow(QMainWindow):
         self.act_mesh_features.setStatusTip("Turn the facet strips of an STL body back into true holes, bosses and rounds")
         self.act_scale_body = a("Sc&ale Body...", self.scale_body)
         self.act_thin_wall = a("&Thin Wall from Sketch...", self.thin_wall)
+        self.act_plane_offset = a("Plane &Offset from Face...", lambda: self.reference_plane("offset"))
+        self.act_plane_angle = a("Plane at &Angle through Edge...", lambda: self.reference_plane("angle"))
+        self.act_plane_tangent = a("Plane &Tangent to Cylinder...", lambda: self.reference_plane("tangent"))
+        self.act_plane_mid = a("&Midplane between Faces", lambda: self.reference_plane("mid"))
+        self.act_plane_points = a("Plane through &3 Points", lambda: self.reference_plane("points"))
+        self.act_sketch_on_plane = a("New Sketch on &Reference Plane...", self.sketch_on_reference_plane)
         self.act_body_colour = a("Body &Colour...", self.body_colour)
         self.act_rib = a("&Rib...", self.rib)
         self.act_path_pattern = a("Pattern Along &Path...", self.path_pattern)
@@ -339,11 +345,18 @@ class MainWindow(QMainWindow):
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
         self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut, self.act_mesh_features,
                                 self.act_thin_wall, self.act_rib, self.act_path_pattern,
-                                self.act_body_colour]
+                                self.act_body_colour, self.act_plane_offset, self.act_plane_angle,
+                                self.act_plane_tangent, self.act_plane_mid, self.act_plane_points,
+                                self.act_sketch_on_plane]
         model_menu.addActions([self.act_extrude, self.act_cut, self.act_revolve, self.act_revolved_cut, self.act_helical])
         model_menu.addSeparator()
         model_menu.addActions([self.act_hole, self.act_fillet, self.act_chamfer])
         model_menu.addSeparator()
+        planes_menu = model_menu.addMenu("Reference &Planes")
+        planes_menu.addActions([self.act_plane_offset, self.act_plane_angle, self.act_plane_tangent,
+                                self.act_plane_mid, self.act_plane_points])
+        planes_menu.addSeparator()
+        planes_menu.addAction(self.act_sketch_on_plane)
         model_menu.addActions([self.act_thin_wall, self.act_rib])
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_path_pattern,
                                self.act_move_body,
@@ -1463,6 +1476,76 @@ class MainWindow(QMainWindow):
             self._run(lambda: self.session.execute_dict(
                 {"command": "set_body_colour", "target": target, "colour": chosen.name().upper()}))
             self._refresh()
+
+    _PLANE_PICKS = {"offset": "one flat face", "angle": "one straight edge and the flat face it lies on",
+                    "tangent": "one cylindrical face", "mid": "two parallel flat faces",
+                    "points": "three points (corners, edge middles or face centres)"}
+
+    def reference_plane(self, kind: str) -> None:
+        """A construction plane from what is picked in the 3D view."""
+        faces, edges, bodies = [], [], set()
+        for fid, sub in self._picked:
+            if kind == "points":
+                continue
+            try:
+                what, rule = self.kernel.selector_for(sub)
+            except ForgeCadError:
+                continue
+            (faces if what == "face" else edges).append(rule)
+            bodies.add(fid)
+        hint = f"For this plane pick {self._PLANE_PICKS[kind]} in the 3D view first."
+        params: dict = {}
+        target = bodies.pop() if len(bodies) == 1 else ""
+        if kind == "points":
+            if len(self._picked) != 3:
+                self._say(hint)
+                return
+            points = self._run(lambda: [list(self.kernel.point_of(sub)) for _f, sub in self._picked])
+            if not points:
+                return
+            params = {"p1": points[0], "p2": points[1], "p3": points[2]}
+        elif not target or bodies:
+            self._say(hint)
+            return
+        elif kind == "offset" and len(faces) == 1:
+            distance = self._value("Offset plane", "Distance out from the face (mm, - goes into the part):", 10.0)
+            if distance is None:
+                return
+            params = {"face": faces[0], "distance": distance}
+        elif kind == "angle" and len(faces) == 1 and len(edges) == 1:
+            angle = self._value("Plane at angle", "Angle from the face, turning about the edge (degrees):", 45.0)
+            if angle is None:
+                return
+            params = {"edge": edges[0], "face": faces[0], "angle": angle}
+        elif kind == "tangent" and len(faces) == 1:
+            angle = self._value("Tangent plane", "Where round the cylinder (degrees; 0 = toward +X):", 0.0)
+            if angle is None:
+                return
+            params = {"face": faces[0], "angle": angle}
+        elif kind == "mid" and len(faces) == 2:
+            params = {"face": faces[0], "face2": faces[1]}
+        else:
+            self._say(hint)
+            return
+        result = self._run(lambda: self.session.execute_dict(
+            {"command": "create_ref_plane", "kind": kind, "target": target, "params": params}))
+        self._after_create(result)
+        if result:
+            self._say("Plane added. Use Model > Reference Planes > New Sketch on Reference Plane to draw on it.")
+
+    def sketch_on_reference_plane(self) -> None:
+        planes = [f for f in self.session.document.features if f.type_name == "ref_plane"]
+        if not planes:
+            self._say("Make a reference plane first (Model > Reference Planes).")
+            return
+        names = [f.name for f in planes]
+        choice, ok = QInputDialog.getItem(self, "Sketch on plane", "Reference plane:", names, len(names) - 1, False)
+        if not ok:
+            return
+        result = self._run(lambda: self.session.execute_dict(
+            {"command": "create_sketch_on_plane", "plane_id": planes[names.index(choice)].id}))
+        if result:
+            self._enter_sketch(result["feature_id"])
 
     def thin_wall(self) -> None:
         sketch = self._pick_sketch("Thin wall", "Sketch with the lines and arcs of the wall:")

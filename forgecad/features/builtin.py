@@ -26,6 +26,7 @@ class SketchFeature(Feature):
         self.plane_name = "XY"
         self.offset = 0.0
         self.frame: Plane | None = None      # plane "custom": any plane, e.g. a sloped face
+        self.ref = ""                         # a reference plane feature the sketch sits on
         self.sketch = Sketch()
 
     def plane(self) -> Plane:
@@ -34,12 +35,19 @@ class SketchFeature(Feature):
         return base.offset(self.offset)
 
     def dependencies(self) -> list[str]:
-        return []
+        return [self.ref] if self.ref else []
 
     def set_params(self, params: dict[str, Any]) -> None:
         plane = params.get("plane", self.plane_name)
         frame = self.frame
-        if plane == "custom":
+        ref = params.get("ref", self.ref) or ""
+        if not isinstance(ref, str):
+            raise FeatureError("A sketch's reference plane must be a feature id.")
+        if ref and plane != "custom":
+            plane = "custom"
+        if plane == "custom" and ref and "frame" not in params and self.frame is None:
+            frame = Plane((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))   # set when the plane computes
+        elif plane == "custom":
             frame = _check_frame(params.get("frame", _frame_dict(self.frame) if self.frame else None))
         elif plane not in STANDARD_PLANES:
             raise FeatureError(
@@ -48,7 +56,7 @@ class SketchFeature(Feature):
             frame = None
         offset = require_number({"offset": params.get("offset", self.offset)}, "offset")
         sketch = Sketch.from_dict(params["sketch"]) if "sketch" in params else self.sketch
-        self.plane_name, self.offset, self.sketch, self.frame = plane, offset, sketch, frame
+        self.plane_name, self.offset, self.sketch, self.frame, self.ref = plane, offset, sketch, frame, ref
 
     def param_specs(self) -> list[ParamSpec]:
         return [ParamSpec("offset", "Plane offset (mm)", "length")]
@@ -57,9 +65,18 @@ class SketchFeature(Feature):
         out = {"plane": self.plane_name, "offset": self.offset, "sketch": self.sketch.to_dict()}
         if self.frame is not None:
             out["frame"] = _frame_dict(self.frame)
+        if self.ref:
+            out["ref"] = self.ref
         return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
+        if self.ref:
+            plane_feature = ctx.feature(self.ref)
+            if not isinstance(plane_feature, ReferencePlaneFeature):
+                raise FeatureError(f"'{plane_feature.name}' is not a reference plane.")
+            if plane_feature.frame is None:
+                plane_feature.compute(ctx)            # kept from an earlier recompute: work it out again
+            self.frame = plane_feature.frame          # follows the plane when it moves
         return ctx.kernel.wireframe(self.plane(), self.sketch.segments(), self.sketch.circle_tuples(),
                                     self.sketch.arc_tuples())
 
@@ -226,6 +243,82 @@ class ExtrudeFeature(Feature):
             start, length = -distance2, distance + distance2
         tool = ctx.kernel.extrude(source.plane(), regions, start, length)
         return _apply_operation(ctx, self, tool)
+
+
+REF_PLANE_KINDS = ("offset", "angle", "tangent", "mid", "points")
+
+
+@register_feature
+class ReferencePlaneFeature(Feature):
+    """A construction plane to sketch on: offset from a face, at an angle through an
+    edge, tangent to a cylinder, midway between two faces, or through three points.
+    Its faces and edges follow the body (re-found if an earlier change moves them)."""
+
+    type_name = "ref_plane"
+    display_type = "Reference plane"
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.kind = "offset"
+        self.target = ""
+        self.params: dict = {}
+        self.frame: Plane | None = None
+
+    def dependencies(self) -> list[str]:
+        return [self.target] if self.target else []
+
+    def param_specs(self) -> list[ParamSpec]:
+        if self.kind == "offset":
+            return [ParamSpec("distance", "Offset (mm)", "length")]
+        if self.kind in ("angle", "tangent"):
+            return [ParamSpec("angle", "Angle (degrees)", "angle", -360.0, 360.0)]
+        return []
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        kind = merged.get("kind")
+        if kind not in REF_PLANE_KINDS:
+            raise FeatureError("A reference plane is offset, angle, tangent, mid or points.")
+        target = merged.get("target") or ""
+        if kind != "points" and not target:
+            raise FeatureError("This reference plane is made from a body's faces or edges: choose the body.")
+        values = {k: v for k, v in merged.items() if k not in ("kind", "target")}
+        for key in ("distance", "angle"):
+            if key in values:
+                values[key] = require_number(values, key)
+        need = {"offset": ("face",), "angle": ("edge", "face", "angle"), "tangent": ("face",),
+                "mid": ("face", "face2"), "points": ("p1", "p2", "p3")}[kind]
+        missing = [k for k in need if k not in values]
+        if missing:
+            raise FeatureError(f"A {kind} reference plane needs: {', '.join(missing)}.")
+        for key in ("face", "face2"):
+            if key in values:
+                values[key] = _check_faces(values[key])
+        for key in ("p1", "p2", "p3"):
+            if key in values:
+                p = values[key]
+                if not isinstance(p, (list, tuple)) or len(p) != 3:
+                    raise FeatureError("Each point is three numbers (x, y, z in mm).")
+                values[key] = [require_number({"v": c}, "v") for c in p]
+        self.kind, self.target, self.params = kind, target, values
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind, "target": self.target, **{k: v for k, v in self.params.items()}}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        values = dict(self.params)
+        body = _body(ctx, self.target).result if self.target else None
+        if body is not None:
+            for key in ("face", "face2"):
+                if key in values:
+                    values[key] = _attached(ctx, self, body, values[key], key)
+        self.frame = ctx.kernel.reference_plane(body, self.kind, values)
+        size = 25.0
+        if body is not None:
+            b = ctx.kernel.signature(body).bbox
+            size = max(10.0, 0.6 * max(b[3] - b[0], b[4] - b[1], b[5] - b[2]))
+        square = [(-size, -size), (size, -size), (size, size), (-size, size)]
+        return ctx.kernel.wireframe(self.frame, [(square[i], square[(i + 1) % 4]) for i in range(4)], [])
 
 
 @register_feature

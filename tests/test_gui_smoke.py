@@ -800,3 +800,32 @@ def test_body_colour_action(app, fake_kernel, monkeypatch):
     assert b not in s.document.properties.get("colours", {})
     s.document.dirty = False
     win.close()
+
+
+def test_reference_plane_actions(app, fake_kernel, monkeypatch):
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    b = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})["feature_id"]
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win._picked = []
+    win.reference_plane("offset")
+    assert "pick one flat face" in said[-1]
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "plane", "normal": "Z", "value": 10.0}))
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 5.0)
+    win._picked = [(b, Shape("top"))]
+    win.reference_plane("offset")
+    plane = [f for f in s.document.features if f.type_name == "ref_plane"][-1]
+    assert plane.frame.origin == (0.0, 0.0, 15.0)
+    win._picked = [(b, Shape((0.0, 0.0, 0.0))), (b, Shape((1.0, 0.0, 0.0))), (b, Shape((0.0, 1.0, 0.0)))]
+    win.reference_plane("points")
+    assert [f for f in s.document.features if f.type_name == "ref_plane"][-1].params["p2"] == [1.0, 0.0, 0.0]
+    monkeypatch.setattr("forgecad.ui.main_window.QInputDialog.getItem", lambda *a, **k: (plane.name, True))
+    win.sketch_on_reference_plane()
+    sketch = s.document.find(win._active_sketch)
+    assert sketch.ref == plane.id and sketch.plane().origin == (0.0, 0.0, 15.0)
+    s.document.dirty = False
+    win.close()

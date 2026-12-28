@@ -7,6 +7,19 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## Unreleased
+
+### Added
+- Reference planes (Model > Reference Planes), from what is picked in the 3D
+  view: offset from a flat face, at an angle through a straight edge, tangent
+  to a cylinder at a chosen angle round it, midway between two parallel
+  faces, or through three points. New Sketch on Reference Plane draws on one;
+  the sketch, and the extrudes and cuts made from it, follow the plane when
+  its distance or angle is edited or the face it came from moves. Commands
+  `create_ref_plane` and `create_sketch_on_plane`. Tests: a pocket cut from a
+  plane 5 mm above the top (then moved to 3 mm), a flat cut 2 mm into a round
+  bar from a tangent plane, all exact.
+
 ## 0.9.0 - 2026-12-28
 
 ### Added

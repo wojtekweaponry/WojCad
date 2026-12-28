@@ -46,6 +46,50 @@ class CreateSketch(Command):
 
 @register_command
 @dataclass
+class CreateReferencePlane(Command):
+    """A construction plane. kind "offset" {face, distance}, "angle" {edge, face, angle},
+    "tangent" {face, angle}, "mid" {face, face2} on body `target`, or "points" {p1, p2, p3}."""
+
+    name = "create_ref_plane"
+    label = "Reference plane"
+    kind: str = "offset"
+    target: str = ""
+    params: dict = field(default_factory=dict)
+
+    def validate(self, document) -> None:
+        if self.target and self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("ref_plane", document.new_feature_id(), document.unique_name("Plane"),
+                                 {"kind": self.kind, "target": self.target, **self.params})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateSketchOnPlane(Command):
+    """Start a sketch on a reference plane; the sketch follows the plane when it moves."""
+
+    name = "create_sketch_on_plane"
+    label = "Sketch on plane"
+    plane_id: str = ""
+
+    def validate(self, document) -> None:
+        found = document.find(self.plane_id)
+        if found is None or found.type_name != "ref_plane":
+            raise CommandError(f"'{self.plane_id}' is not a reference plane in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("sketch", document.new_feature_id(), document.unique_name("Sketch"),
+                                 {"plane": "custom", "ref": self.plane_id, "offset": 0.0})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateSketchOnFace(Command):
     """Sketch on a flat face of a body, at any slope: the plane is taken from the face
     (normal out of the part, X along its longest straight edge). With `outline`, the

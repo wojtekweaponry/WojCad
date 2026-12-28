@@ -527,6 +527,16 @@ class FakeKernel(GeometryKernel):
             return shape, [], []
         return Shape(n), ["round R1"] * count, []
 
+    def reference_plane(self, shape, kind, params):
+        from forgecad.kernel.types import Plane
+        if kind == "points":
+            return Plane(tuple(params["p1"]), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        base = self.face_frame(shape, params["face"])
+        return base.offset(params.get("distance", 0.0)) if kind == "offset" else base
+
+    def point_of(self, sub):
+        return tuple(sub.native) if isinstance(sub.native, tuple) else (0.0, 0.0, 0.0)
+
     def face_frame(self, shape, face):
         from forgecad.kernel.types import Plane
         if face.get("select") != "plane":

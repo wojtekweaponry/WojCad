@@ -461,6 +461,22 @@ class GeometryKernel(ABC):
         its centre, normal pointing out of the part, X along its longest straight edge."""
 
     @abstractmethod
+    def reference_plane(self, shape: Shape | None, kind: str, params: dict) -> Plane:
+        """A construction plane:
+        "offset"  {face, distance}: parallel to a flat face, `distance` out from it;
+        "angle"   {edge, face, angle}: through a straight edge, turned `angle` degrees
+                  from the flat face the edge lies on;
+        "tangent" {face, angle}: touching a cylinder along the line `angle` degrees
+                  round it (0 = toward +X, or +Y for an X axis);
+        "mid"     {face, face2}: halfway between two parallel flat faces;
+        "points"  {p1, p2, p3}: through three points (mm).
+        Faces and edges are rules on `shape`."""
+
+    @abstractmethod
+    def point_of(self, sub: Shape) -> tuple[float, float, float]:
+        """Coordinates of a picked vertex (or the middle of an edge or face)."""
+
+    @abstractmethod
     def project_edges(self, shape: Shape, rules: Sequence[dict], plane: Plane) -> list[tuple]:
         """Edges of the body projected onto `plane` as 2D curves ("line", "arc",
         "circle", "poly"), from rules {"face": face rule} (its boundary) or

@@ -1741,3 +1741,51 @@ def test_step_keeps_body_colours_on_occt(occt_kernel, tmp_path):
         _run(s, command="set_body_colour", target=box, colour="blue")
     _run(s, command="set_body_colour", target=box, colour="")
     assert box not in s.document.properties["colours"]
+
+
+# --- reference planes -----------------------------------------------------------------------
+def test_reference_planes_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    box = _box(s)                                            # 40 x 30 x 10
+    top = {"select": "plane", "normal": "Z", "value": 10.0}
+    off = _run(s, command="create_ref_plane", kind="offset", target=box, params={"face": top, "distance": 5.0})["feature_id"]
+    plane = s.document.find(off).frame
+    assert plane.origin == pytest.approx((20.0, 15.0, 15.0)) and plane.normal == pytest.approx((0.0, 0.0, 1.0))
+    # sketch on it and cut down into the block
+    sk = _run(s, command="create_sketch_on_plane", plane_id=off)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sk, cx=0.0, cy=0.0, radius=5.0)
+    cut = _run(s, command="create_extrude", sketch_id=sk, distance=8.0, reversed=True, operation="cut", target=box)["feature_id"]
+    assert _vol(s, occt_kernel, cut) == pytest.approx(12000 - math.pi * 25 * 3)
+    # move the plane: the sketch and the cut follow
+    _run(s, command="set_feature_params", feature_id=off, params={"distance": 3.0})
+    assert _vol(s, occt_kernel, cut) == pytest.approx(12000 - math.pi * 25 * 5)
+    front_edge = {"select": "parallel", "axis": "X", "within": [-1, -0.1, 9.9, 41, 0.1, 10.1]}
+    for angle, normal in ((90.0, (0.0, -1.0, 0.0)), (45.0, (0.0, -math.sqrt(0.5), math.sqrt(0.5)))):
+        ang = _run(s, command="create_ref_plane", kind="angle", target=cut,
+                   params={"edge": front_edge, "face": top, "angle": angle})["feature_id"]
+        n = s.document.find(ang).frame.normal
+        assert tuple(abs(c) for c in n) == pytest.approx(tuple(abs(c) for c in normal), abs=1e-9)
+        assert s.document.find(ang).frame.origin[1:] == pytest.approx((0.0, 10.0))
+    mid = _run(s, command="create_ref_plane", kind="mid", target=cut, params={"face": top, "face2": _z(0.0)})["feature_id"]
+    assert s.document.find(mid).frame.origin[2] == pytest.approx(5.0)
+    pts = _run(s, command="create_ref_plane", kind="points",
+               params={"p1": [0, 0, 0], "p2": [10, 0, 10], "p3": [0, 10, 0]})["feature_id"]
+    assert tuple(abs(c) for c in s.document.find(pts).frame.normal) == pytest.approx((math.sqrt(0.5), 0.0, math.sqrt(0.5)))
+    # tangent to a round bar
+    t = Session(occt_kernel)
+    c = _run(t, command="create_sketch", plane="XY")["feature_id"]
+    _run(t, command="sketch_add_circle", sketch_id=c, cx=0.0, cy=0.0, radius=10.0)
+    bar = _run(t, command="create_extrude", sketch_id=c, distance=20.0)["feature_id"]
+    for angle, x, y in ((0.0, 10.0, 0.0), (90.0, 0.0, 10.0)):
+        tan = _run(t, command="create_ref_plane", kind="tangent", target=bar,
+                   params={"face": {"select": "cylinder", "radius": 10.0}, "angle": angle})["feature_id"]
+        f = t.document.find(tan).frame
+        assert f.origin == pytest.approx((x, y, 10.0), abs=1e-9) and f.normal == pytest.approx((x / 10, y / 10, 0.0), abs=1e-9)
+    # a flat spot cut from a tangent plane, 2 mm into the bar
+    flat = _run(t, command="create_ref_plane", kind="tangent", target=bar,
+                params={"face": {"select": "cylinder", "radius": 10.0}, "angle": 0.0})["feature_id"]
+    fs = _run(t, command="create_sketch_on_plane", plane_id=flat)["feature_id"]
+    _run(t, command="sketch_add_rectangle", sketch_id=fs, x1=-30.0, y1=-30.0, x2=30.0, y2=30.0)
+    spot = _run(t, command="create_extrude", sketch_id=fs, distance=2.0, reversed=True, operation="cut", target=bar)["feature_id"]
+    segment = 100 * math.acos(0.8) - 8 * 6       # circular segment 2 mm deep in an R10 circle
+    assert _vol(t, occt_kernel, spot) == pytest.approx(math.pi * 100 * 20 - segment * 20, rel=1e-9)
