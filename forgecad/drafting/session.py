@@ -338,12 +338,25 @@ class DraftSession:
                 x0, y0, x1, y1 = self.view_bounds_paper(view)
                 column_y = y1
                 new = []
-                for r, circles in sorted(sizes, key=lambda e: -max(c[1] for c in e[1])):
+                # smallest first: a stepped hole is called out once, at its through (smallest)
+                # diameter, with its counterbores; its other circles are then passed over
+                taken: list = []
+                planned = []
+                for r, circles in sorted(sizes, key=lambda e: e[0]):
                     if any(same(r, h) for h in have):
                         continue
-                    facts = self.hole_facts(view, *circles[0])
-                    if not facts and self._is_boss(view, *circles[0]):
+                    free = [c for c in circles if not any(math.hypot(c[0] - t[0], c[1] - t[1]) < 1e-2 for t in taken)]
+                    if not free:
                         continue
+                    facts = self.hole_facts(view, *free[0])   # empty when not recognised: plain diameter
+                    if facts.get("stages"):
+                        centres = [(c[0], c[1]) for c in free]
+                        taken += centres
+                        # a plain callout already planned at these centres belongs to this hole
+                        planned = [p for p in planned
+                                   if not any(math.hypot(c[0] - t[0], c[1] - t[1]) < 1e-2 for c in p[1] for t in centres)]
+                    planned.append((r, free, facts))
+                for r, circles, facts in sorted(planned, key=lambda e: -max(c[1] for c in e[1])):
                     cx, cy, cr = max(circles, key=lambda c: (c[1], -c[0]))
                     ann = {"id": new_id(), "type": "hole", "view": view.id, "center": [cx, cy], "r": cr,
                            "count": len(circles), **facts}
@@ -358,20 +371,6 @@ class DraftSession:
         self.change(run)
         return added
 
-    def _is_boss(self, view: View, cx: float, cy: float, r: float) -> bool:
-        toward, xd = (_v(c) for c in DRAWING_VIEWS[view.orient])
-        yd = _cross(toward, xd)
-        centre = [cx * xd[i] + cy * yd[i] for i in range(3)]
-        lo = [centre[i] - (1e6 if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
-        hi = [centre[i] + (1e6 if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
-        for shape in self.shapes:
-            try:
-                return self.kernel.find_feature(shape, {"select": "cylinder", "radius": r,
-                                                        "within": lo + hi}).get("kind") == "boss"
-            except (KernelError, ForgeCadError):
-                continue
-        return False
-
     def hole_facts(self, view: View, cx: float, cy: float, r: float) -> dict:
         """Depth, through and counterbore / countersink of the hole behind a circle,
         found on the 3D part (empty when it is not a hole, e.g. a boss end)."""
@@ -379,9 +378,9 @@ class DraftSession:
         yd = _cross(toward, xd)
         centre = [cx * xd[i] + cy * yd[i] for i in range(3)]
         big = 1e6
-        lo = [centre[i] - (big if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
-        hi = [centre[i] + (big if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
-        rule = {"select": "cylinder", "radius": r, "within": lo + hi}
+        lo = [centre[i] - (big if abs(toward[i]) > 0.5 else r + 0.5) for i in range(3)]
+        hi = [centre[i] + (big if abs(toward[i]) > 0.5 else r + 0.5) for i in range(3)]
+        rule = {"select": "cylinder", "radius": r, "radius_tol": 0.01, "within": lo + hi}
         for shape in self.shapes:
             try:
                 found = self.kernel.find_feature(shape, rule)
@@ -391,6 +390,8 @@ class DraftSession:
                 return {}
             info = found.get("info", {})
             facts = {"through": bool(info.get("through")), "depth": float(info.get("depth", 0.0) or 0.0)}
+            if info.get("diameter"):
+                facts["diameter"] = float(info["diameter"])     # the hole's own (through) diameter
             stages = []
             from forgecad.drafting.model import fmt
             for st in info.get("stages", []):

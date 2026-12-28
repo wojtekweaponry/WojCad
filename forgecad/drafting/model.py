@@ -241,6 +241,23 @@ def view_geometry(visible: list, hidden: list) -> ViewGeometry:
         elif kind == "poly":
             pts = e[1]
             points += [(pts[0][0], pts[0][1], "end"), (pts[-1][0], pts[-1][1], "end")]
+    # arcs that together go all the way round (halves of a hole, one may be hidden) count
+    # as a full circle for snapping and callouts
+    arcs = []
+    for e in visible + hidden:
+        if e[0] == "arc":
+            arcs.append((e[1][0], e[1][1], e[2], ((e[4] - e[3]) % 360.0) or 360.0))
+    used = [False] * len(arcs)
+    for i, (cx, cy, r, _sw) in enumerate(arcs):
+        if used[i]:
+            continue
+        group = [j for j in range(len(arcs)) if not used[j] and abs(arcs[j][2] - r) <= 1e-3
+                 and math.hypot(arcs[j][0] - cx, arcs[j][1] - cy) <= 1e-3]
+        if sum(arcs[j][3] for j in group) >= 359.9:
+            for j in group:
+                used[j] = True
+            if not any(c[3] and abs(c[2] - r) <= 1e-3 and math.hypot(c[0] - cx, c[1] - cy) <= 1e-3 for c in circles):
+                circles.append((cx, cy, r, True))
     # one point per place (the first kind found there wins, ends before mids)
     seen, unique = set(), []
     for x, y, k in points:
@@ -316,13 +333,14 @@ def label(drawing: Drawing, ann: dict) -> list[str]:
         lines = []
         count = int(ann.get("count", 1))
         prefix = f"{count}X " if count > 1 else ""
+        dia = ann.get("diameter") or 2 * ann["r"]
         if ann.get("thread"):
             lines.append(prefix + ann["thread"] + (" THRU" if ann.get("through") else ""))
             if ann.get("depth") and not ann.get("through"):
                 lines[-1] += f" ↧ {fmt(drawing, ann['depth'])}"
-            lines.append(f"(Ø {fmt(drawing, 2 * ann['r'])} DRILL)")
+            lines.append(f"(Ø {fmt(drawing, dia)} DRILL)")
         else:
-            text = prefix + f"Ø {fmt(drawing, 2 * ann['r'])}"
+            text = prefix + f"Ø {fmt(drawing, dia)}"
             if ann.get("through"):
                 text += " THRU"
             elif ann.get("depth"):

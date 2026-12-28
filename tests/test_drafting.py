@@ -216,3 +216,13 @@ def test_make_drawing_command_line_on_occt(occt_kernel, tmp_path, capsys):
     assert "Called out 1 hole size(s)." in out and "out.pdf: 2 pages (B, B)" in out
     assert (tmp_path / "out_sheet2.dxf").exists() and (tmp_path / "out.fcdrw").exists()
     assert main([str(tmp_path / "missing.fcad"), str(tmp_path / "x.pdf")]) == 1
+
+
+def test_two_half_arcs_count_as_a_hole():
+    """A hole drawn as two half arcs (one visible, one hidden) is a full circle for snapping
+    and callouts; arcs that do not close are not."""
+    from forgecad.drafting.model import view_geometry
+    g = view_geometry([("arc", (5.0, 5.0), 2.0, 0.0, 180.0), ("arc", (20.0, 5.0), 1.0, 0.0, 90.0)],
+                      [("arc", (5.0, 5.0), 2.0, 180.0, 360.0)])
+    full = [c for c in g.circles if c[3]]
+    assert len(full) == 1 and full[0][:3] == (5.0, 5.0, 2.0)

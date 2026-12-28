@@ -10,6 +10,31 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Spline-only imports get true geometry. Many IGES (and some STEP) files from
+  other CAD systems store every face as a spline surface and every edge as a
+  spline curve, so holes, flats and rounds are not recognised as such. On
+  import, spline faces that are really planes, cylinders, cones, spheres or
+  tori, and spline edges that are really lines or circles, are now rebuilt as
+  true geometry (OCCT's surface recognition, ForgeCAD's own line and circle
+  fit for edges), in place on a copy so faces, edges and seams keep their
+  topology. Every face must stay valid and keep its area, the whole must be
+  valid and keep its volume (1 part in 10,000, measured by adaptive
+  integration), or that face goes back to its spline and the pass runs again;
+  faces that stay splines are left exactly as they were. The import report
+  says how many faces were rebuilt. This runs before the import's repair pass.
+  Hole recognition, hole callouts with THRU, depth and counterbores, live
+  rules and direct edits now work on such parts. Tested: a filleted block
+  converted to all-spline geometry comes back as 6 planes and 4 cylinders,
+  volume unchanged; checked by hand on a user's spline-only IGES parts (not
+  included): 74 of 78 faces rebuilt, stepped holes called out with their
+  counterbores as on the original drawing.
+- Volumes of parts with spline faces are measured by adaptive integration: the
+  default rule was off by up to about 1 % on spline faces (weights in title
+  blocks, verification of transforms).
+- Drawings: a hole drawn as two half arcs counts as a full circle for snapping
+  and callouts; a stepped hole gets one callout (through diameter plus its
+  counterbores) instead of one per circle; hole callouts use the hole's own
+  diameter; face rules accept "radius_tol" for loose imports.
 - Drafting (Drawing tab and menu): 2D drawings made from a part, kept as their
   own file (.fcdrw) that refers to the part. New Drawing from Part generates
   any of front, back, top, bottom, right, left and isometric views at once,

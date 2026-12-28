@@ -92,9 +92,29 @@ def import_geometry(kernel: GeometryKernel, path: str, heal: str = "auto",
         if converted and os.path.exists(converted):
             os.unlink(converted)
 
+    # spline-only files (common from other CAD systems): true planes, cylinders and cones first,
+    # on the file as it was written, before any repair moves things
+    true_note = ""
+    if merge and fmt not in ("stl",):
+        try:
+            done, facts = kernel.true_geometry(shape)
+            if done is not shape and facts.get("faces_converted"):
+                shape = done
+                kinds = ", ".join(f"{n} {k.lower()}{'s' if n != 1 else ''}" for k, n in sorted(facts["kinds"].items()))
+                left = facts.get("kept_as_splines", 0)
+                true_note = (f"Spline faces rebuilt as true geometry: {facts['faces_converted']} of "
+                             f"{facts['spline_faces']} ({kinds})" + (f"; {left} left as splines" if left else "")
+                             + ". Volume unchanged.")
+            elif facts.get("spline_faces"):
+                true_note = (f"{facts['spline_faces']} spline faces were left as they were"
+                             + (f" ({facts['reason']})." if facts.get("reason") else "."))
+        except KernelError as exc:
+            true_note = f"Spline faces were left as they were ({exc})."
     report = ImportReport(source=name, fmt=fmt, before=kernel.diagnose(shape))
     if note:
         report.notes.append(note)
+    if true_note:
+        report.notes.append(true_note)
     if fmt == "stl":
         report.notes.append("STL is a triangle mesh: flat areas become planar faces, curved areas "
                             "stay faceted. Fine for reference and simple edits, not for exact fits.")

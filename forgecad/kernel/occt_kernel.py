@@ -730,6 +730,16 @@ class OcctKernel(GeometryKernel):
             return {"kind": "axis", "point": p, "dir": d, "radius": key[0]}
         raise KernelError("Mates hold flat faces and round faces (holes, pins, bosses).")
 
+    def true_geometry(self, shape: Shape, tolerance: float = 1e-3) -> tuple[Shape, dict]:
+        from forgecad.kernel import occt_analytic
+        result, report = occt_analytic.convert(shape.native, tolerance)
+        if result is None:
+            return shape, report
+        out = Shape(result)
+        if self.check(out):
+            return shape, {**report, "reason": "the converted shape failed the kernel's own check"}
+        return out, report
+
     def edge_geometry(self, sub: Shape) -> dict:
         if sub.native.ShapeType() != ta.TopAbs_EDGE:
             raise KernelError("That is not an edge.")
@@ -1881,7 +1891,11 @@ class OcctKernel(GeometryKernel):
     @staticmethod
     def _volume(native) -> float:
         props = GProp_GProps()
-        BRepGProp.VolumeProperties_s(native, props)
+        from forgecad.kernel.occt_analytic import spline_faces
+        if spline_faces(native):                 # the default rule is off by up to ~1 % on spline faces
+            BRepGProp.VolumeProperties_s(native, props, 1e-7)
+        else:
+            BRepGProp.VolumeProperties_s(native, props)
         return props.Mass()
 
     @staticmethod

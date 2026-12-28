@@ -1855,3 +1855,28 @@ def test_still_preview_draws_the_model(occt_kernel):
     for name in ("front", "top"):
         view.set_view(name)
         assert not view.grab().isNull()
+
+
+def test_spline_only_part_gets_true_geometry(occt_kernel, tmp_path):
+    """A part written as splines only (as many IGES files are) comes back with true
+    planes and cylinders; volume unchanged; the import says what happened."""
+    from forgecad.kernel.types import Shape
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
+    s = Session(occt_kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 40.0, "y2": 20.0})
+    body = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10.0})["feature_id"]
+    s.execute_dict({"command": "create_fillet", "target": body, "size": 3.0,
+                    "edges": {"select": "parallel", "axis": "Z"}})
+    exact = s.document.bodies()[-1].result
+    spline = Shape(BRepBuilderAPI_NurbsConvert(exact.native, True).Shape())
+    from forgecad.kernel.occt_analytic import spline_faces
+    assert spline_faces(spline.native) == occt_kernel.signature(exact).faces
+    converted, report = occt_kernel.true_geometry(spline)
+    assert converted is not spline
+    assert report["kinds"].get("Plane") == 6 and report["kinds"].get("Cylinder") == 4
+    assert spline_faces(converted.native) == 0
+    assert occt_kernel.signature(converted).volume == pytest.approx(occt_kernel.signature(exact).volume, rel=1e-6)
+    # an exact part is left alone
+    same, rep = occt_kernel.true_geometry(exact)
+    assert same is exact and rep["spline_faces"] == 0

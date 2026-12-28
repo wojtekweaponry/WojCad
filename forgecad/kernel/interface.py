@@ -108,6 +108,7 @@ FACE_SELECTORS = """Face selectors (plain data; the "related faces" idea as rule
                                                      (all coplanar faces at once)
   {"select": "plane", "normal": "Z"}                 every flat face facing +/-Z
   {"select": "cylinder", "radius": 3.3}              cylindrical faces of that radius
+                                                     ("radius_tol": 0.01 to allow for loose imports)
                                                      (every hole/boss of that size)
   {"select": "cylinder"}                             every cylindrical face
   {"select": "cylinder", "axis": "Z"}                cylinders whose axis is parallel to Z
@@ -186,7 +187,7 @@ def face_matches(faces: dict, kind: str, direction, radius: float, bbox, angle: 
         length = math.hypot(*n)
         dot = sum(a * b for a, b in zip(direction, n)) / length
         return abs(abs(dot) - 1.0) < 1e-9
-    if faces.get("radius") is not None and abs(radius - float(faces["radius"])) > 1e-6:
+    if faces.get("radius") is not None and abs(radius - float(faces["radius"])) > float(faces.get("radius_tol", 1e-6)):
         return False
     if faces.get("angle") is not None and abs(angle - float(faces["angle"])) > 1e-6:
         return False
@@ -364,6 +365,14 @@ class GeometryKernel(ABC):
         An edge rule (marked "entity": "edge", optionally "curve": "line"/"circle")
         gives {"kind": "line", "point", "dir", "end"} for a straight edge or
         {"kind": "axis", "point", "dir", "radius", "centre"} for a circular one."""
+
+    @abstractmethod
+    def true_geometry(self, shape: Shape, tolerance: float = 1e-3) -> tuple[Shape, dict]:
+        """Spline faces and edges that are really planes, cylinders, cones, spheres,
+        tori, lines or circles (as many IGES files store them) rebuilt as such:
+        (shape, report with spline_faces, faces_converted, kinds, kept_as_splines).
+        The shape comes back unchanged when nothing converts or the result cannot be
+        vouched for (valid, same volume)."""
 
     @abstractmethod
     def edge_geometry(self, sub: Shape) -> dict:

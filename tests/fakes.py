@@ -515,6 +515,14 @@ class FakeKernel(GeometryKernel):
             raise KernelError(f"Unknown relationship '{kind}'.")
         return shape
 
+    def true_geometry(self, shape, tolerance=1e-3):
+        n = int(shape.native.get("spline_faces", 0))
+        if not n:
+            return shape, {"spline_faces": 0, "faces_converted": 0, "kinds": {}}
+        out = dict(shape.native)
+        out["spline_faces"] = 0
+        return Shape(out), {"spline_faces": n, "faces_converted": n, "kinds": {"Plane": n}, "kept_as_splines": 0}
+
     def edge_geometry(self, sub):
         raise KernelError("The analytic test kernel has no picked edges.")
 
