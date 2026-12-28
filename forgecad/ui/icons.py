@@ -499,6 +499,67 @@ DRAW = {
 }
 
 
+# ---- drafting ----------------------------------------------------------------------------
+def _sheet(p):
+    _poly(p, [(6, 12), (58, 12), (58, 52), (6, 52)], QColor("white"), OUTLINE, 2.5)
+    p.setPen(_pen(DARK, 1.5)); p.drawRect(QRectF(38, 40, 18, 10))                              # noqa: E702
+def _drawing_new(p): _sheet(p); block(p, 22, 44, 10, 10, 10); badge(p, "plus", 50, 14, 9)       # noqa: E704
+def _drawing_open(p): _open(p); _poly(p, [(30, 34), (52, 34), (52, 50), (30, 50)], QColor("white"), OUTLINE, 1.5)  # noqa: E704
+def _views_all(p):                                                                              # noqa: E302
+    for i, (x, y) in enumerate(((4, 4), (20, 14), (36, 24))):
+        _poly(p, [(x, y), (x + 24, y), (x + 24, y + 30), (x, y + 30)], QColor("white"), OUTLINE, 2)
+    block(p, 48, 48, 7, 7, 7)
+def _view_add(p): _sheet(p); _poly(p, [(14, 22), (30, 22), (30, 40), (14, 40)], SOLID_TOP, OUTLINE, 2); badge(p, "plus", 50, 14, 9)  # noqa: E704
+def _sheet_add(p): _sheet(p); badge(p, "plus", 50, 14, 9)                                       # noqa: E704
+def _sheet_size(p): _sheet(p); text(p, "D", 22, 38, 16)                                         # noqa: E704
+def _dim_radius(p):                                                                             # noqa: E302
+    p.setPen(_pen(DARK, 3)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawArc(QRectF(4, 20, 48, 48), 0, 90 * 16)  # noqa: E702
+    arrow(p, 50, 6, 40, 30, RELATE, 2, 6); text(p, "R", 54, 14, 14, RELATE)                    # noqa: E702
+def _dim_diameter(p):                                                                           # noqa: E302
+    p.setPen(_pen(DARK, 3)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(QPointF(28, 36), 18, 18)  # noqa: E702
+    arrow(p, 54, 8, 40, 23, RELATE, 2, 6); text(p, "Ø", 52, 12, 14, RELATE)                    # noqa: E702
+def _hole_callout(p):                                                                           # noqa: E302
+    _poly(p, [(4, 30), (36, 30), (36, 60), (4, 60)], SOLID_TOP, OUTLINE, 2)
+    p.setPen(_pen(DARK, 2)); p.setBrush(QBrush(QColor("white"))); p.drawEllipse(QPointF(20, 45), 8, 8)  # noqa: E702
+    p.setPen(_pen(RELATE, 2)); p.drawLine(QPointF(26, 39), QPointF(40, 18)); p.drawLine(QPointF(40, 18), QPointF(48, 18))  # noqa: E702
+    text(p, "Ø", 54, 16, 12, RELATE)
+def _note(p):                                                                                   # noqa: E302
+    p.setPen(_pen(RELATE, 3))
+    for i in range(3):
+        p.drawLine(QPointF(10, 18 + i * 12), QPointF(54 - i * 8, 18 + i * 12))
+def _leader(p):                                                                                 # noqa: E302
+    _note(p); arrow(p, 34, 44, 10, 58, RELATE, 2, 6)
+def _balloon(p):                                                                                # noqa: E302
+    p.setPen(_pen(RELATE, 3)); p.setBrush(QBrush(QColor("#efe8fb"))); p.drawEllipse(QPointF(40, 22), 15, 15)  # noqa: E702
+    text(p, "1", 40, 28, 16, RELATE); p.setPen(_pen(RELATE, 2)); p.drawLine(QPointF(29, 33), QPointF(10, 54))  # noqa: E702
+    p.setBrush(QBrush(RELATE)); p.drawEllipse(QPointF(10, 54), 3, 3)                           # noqa: E702
+def _title_block(p):                                                                            # noqa: E302
+    _poly(p, [(4, 22), (60, 22), (60, 56), (4, 56)], QColor("white"), OUTLINE, 2.5)
+    p.setPen(_pen(DARK, 1.5)); p.drawLine(QPointF(26, 22), QPointF(26, 56)); p.drawLine(QPointF(26, 38), QPointF(60, 38))  # noqa: E702
+    text(p, "T", 43, 34, 12)
+def _pdf(p): doc(p); text(p, "PDF", 33, 42, 14, CUT)                                             # noqa: E704
+def _refresh(p):                                                                                # noqa: E302
+    p.setPen(_pen(ADD, 4)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawArc(QRectF(12, 12, 40, 40), 30 * 16, 280 * 16)  # noqa: E702
+    arrow(p, 44, 12, 50, 22, ADD, 3, 8)
+def _arrow_select(p): _pick("both")(p)                                                         # noqa: E704
+def _hidden_lines(p):                                                                           # noqa: E302
+    _poly(p, [(8, 12), (56, 12), (56, 52), (8, 52)], SOLID_TOP, OUTLINE, 2.5)
+    p.setPen(_pen(DARK, 2.5, True)); p.drawLine(QPointF(24, 12), QPointF(24, 52)); p.drawLine(QPointF(40, 12), QPointF(40, 52))  # noqa: E702
+def _view_scale(p): _sheet(p); text(p, "2:1", 24, 36, 14, REF)                                   # noqa: E704
+def _close_drawing(p): _sheet(p); badge(p, "cross", 50, 14, 9)                                   # noqa: E704
+def _style(p): text(p, ".xxx", 32, 38, 18, RELATE)                                              # noqa: E704
+
+
+DRAW.update({
+    "drawing_new": _drawing_new, "drawing_open": _drawing_open, "views_all": _views_all, "view_add": _view_add,
+    "sheet_add": _sheet_add, "sheet_size": _sheet_size, "dim_radius": _dim_radius, "dim_diameter": _dim_diameter,
+    "hole_callout": _hole_callout, "note": _note, "leader": _leader, "balloon": _balloon,
+    "title_block": _title_block, "pdf": _pdf, "refresh": _refresh, "select": _arrow_select,
+    "hidden_lines": _hidden_lines, "view_scale": _view_scale, "close_drawing": _close_drawing, "style": _style,
+    "sheet": _sheet,
+})
+
+
 @lru_cache(maxsize=None)
 def icon(name: str) -> QIcon:
     """The named icon at 16-64 px (drawn once at 64 px and scaled by Qt)."""

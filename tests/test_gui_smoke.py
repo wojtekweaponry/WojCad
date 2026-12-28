@@ -911,7 +911,7 @@ def test_ribbon_layout_and_sketch_mode(app, fake_kernel):
     from forgecad.ui.icons import DRAW, icon
     win = MainWindow(fake_kernel, use_3d_viewport=False)
     tabs = [win.ribbon.tabText(i) for i in range(win.ribbon.count())]
-    assert tabs == ["Home", "Sketch", "Features", "Direct Edit", "Assembly", "Export", "View"]
+    assert tabs == ["Home", "Sketch", "Features", "Direct Edit", "Assembly", "Export", "Drawing", "View"]
     shown = win.ribbon.actions_shown()
     for act in (win.act_extrude, win.act_cut, win.act_hole, win.act_sel_pushpull, win.act_asm_insert,
                 win.act_asm_center, win.act_export_set, win.act_finish, *win._tool_actions.values(),

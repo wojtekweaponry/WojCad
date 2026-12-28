@@ -81,6 +81,15 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.stack.addWidget(self.viewport)
         self.stack.addWidget(self.canvas)
+        from forgecad.ui.drawing_editor import DrawingEditor
+        self.drawing_editor = DrawingEditor()
+        self.stack.addWidget(self.drawing_editor)
+        self.drawing_editor.message.connect(lambda text: self.statusBar().showMessage(text, 30000))
+        self.drawing_editor.changed.connect(self._drawing_changed)
+        self.drawing_editor.add_button.clicked.connect(lambda: self.drawing_add_sheet())
+        canvas = self.drawing_editor.canvas
+        canvas.ask_text = self._ask_drawing_text
+        canvas.ask_thread = self._ask_thread
         centre = QWidget()
         column = QVBoxLayout(centre)
         column.setContentsMargins(0, 0, 0, 0)
@@ -406,6 +415,59 @@ class MainWindow(QMainWindow):
         self.act_material = a("Material...", self.choose_material)
         model_menu.addAction(self.act_material)
 
+        dwg_menu = mb.addMenu("&Drawing")
+        self.act_dwg_new = a("&New Drawing from Part...", self.new_drawing)
+        self.act_dwg_open = a("&Open Drawing...", self.open_drawing)
+        self.act_dwg_save = a("&Save Drawing", self.save_drawing)
+        self.act_dwg_save_as = a("Save Drawing &As...", lambda: self.save_drawing(ask=True))
+        self.act_dwg_close = a("&Close Drawing", self.close_drawing)
+        self.act_dwg_generate = a("Add &Standard Views...", self.drawing_generate)
+        self.act_dwg_add_view = a("Add &View...", self.drawing_add_view)
+        self.act_dwg_scale = a("View S&cale...", self.drawing_view_scale)
+        self.act_dwg_hidden = a("Show / Hide &Hidden Lines", self.drawing_toggle_hidden)
+        self.act_dwg_sheet_add = a("Add S&heet", self.drawing_add_sheet)
+        self.act_dwg_sheet_size = a("Sheet Si&ze...", self.drawing_sheet_size)
+        self.act_dwg_sheet_delete = a("Delete Sheet", self.drawing_delete_sheet)
+        self.act_dwg_callouts = a("Call Out All &Holes on This Sheet", self.drawing_callout_holes)
+        self.act_dwg_undo = a("Undo (Drawing)", self.drawing_undo)
+        self.act_dwg_redo = a("Redo (Drawing)", self.drawing_redo)
+        self.act_dwg_delete = a("Delete Selected", lambda: self.drawing_editor.canvas.delete_selected())
+        self.act_dwg_edit = a("Edit Selected Text...", lambda: self.drawing_editor.canvas.edit_selected())
+        self.act_dwg_refresh = a("&Refresh from Part", self.drawing_refresh)
+        self.act_dwg_title = a("&Title Block...", self.drawing_title_block)
+        self.act_dwg_style = a("&Units and Style...", self.drawing_style)
+        self.act_dwg_pdf = a("Export &PDF (all sheets)...", self.drawing_export_pdf)
+        self.act_dwg_dxf = a("Export D&XF (one per sheet)...", self.drawing_export_dxf)
+        self._dwg_tools = {}
+        tool_group = QActionGroup(self)
+        for tool, text in (("select", "Select"), ("dimension", "Smart Dimension"), ("horizontal", "Horizontal Dimension"),
+                           ("vertical", "Vertical Dimension"), ("aligned", "Aligned Dimension"),
+                           ("radius", "Radius"), ("diameter", "Diameter"), ("hole", "Hole Callout"),
+                           ("note", "Note"), ("leader", "Leader Note"), ("balloon", "Balloon")):
+            act = a(text, lambda t=tool: self.drawing_editor.canvas.set_tool(t), None, True)
+            tool_group.addAction(act)
+            self._dwg_tools[tool] = act
+        self._dwg_tools["select"].setChecked(True)
+        self._drawing_actions = [self.act_dwg_save, self.act_dwg_save_as, self.act_dwg_close, self.act_dwg_generate,
+                                 self.act_dwg_add_view, self.act_dwg_scale, self.act_dwg_hidden,
+                                 self.act_dwg_sheet_add, self.act_dwg_sheet_size, self.act_dwg_sheet_delete,
+                                 self.act_dwg_callouts, self.act_dwg_undo, self.act_dwg_redo, self.act_dwg_delete,
+                                 self.act_dwg_edit, self.act_dwg_refresh, self.act_dwg_title, self.act_dwg_style,
+                                 self.act_dwg_pdf, self.act_dwg_dxf, *self._dwg_tools.values()]
+        dwg_menu.addActions([self.act_dwg_new, self.act_dwg_open, self.act_dwg_save, self.act_dwg_save_as,
+                             self.act_dwg_close])
+        dwg_menu.addSeparator()
+        dwg_menu.addActions([self.act_dwg_generate, self.act_dwg_add_view, self.act_dwg_scale, self.act_dwg_hidden])
+        dwg_menu.addSeparator()
+        dwg_menu.addActions([self.act_dwg_sheet_add, self.act_dwg_sheet_size, self.act_dwg_sheet_delete])
+        dwg_menu.addSeparator()
+        dwg_menu.addActions(list(self._dwg_tools.values()))
+        dwg_menu.addAction(self.act_dwg_callouts)
+        dwg_menu.addSeparator()
+        dwg_menu.addActions([self.act_dwg_undo, self.act_dwg_redo, self.act_dwg_edit, self.act_dwg_delete,
+                             self.act_dwg_refresh])
+        dwg_menu.addSeparator()
+        dwg_menu.addActions([self.act_dwg_title, self.act_dwg_style, self.act_dwg_pdf, self.act_dwg_dxf])
         asm_menu = mb.addMenu("&Assembly")
         self.act_new_assembly = asm_menu.addAction("&New Assembly from Parts...", self.new_assembly)
         self.act_open_assembly = asm_menu.addAction("&Open Assembly...", self.open_assembly)
@@ -650,6 +712,48 @@ class MainWindow(QMainWindow):
         g = out.group("Bring In")
         g.large(self.act_import, "Import", "import")
 
+        dw = r.page("Drawing")
+        g = dw.group("Drawing")
+        g.large(self.act_dwg_new, "New from Part", "drawing_new")
+        g.small(self.act_dwg_open, "Open", "drawing_open")
+        g.small(self.act_dwg_save, "Save", "save")
+        g.small(self.act_dwg_close, "Close", "close_drawing")
+        g = dw.group("Views")
+        g.large(self.act_dwg_generate, "Standard Views", "views_all")
+        g.small(self.act_dwg_add_view, "Add View", "view_add")
+        g.small(self.act_dwg_scale, "Scale", "view_scale")
+        g.small(self.act_dwg_hidden, "Hidden Lines", "hidden_lines")
+        g = dw.group("Sheets")
+        g.small(self.act_dwg_sheet_add, "Add Sheet", "sheet_add")
+        g.small(self.act_dwg_sheet_size, "Sheet Size", "sheet_size")
+        g.small(self.act_dwg_sheet_delete, "Delete Sheet", "close_drawing")
+        g = dw.group("Dimension")
+        g.large(self._dwg_tools["select"], "Select", "select")
+        g.large(self._dwg_tools["dimension"], "Smart", "dim")
+        g.small(self._dwg_tools["horizontal"], "Horizontal", "hdim")
+        g.small(self._dwg_tools["vertical"], "Vertical", "vdim")
+        g.small(self._dwg_tools["aligned"], "Aligned", "dim")
+        g.small(self._dwg_tools["radius"], "Radius", "dim_radius")
+        g.small(self._dwg_tools["diameter"], "Diameter", "dim_diameter")
+        g = dw.group("Callouts")
+        g.large(self._dwg_tools["hole"], "Hole", "hole_callout")
+        g.large(self.act_dwg_callouts, "All Holes", "hole_callout")
+        g.small(self._dwg_tools["note"], "Note", "note")
+        g.small(self._dwg_tools["leader"], "Leader", "leader")
+        g.small(self._dwg_tools["balloon"], "Balloon", "balloon")
+        g = dw.group("Edit")
+        g.small(self.act_dwg_undo, "Undo", "undo")
+        g.small(self.act_dwg_redo, "Redo", "redo")
+        g.small(self.act_dwg_delete, "Delete", "remove_faces")
+        g.small(self.act_dwg_edit, "Edit Text", "note")
+        g.small(self.act_dwg_refresh, "Refresh", "refresh")
+        g = dw.group("Sheet Info")
+        g.small(self.act_dwg_title, "Title Block", "title_block")
+        g.small(self.act_dwg_style, "Units", "style")
+        g = dw.group("Output")
+        g.large(self.act_dwg_pdf, "PDF", "pdf")
+        g.small(self.act_dwg_dxf, "DXF", "export_dxf")
+
         vw = r.page("View")
         g = vw.group("Orient")
         names = ("front", "back", "right", "left", "top", "bottom", "iso")
@@ -670,6 +774,8 @@ class MainWindow(QMainWindow):
         bar.toggleViewAction().setEnabled(False)
         self.addToolBar(bar)
         r.show_page("Home")
+        r.currentChanged.connect(self._on_ribbon_page)
+        self._sync_drawing_actions()
         # the bar over the model: views on the left, picking and measuring on the right
         vb = self._view_bar
         spacer = QWidget()
@@ -1973,6 +2079,8 @@ class MainWindow(QMainWindow):
 
     # --- files ------------------------------------------------------------
     def _confirm_discard(self) -> bool:
+        if not self._confirm_drawing_discard():
+            return False
         if not self.session.document.dirty:
             return True
         answer = QMessageBox.question(
@@ -2559,6 +2667,273 @@ class MainWindow(QMainWindow):
 
     def import_step(self) -> None:
         self.import_file()
+
+    # --- drafting -------------------------------------------------------------------
+    @property
+    def draft(self):
+        return self.drawing_editor.session
+
+    def _ask_thread(self):
+        from forgecad.ui.drafting_dialogs import ask_thread
+        return ask_thread(self)
+
+    def _on_ribbon_page(self, index: int) -> None:
+        """The Drawing tab shows the open drawing; the other tabs show the model."""
+        on_drawing = self.ribbon.widget(index) is self.ribbon.pages.get("Drawing")
+        if on_drawing and self.draft is not None:
+            self.stack.setCurrentWidget(self.drawing_editor)
+        elif not on_drawing and self.stack.currentWidget() is self.drawing_editor:
+            self.stack.setCurrentWidget(self.canvas if self._active_sketch else self.viewport)
+
+    def _ask_drawing_text(self, title: str, current: str = ""):
+        text, ok = QInputDialog.getMultiLineText(self, title, "Text:", current)
+        return text if ok else None
+
+    def _show_drawing(self, session) -> None:
+        self.drawing_editor.set_session(session)
+        self.stack.setCurrentWidget(self.drawing_editor)
+        self._constraints_dock.hide()
+        self.ribbon.show_page("Drawing")
+        self._sync_drawing_actions()
+        self._drawing_changed()
+
+    def _sync_drawing_actions(self) -> None:
+        on = self.draft is not None
+        for act in self._drawing_actions:
+            act.setEnabled(on)
+
+    def _drawing_changed(self) -> None:
+        d = self.draft
+        if d is None:
+            return
+        name = os.path.basename(d.drawing.path) if d.drawing.path else "new drawing"
+        self.setWindowTitle(f"{APP_NAME} - {name}{' *' if d.dirty else ''}")
+        if d.detached:
+            self.statusBar().showMessage(f"{d.detached} annotation(s) no longer find what they measured "
+                                         "(shown red): move or delete them.", 30000)
+
+    def _confirm_drawing_discard(self) -> bool:
+        d = self.draft
+        if d is None or not d.dirty:
+            return True
+        answer = QMessageBox.question(self, APP_NAME, "Save changes to the drawing?",
+                                      QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                                      | QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_drawing()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def new_drawing(self, part: str | None = None, values: dict | None = None) -> None:
+        """A drawing of a part file (the open document when it is saved), its views made at once."""
+        from forgecad.drafting.session import drawing_for_part
+        if not self._confirm_drawing_discard():
+            return
+        shapes, material = None, ""
+        doc = self.session.document
+        if part is None:
+            if doc.path and doc.valid_bodies():
+                if doc.dirty and not self.save_document():
+                    return
+                part, shapes = doc.path, [b.result for b in doc.valid_bodies()]
+                from forgecad.core.materials import DEFAULT_MATERIAL
+                material = doc.properties.get("material", DEFAULT_MATERIAL)
+            else:
+                part, _ = QFileDialog.getOpenFileName(self, "Part to draw", "",
+                                                      "Parts (*.fcad *.step *.stp *.iges *.igs *.stl)")
+                if not part:
+                    return
+        if values is None:
+            from forgecad.ui.drafting_dialogs import NewDrawingDialog
+            dialog = NewDrawingDialog("inch" if doc.units != "mm" or not doc.path else "mm", self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            values = dialog.values()
+        path = os.path.splitext(part)[0] + ".fcdrw"
+        self.statusBar().showMessage("Projecting the views...", 0)
+        session = self._run(lambda: drawing_for_part(self.kernel, part, path, values.get("units", "inch"),
+                                                     values["orients"], values.get("layout", "separate"),
+                                                     values.get("size", "D"), shapes, material))
+        if session is None:
+            return
+        session.dirty = True
+        self._show_drawing(session)
+        self._say(f"Drawing of {os.path.basename(part)}: {len(session.drawing.sheets)} sheet(s). "
+                  "Use Smart Dimension and the callouts on the Drawing tab, then Export PDF.")
+
+    def open_drawing(self, path: str | None = None) -> None:
+        from forgecad.drafting.model import load_drawing
+        from forgecad.drafting.session import DraftSession
+        if not self._confirm_drawing_discard():
+            return
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Open drawing", "", "ForgeCAD drawings (*.fcdrw)")
+            if not path:
+                return
+        session = self._run(lambda: DraftSession(self.kernel, load_drawing(path)))
+        if session is not None:
+            self._show_drawing(session)
+            self._say(f"Opened {os.path.basename(path)}" + (f"; {session.detached} annotation(s) detached."
+                                                           if session.detached else "."))
+
+    def save_drawing(self, ask: bool = False) -> bool:
+        from forgecad.drafting.model import save_drawing
+        d = self.draft
+        if d is None:
+            return False
+        path = d.drawing.path
+        if ask or not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Save drawing", path or "drawing.fcdrw",
+                                                  "ForgeCAD drawings (*.fcdrw)")
+            if not path:
+                return False
+            if not path.lower().endswith(".fcdrw"):
+                path += ".fcdrw"
+        if self._run(lambda: save_drawing(d.drawing, path) or True) is None:
+            return False
+        d.dirty = False
+        self._drawing_changed()
+        self._say(f"Saved {path}")
+        return True
+
+    def close_drawing(self) -> None:
+        if not self._confirm_drawing_discard():
+            return
+        self.drawing_editor.set_session(None)
+        self.stack.setCurrentWidget(self.viewport)
+        self.ribbon.show_page("Home")
+        self.setWindowTitle(APP_NAME)
+        self._sync_drawing_actions()
+
+    def _sheet(self):
+        return self.drawing_editor.canvas.sheet
+
+    def _draft_change(self, what, message: str = "") -> None:
+        if self._run(lambda: what() or True) is not None:
+            self.drawing_editor.sync_tabs()
+            self._drawing_changed()
+            if message:
+                self._say(message)
+
+    def drawing_generate(self) -> None:
+        from forgecad.ui.drafting_dialogs import NewDrawingDialog
+        dialog = NewDrawingDialog(self.draft.drawing.style.units, self)
+        dialog.units.setEnabled(False)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            v = dialog.values()
+            self._draft_change(lambda: self.draft.generate(v["orients"], v["layout"], v["size"]), "Views added.")
+
+    def drawing_add_view(self) -> None:
+        from forgecad.ui.drafting_dialogs import AddViewDialog
+        dialog = AddViewDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            v = dialog.values()
+            self._draft_change(lambda: self.draft.add_view(self._sheet(), v["orient"], v["scale"]))
+
+    def _selected_view(self):
+        canvas = self.drawing_editor.canvas
+        if canvas.selected_view:
+            return canvas.selected_view
+        sheet = self._sheet()
+        if sheet is not None and len(sheet.views) == 1:
+            return sheet.views[0].id
+        self._say("Select a view first (Select tool, click the view).")
+        return None
+
+    def drawing_view_scale(self) -> None:
+        from forgecad.ui.drafting_dialogs import ask_scale
+        vid = self._selected_view()
+        if vid:
+            _s, view = self.draft.drawing.find_view(vid)
+            s = ask_scale(self, view.scale)
+            if s:
+                self._draft_change(lambda: self.draft.set_view(vid, scale=s))
+
+    def drawing_toggle_hidden(self) -> None:
+        vid = self._selected_view()
+        if vid:
+            _s, view = self.draft.drawing.find_view(vid)
+            self._draft_change(lambda: self.draft.set_view(vid, hidden=not view.hidden))
+
+    def drawing_add_sheet(self) -> None:
+        if self.draft is None:
+            return
+        self._draft_change(lambda: self.draft.change(lambda: self.draft.drawing.add_sheet()))
+        self.drawing_editor.show_sheet(len(self.draft.drawing.sheets) - 1)
+
+    def drawing_sheet_size(self) -> None:
+        from forgecad.drafting.model import SHEETS
+        sheet = self._sheet()
+        items = list(SHEETS)
+        size, ok = QInputDialog.getItem(self, "Sheet size", "Size:", items, items.index(sheet.size), False)
+        if ok:
+            self._draft_change(lambda: self.draft.set_sheet_size(sheet, size))
+
+    def drawing_delete_sheet(self) -> None:
+        sheet = self._sheet()
+        if sheet is not None:
+            self._draft_change(lambda: self.draft.delete_sheet(sheet), f"Deleted {sheet.name}.")
+
+    def drawing_callout_holes(self) -> None:
+        sheet = self._sheet()
+        if sheet is None:
+            return
+        added = self._run(lambda: self.draft.callout_holes(sheet))
+        if added is not None:
+            self.drawing_editor.canvas.update()
+            self._drawing_changed()
+            self._say(f"Added {len(added)} hole callout(s)." if added else "No holes seen end on in these views.")
+
+    def drawing_undo(self) -> None:
+        if self.draft is not None and self.draft.undo():
+            self.drawing_editor.sync_tabs()
+            self._drawing_changed()
+
+    def drawing_redo(self) -> None:
+        if self.draft is not None and self.draft.redo():
+            self.drawing_editor.sync_tabs()
+            self._drawing_changed()
+
+    def drawing_refresh(self) -> None:
+        detached = self._run(lambda: self.draft.refresh(reload=True))
+        if detached is not None:
+            self.drawing_editor.canvas.update()
+            self._say("Views updated from the part." + (f" {detached} annotation(s) detached (red)." if detached else ""))
+
+    def drawing_title_block(self) -> None:
+        from forgecad.ui.drafting_dialogs import TitleBlockDialog
+        dialog = TitleBlockDialog(self.draft.drawing.title, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            values = dialog.values()
+            self._draft_change(lambda: self.draft.set_title(**values))
+
+    def drawing_style(self) -> None:
+        from forgecad.ui.drafting_dialogs import StyleDialog
+        dialog = StyleDialog(self.draft.drawing.style, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            values = dialog.values()
+            self._draft_change(lambda: self.draft.set_style(**values))
+
+    def drawing_export_pdf(self, path: str | None = None) -> None:
+        from forgecad.drafting.export import export_pdf
+        if path is None:
+            base = os.path.splitext(self.draft.drawing.path or "drawing")[0]
+            path, _ = QFileDialog.getSaveFileName(self, "Export PDF", base + ".pdf", "PDF (*.pdf)")
+            if not path:
+                return
+        report = self._run(lambda: export_pdf(self.draft, path))
+        if report:
+            self._say(report["summary"])
+
+    def drawing_export_dxf(self, path: str | None = None) -> None:
+        from forgecad.drafting.export import export_dxf
+        if path is None:
+            base = os.path.splitext(self.draft.drawing.path or "drawing")[0]
+            path, _ = QFileDialog.getSaveFileName(self, "Export DXF", base + ".dxf", "DXF (*.dxf)")
+            if not path:
+                return
+        report = self._run(lambda: export_dxf(self.draft, path))
+        if report:
+            self._say(report["summary"])
 
     def closeEvent(self, event) -> None:
         if self._confirm_discard():

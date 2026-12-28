@@ -1,0 +1,497 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
+"""Working on a drawing: the part's solids, the projected views, snapping, adding
+and editing annotations, undo, and the facts for the title block (weight).
+
+Every change goes through `DraftSession.change`, which keeps an undo snapshot,
+so the editor never alters the drawing behind the undo stack's back.
+"""
+from __future__ import annotations
+
+import copy
+import math
+import os
+
+from forgecad.core.errors import ForgeCadError, KernelError
+from forgecad.drafting.model import (ORTHO, Drawing, DrawingError, Sheet, View, new_drawing, new_id,
+                                     nearest_circle, nearest_point, place_views, resnap, to_paper, to_view,
+                                     view_geometry)
+from forgecad.kernel.interface import DRAWING_VIEWS, GeometryKernel
+
+
+class DraftSession:
+    def __init__(self, kernel: GeometryKernel, drawing: Drawing, shapes=None, material: str = ""):
+        self.kernel = kernel
+        self.drawing = drawing
+        self.shapes = shapes
+        self.material = material
+        self.geoms: dict = {}             # view id -> ViewGeometry
+        self._projections: dict = {}      # orient -> (visible, hidden)
+        self._undo: list = []
+        self._redo: list = []
+        self.dirty = False
+        self.detached = 0
+        if self.shapes is None:
+            self.load_part()
+        self.refresh()
+
+    # ---- the part ------------------------------------------------------------------------
+    def load_part(self) -> None:
+        path = self.drawing.part_path()
+        if not os.path.isfile(path):
+            raise DrawingError(f"The part file '{path}' is missing.")
+        if path.lower().endswith(".fcad"):
+            from forgecad.document.session import Session
+            session = Session.open(path, self.kernel)
+            bodies = session.document.valid_bodies()
+            if not bodies:
+                raise DrawingError(f"'{os.path.basename(path)}' has no valid body to draw.")
+            self.shapes = [b.result for b in bodies]
+            from forgecad.core.materials import DEFAULT_MATERIAL
+            self.material = session.document.properties.get("material", DEFAULT_MATERIAL)
+        else:
+            from forgecad.exchange.importer import import_geometry
+            shape, _report = import_geometry(self.kernel, path)
+            self.shapes = [shape]
+        self._projections = {}
+
+    def projection(self, orient: str):
+        if orient not in self._projections:
+            from forgecad.exchange.drawing import clean
+            from forgecad.drafting.curves import recognise
+            visible, hidden = self.kernel.projected_view(self.shapes, orient)
+            visible, hidden = clean(recognise(visible), recognise(hidden))
+            self._projections[orient] = (visible, hidden)
+        return self._projections[orient]
+
+    def refresh(self, reload: bool = False) -> int:
+        """Project every view again (after reloading the part if asked) and re-attach
+        the annotations. Returns how many annotations are detached."""
+        if reload:
+            self.load_part()
+        self.geoms = {}
+        for sheet in self.drawing.sheets:
+            for v in sheet.views:
+                self.geoms[v.id] = view_geometry(*self.projection(v.orient))
+        self.detached = resnap(self.drawing, self.geoms)
+        return self.detached
+
+    def weight_text(self) -> str:
+        try:
+            from forgecad.core.materials import mass_grams
+            volume = sum(self.kernel.signature(s).volume for s in self.shapes)
+            grams = mass_grams(volume, self.material) if self.material else 0.0
+        except (ForgeCadError, KeyError, ValueError):
+            return ""
+        if not grams:
+            return ""
+        if self.drawing.style.units == "inch":
+            return f"{grams / 453.59237:.3f} lb"
+        return f"{grams:.1f} g" if grams < 1000 else f"{grams / 1000:.3f} kg"
+
+    # ---- undo ----------------------------------------------------------------------------
+    def _snapshot(self):
+        d = self.drawing
+        return copy.deepcopy((d.sheets, d.style, d.title))
+
+    def change(self, what) -> object:
+        """Run a change with an undo snapshot; restore it if the change fails."""
+        before = self._snapshot()
+        try:
+            result = what()
+        except Exception:
+            self.drawing.sheets, self.drawing.style, self.drawing.title = before
+            raise
+        self._undo.append(before)
+        self._redo.clear()
+        self.dirty = True
+        self.refresh()
+        return result
+
+    def undo(self) -> bool:
+        if not self._undo:
+            return False
+        self._redo.append(self._snapshot())
+        self.drawing.sheets, self.drawing.style, self.drawing.title = self._undo.pop()
+        self.dirty = True
+        self.refresh()
+        return True
+
+    def redo(self) -> bool:
+        if not self._redo:
+            return False
+        self._undo.append(self._snapshot())
+        self.drawing.sheets, self.drawing.style, self.drawing.title = self._redo.pop()
+        self.dirty = True
+        self.refresh()
+        return True
+
+    # ---- sheets and views ----------------------------------------------------------------
+    def generate(self, orients: list, layout: str = "separate", size: str | None = None) -> list:
+        """Add views of the part: one per new sheet ("separate") or all on one sheet."""
+        bad = [o for o in orients if o not in DRAWING_VIEWS]
+        if bad or not orients:
+            raise DrawingError("Choose views from: " + ", ".join(DRAWING_VIEWS) + ".")
+
+        def run():
+            projections = {o: self.projection(o) for o in orients}
+            sheets = []
+            if layout == "single":
+                sheet = self.drawing.add_sheet(size)
+                place_views(self.drawing, sheet, projections, list(orients))
+                sheets.append(sheet)
+            else:
+                # one scale for the set, so the sheets read alike: the largest that fits every view
+                from forgecad.drafting.model import _bounds, choose_scale, drawing_area
+                probe = self.drawing.add_sheet(size)
+                _x, _y, aw, ah = drawing_area(self.drawing, probe)
+                self.drawing.sheets.remove(probe)
+                def fit(o):
+                    b = _bounds(projections[o][0] + projections[o][1])
+                    return choose_scale(b[2] - b[0], b[3] - b[1], aw, ah)
+                ortho = [o for o in orients if o != "iso"]
+                common = min((fit(o) for o in ortho), default=None)      # the iso view gets its own
+                for o in orients:
+                    sheet = self.drawing.add_sheet(size)
+                    place_views(self.drawing, sheet, projections, [o], common if o != "iso" else None)
+                    sheet.name = f"Sheet {len(self.drawing.sheets)} – {o.capitalize()}"
+                    sheets.append(sheet)
+            return sheets
+        return self.change(run)
+
+    def add_view(self, sheet: Sheet, orient: str, scale: float | None = None, at=None) -> View:
+        if orient not in DRAWING_VIEWS:
+            raise DrawingError(f"Unknown view '{orient}'.")
+
+        def run():
+            v = place_views(self.drawing, sheet, {orient: self.projection(orient)}, [orient], scale)[0]
+            if at is not None:
+                b = view_geometry(*self.projection(orient)).bounds
+                v.origin = [at[0] - (b[0] + b[2]) / 2 * v.scale, at[1] - (b[1] + b[3]) / 2 * v.scale]
+            return v
+        return self.change(run)
+
+    def set_view(self, view_id: str, **changes) -> None:
+        _sheet, view = self.drawing.find_view(view_id)
+
+        def run():
+            if "scale" in changes:
+                s = float(changes["scale"])
+                if not s > 0:
+                    raise DrawingError("The scale must be greater than zero.")
+                g = self.geoms[view.id]
+                cx, cy = to_paper(view, (g.bounds[0] + g.bounds[2]) / 2, (g.bounds[1] + g.bounds[3]) / 2)
+                view.scale = s
+                view.origin = [cx - (g.bounds[0] + g.bounds[2]) / 2 * s, cy - (g.bounds[1] + g.bounds[3]) / 2 * s]
+            if "move" in changes:
+                dx, dy = changes["move"]
+                view.origin = [view.origin[0] + dx, view.origin[1] + dy]
+            for key in ("hidden", "label"):
+                if key in changes:
+                    setattr(view, key, changes[key])
+        self.change(run)
+
+    def delete_view(self, view_id: str) -> None:
+        sheet, view = self.drawing.find_view(view_id)
+
+        def run():
+            sheet.views.remove(view)
+            sheet.annotations[:] = [a for a in sheet.annotations if a.get("view") != view_id]
+        self.change(run)
+
+    def delete_sheet(self, sheet: Sheet) -> None:
+        if len(self.drawing.sheets) == 1:
+            raise DrawingError("A drawing keeps at least one sheet.")
+        self.change(lambda: self.drawing.sheets.remove(sheet))
+
+    # ---- picking ------------------------------------------------------------------------
+    def view_bounds_paper(self, view: View, pad: float = 0.0) -> tuple:
+        b = self.geoms[view.id].bounds
+        x0, y0 = to_paper(view, b[0], b[1])
+        x1, y1 = to_paper(view, b[2], b[3])
+        return (x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+
+    def view_at(self, sheet: Sheet, px: float, py: float, pad: float = 5.0) -> View | None:
+        for v in reversed(sheet.views):
+            x0, y0, x1, y1 = self.view_bounds_paper(v, pad)
+            if x0 <= px <= x1 and y0 <= py <= y1:
+                return v
+        return None
+
+    def snap(self, sheet: Sheet, px: float, py: float, reach: float = 3.0):
+        """(view, (x, y, kind) in view coordinates, paper point) of the nearest snap point
+        within `reach` mm of paper, or None."""
+        best = None
+        for v in sheet.views:
+            hit = nearest_point(self.geoms[v.id], *to_view(v, px, py), reach / v.scale)
+            if hit is not None:
+                ppt = to_paper(v, hit[0], hit[1])
+                d = math.hypot(ppt[0] - px, ppt[1] - py)
+                if best is None or d < best[3]:
+                    best = (v, hit, ppt, d)
+        return None if best is None else best[:3]
+
+    def circle_at(self, sheet: Sheet, px: float, py: float, reach: float = 3.0):
+        best = None
+        for v in sheet.views:
+            hit = nearest_circle(self.geoms[v.id], *to_view(v, px, py), reach / v.scale)
+            if hit is not None:
+                c = to_paper(v, hit[0], hit[1])
+                d = abs(math.hypot(px - c[0], py - c[1]) - hit[2] * v.scale)
+                if best is None or d < best[2]:
+                    best = (v, hit, d)
+        return None if best is None else best[:2]
+
+    # ---- annotations ---------------------------------------------------------------------
+    def add_dimension(self, sheet: Sheet, p1, p2, at, orient: str = "auto", reach: float = 3.0) -> dict:
+        """Dimension between two snapped points of one orthographic view; `at` is where
+        the dimension line (and text) goes. orient: auto, horizontal, vertical, aligned."""
+        a, b = self.snap(sheet, *p1, reach), self.snap(sheet, *p2, reach)
+        if a is None or b is None:
+            raise DrawingError("Click on an end, midpoint or centre for both ends of the dimension.")
+        if a[0].id != b[0].id:
+            raise DrawingError("Both ends of a dimension must be in the same view.")
+        view = a[0]
+        if view.orient not in ORTHO:
+            raise DrawingError("Dimension the front, top or side views: isometric lengths are foreshortened.")
+        q1, q2 = (a[1][0], a[1][1]), (b[1][0], b[1][1])
+        if math.hypot(q1[0] - q2[0], q1[1] - q2[1]) < 1e-9:
+            raise DrawingError("The two ends are the same point.")
+        if orient == "auto":
+            (x1, y1), (x2, y2) = a[2], b[2]
+            if min(x1, x2) - 1e-6 <= at[0] <= max(x1, x2) + 1e-6 and not min(y1, y2) <= at[1] <= max(y1, y2):
+                orient = "horizontal"
+            elif min(y1, y2) - 1e-6 <= at[1] <= max(y1, y2) + 1e-6 and not min(x1, x2) <= at[0] <= max(x1, x2):
+                orient = "vertical"
+            elif abs(x2 - x1) < 1e-6:
+                orient = "vertical"
+            elif abs(y2 - y1) < 1e-6:
+                orient = "horizontal"
+            else:
+                orient = "aligned"
+        if orient not in ("horizontal", "vertical", "aligned"):
+            raise DrawingError("A dimension is horizontal, vertical or aligned.")
+        from forgecad.drafting.model import edges_at
+        g = self.geoms[view.id]
+        ann = {"id": new_id(), "type": "linear", "view": view.id, "orient": orient,
+               "p1": list(q1), "p2": list(q2), "at": list(to_view(view, *at)),
+               "p1_edges": edges_at(g, *q1), "p2_edges": edges_at(g, *q2)}
+        from forgecad.drafting.model import measure
+        if measure(ann) < 1e-9:
+            raise DrawingError(f"Those points have no {orient} distance between them.")
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def add_circle_note(self, sheet: Sheet, kind: str, pick, at, thread: str = "", reach: float = 3.0,
+                        count_alike: bool = True) -> dict:
+        """Radius, diameter or hole callout on the circle or arc nearest `pick`."""
+        if kind not in ("radius", "diameter", "hole"):
+            raise DrawingError("Choose radius, diameter or hole.")
+        found = self.circle_at(sheet, *pick, reach)
+        if found is None:
+            raise DrawingError("Click on a circle or arc.")
+        view, (cx, cy, r, full) = found
+        if kind == "hole" and not full:
+            raise DrawingError("A hole callout goes on a full circle (a hole seen end on).")
+        ann = {"id": new_id(), "type": kind, "view": view.id, "center": [cx, cy], "r": r,
+               "at": list(to_view(view, *at))}
+        if kind == "hole":
+            ann.update(self.hole_facts(view, cx, cy, r))
+            if thread:
+                ann["thread"] = thread
+            if count_alike:
+                same = [c for c in self.geoms[view.id].circles if c[3] and abs(c[2] - r) < 1e-6]
+                ann["count"] = max(1, len(same))
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def callout_holes(self, sheet: Sheet) -> list:
+        """One hole callout per hole size in each orthographic view of the sheet (holes
+        seen end on), counted ("2X"), stacked in a column to the right of the view with
+        leaders to the highest hole of each size; sizes already called out in that view
+        are left alone."""
+        from forgecad.drafting.model import label, text_height
+        added = []
+
+        def same(r1, r2):
+            return abs(r1 - r2) <= 2e-3              # mm: one size, however the export rounded it
+
+        def run():
+            th = text_height(self.drawing, sheet)
+            for view in sheet.views:
+                if view.orient not in ORTHO:
+                    continue
+                g = self.geoms[view.id]
+                have = [a["r"] for a in sheet.annotations
+                        if a.get("view") == view.id and a["type"] in ("hole", "diameter")]
+                outline = max(g.bounds[2] - g.bounds[0], g.bounds[3] - g.bounds[1])
+                sizes: list = []                     # [[r, [(cx, cy, r), ...]], ...]
+                for cx, cy, r, full in g.circles:
+                    if not full or r >= 0.45 * outline:     # not the outline of a round part
+                        continue
+                    for entry in sizes:
+                        if same(entry[0], r):
+                            entry[1].append((cx, cy, r))
+                            break
+                    else:
+                        sizes.append([r, [(cx, cy, r)]])
+                x0, y0, x1, y1 = self.view_bounds_paper(view)
+                column_y = y1
+                new = []
+                for r, circles in sorted(sizes, key=lambda e: -max(c[1] for c in e[1])):
+                    if any(same(r, h) for h in have):
+                        continue
+                    facts = self.hole_facts(view, *circles[0])
+                    if not facts and self._is_boss(view, *circles[0]):
+                        continue
+                    cx, cy, cr = max(circles, key=lambda c: (c[1], -c[0]))
+                    ann = {"id": new_id(), "type": "hole", "view": view.id, "center": [cx, cy], "r": cr,
+                           "count": len(circles), **facts}
+                    rows = label(self.drawing, ann)
+                    width = max(len(t) for t in rows) * 0.62 * 0.75 * th
+                    py = min(column_y, to_paper(view, cx, cy)[1] + 3 * th)
+                    ann["at"] = list(to_view(view, x1 + 4 * th + width / 2, py))
+                    column_y = py - (len(rows) + 1.2) * 1.6 * 0.75 * th
+                    new.append(ann)
+                sheet.annotations.extend(new)
+                added.extend(new)
+        self.change(run)
+        return added
+
+    def _is_boss(self, view: View, cx: float, cy: float, r: float) -> bool:
+        toward, xd = (_v(c) for c in DRAWING_VIEWS[view.orient])
+        yd = _cross(toward, xd)
+        centre = [cx * xd[i] + cy * yd[i] for i in range(3)]
+        lo = [centre[i] - (1e6 if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
+        hi = [centre[i] + (1e6 if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
+        for shape in self.shapes:
+            try:
+                return self.kernel.find_feature(shape, {"select": "cylinder", "radius": r,
+                                                        "within": lo + hi}).get("kind") == "boss"
+            except (KernelError, ForgeCadError):
+                continue
+        return False
+
+    def hole_facts(self, view: View, cx: float, cy: float, r: float) -> dict:
+        """Depth, through and counterbore / countersink of the hole behind a circle,
+        found on the 3D part (empty when it is not a hole, e.g. a boss end)."""
+        toward, xd = (_v(c) for c in DRAWING_VIEWS[view.orient])
+        yd = _cross(toward, xd)
+        centre = [cx * xd[i] + cy * yd[i] for i in range(3)]
+        big = 1e6
+        lo = [centre[i] - (big if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
+        hi = [centre[i] + (big if abs(toward[i]) > 0.5 else r + 1e-3) for i in range(3)]
+        rule = {"select": "cylinder", "radius": r, "within": lo + hi}
+        for shape in self.shapes:
+            try:
+                found = self.kernel.find_feature(shape, rule)
+            except (KernelError, ForgeCadError):
+                continue
+            if found.get("kind") != "hole":
+                return {}
+            info = found.get("info", {})
+            facts = {"through": bool(info.get("through")), "depth": float(info.get("depth", 0.0) or 0.0)}
+            stages = []
+            from forgecad.drafting.model import fmt
+            for st in info.get("stages", []):
+                if st.get("type") == "counterbore":
+                    stages.append(f"⌴ Ø {fmt(self.drawing, st['diameter'])} ↧ {fmt(self.drawing, st['depth'])}")
+                elif st.get("type") == "countersink":
+                    ang = f" X {st['angle']:g}°" if "angle" in st else ""
+                    stages.append(f"⌵ Ø {fmt(self.drawing, st['diameter'])}{ang}")
+            if stages:
+                facts["stages"] = stages
+            return facts
+        return {}
+
+    def add_note(self, sheet: Sheet, text: str, at, leader=None, balloon: bool = False, reach: float = 3.0) -> dict:
+        """A note (or numbered balloon) at `at` on paper, with an optional leader to a
+        point of a view (snapped when near geometry)."""
+        if not balloon and not str(text).strip():
+            raise DrawingError("Type the note's text.")
+        ann = {"id": new_id(), "type": "balloon" if balloon else "note", "sheet_at": list(at), "text": str(text)}
+        if balloon and not str(text).strip():
+            numbers = [int(a["text"]) for s in self.drawing.sheets for a in s.annotations
+                       if a["type"] == "balloon" and str(a.get("text", "")).isdigit()]
+            ann["text"] = str(max(numbers, default=0) + 1)
+        if leader is not None:
+            hit = self.snap(sheet, *leader, reach)
+            view = hit[0] if hit else self.view_at(sheet, *leader)
+            if view is not None:
+                ann["view"] = view.id
+                ann["leader_view_point"] = list(hit[1][:2]) if hit else list(to_view(view, *leader))
+                ann["leader_free"] = hit is None
+            else:
+                ann["leader_paper"] = list(leader)
+        self.change(lambda: sheet.annotations.append(ann))
+        return ann
+
+    def find(self, ann_id: str) -> tuple[Sheet, dict]:
+        for s in self.drawing.sheets:
+            for a in s.annotations:
+                if a["id"] == ann_id:
+                    return s, a
+        raise DrawingError("That annotation is gone.")
+
+    def move_annotation(self, ann_id: str, sheet_point) -> None:
+        sheet, ann = self.find(ann_id)
+
+        def run():
+            if "sheet_at" in ann:
+                ann["sheet_at"] = list(sheet_point)
+            else:
+                _s, view = self.drawing.find_view(ann["view"])
+                ann["at"] = list(to_view(view, *sheet_point))
+        self.change(run)
+
+    def edit_annotation(self, ann_id: str, **changes) -> None:
+        sheet, ann = self.find(ann_id)
+        allowed = {"text", "override", "thread", "notes", "count", "through", "depth"}
+        bad = set(changes) - allowed
+        if bad:
+            raise DrawingError(f"Cannot change {', '.join(sorted(bad))} here.")
+        self.change(lambda: ann.update(changes))
+
+    def delete_annotation(self, ann_id: str) -> None:
+        sheet, ann = self.find(ann_id)
+        self.change(lambda: sheet.annotations.remove(ann))
+
+    def set_title(self, **fields) -> None:
+        t = self.drawing.title
+        bad = [k for k in fields if k not in t.__dataclass_fields__]
+        if bad:
+            raise DrawingError(f"Unknown title block field {', '.join(bad)}.")
+        self.change(lambda: [setattr(t, k, v) for k, v in fields.items()])
+
+    def set_style(self, **fields) -> None:
+        st = self.drawing.style
+        if "units" in fields and fields["units"] not in ("inch", "mm"):
+            raise DrawingError("Units are inch or mm.")
+        if "decimals" in fields and not 0 <= int(fields["decimals"]) <= 6:
+            raise DrawingError("Use 0 to 6 decimal places.")
+        self.change(lambda: [setattr(st, k, v) for k, v in fields.items() if k in st.__dataclass_fields__])
+
+    def set_sheet_size(self, sheet: Sheet, size: str) -> None:
+        from forgecad.drafting.model import SHEETS
+        if size not in SHEETS:
+            raise DrawingError(f"Unknown sheet size '{size}'.")
+        self.change(lambda: setattr(sheet, "size", size))
+
+
+def _v(t):
+    n = math.sqrt(sum(c * c for c in t))
+    return [c / n for c in t]
+
+
+def _cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def drawing_for_part(kernel: GeometryKernel, part_path: str, drawing_path: str = "", units: str = "inch",
+                     orients=("front", "top", "right", "iso"), layout: str = "separate", size: str = "D",
+                     shapes=None, material: str = "") -> DraftSession:
+    """A new drawing of a part with its views generated."""
+    session = DraftSession(kernel, new_drawing(part_path, drawing_path, units), shapes, material)
+    session.generate(list(orients), layout, size)
+    session._undo.clear()
+    return session

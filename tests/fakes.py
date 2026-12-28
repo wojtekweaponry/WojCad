@@ -388,7 +388,7 @@ class FakeKernel(GeometryKernel):
 
     def projected_view(self, shapes, view):
         """Stand-in: the bounding box outline of each shape seen from that side."""
-        axes = {"front": (0, 2), "top": (0, 1), "right": (1, 2)}
+        axes = {"front": (0, 2), "top": (0, 1), "right": (1, 2), "back": (0, 2), "bottom": (0, 1), "left": (1, 2)}
         if view not in axes:
             raise KernelError(f"The test kernel cannot draw the {view} view.")
         i, j = axes[view]

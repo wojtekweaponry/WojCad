@@ -50,6 +50,19 @@ def check_round_mode(chamfer: bool, mode: str, size: float, size2: float) -> Non
         raise KernelError("The second size must be greater than zero.")
 
 
+# Drawing views: (direction toward the viewer, view x axis); the view's y axis is
+# direction x xaxis. Third-angle naming: front looks along +Y, top down -Z, right along -X.
+DRAWING_VIEWS = {
+    "front": ((0.0, -1.0, 0.0), (1.0, 0.0, 0.0)),
+    "back": ((0.0, 1.0, 0.0), (-1.0, 0.0, 0.0)),
+    "top": ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0)),
+    "bottom": ((0.0, 0.0, -1.0), (1.0, 0.0, 0.0)),
+    "right": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+    "left": ((-1.0, 0.0, 0.0), (0.0, -1.0, 0.0)),
+    "iso": ((1.0, -1.0, 1.0), (1.0, 1.0, 0.0)),
+}
+
+
 def check_edge_selector(edges: dict) -> None:
     if isinstance(edges, dict) and isinstance(edges.get("any"), list) and edges["any"]:
         for sub in edges["any"]:

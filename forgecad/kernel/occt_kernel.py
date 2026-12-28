@@ -1496,12 +1496,7 @@ class OcctKernel(GeometryKernel):
             raise KernelError("That plane does not cut the body.")
         return curves
 
-    _VIEWS = {   # direction toward the viewer, view x-axis
-        "front": ((0.0, -1.0, 0.0), (1.0, 0.0, 0.0)),
-        "top": ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0)),
-        "right": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
-        "iso": ((1.0, -1.0, 1.0), (1.0, 1.0, 0.0)),
-    }
+    from forgecad.kernel.interface import DRAWING_VIEWS as _VIEWS   # toward the viewer, view x-axis
 
     def projected_view(self, shapes: list[Shape], view: str) -> tuple[list[tuple], list[tuple]]:
         from OCP.BRepLib import BRepLib

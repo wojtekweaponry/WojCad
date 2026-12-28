@@ -10,6 +10,46 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Drafting (Drawing tab and menu): 2D drawings made from a part, kept as their
+  own file (.fcdrw) that refers to the part. New Drawing from Part generates
+  any of front, back, top, bottom, right, left and isometric views at once,
+  one per sheet (each its own page) or all on one sheet in third-angle
+  layout, at one standard scale (the iso view its own); ANSI A-E and ISO
+  A4-A0 sheets with a US-style title block (drawn/checked/approvals,
+  "unless otherwise specified" tolerances, title, size, drawing number,
+  revision, scale, weight from the material, sheet N of M, file name) and a
+  revision history. Dimensions in inches (.320 style, no leading zero) or
+  millimetres. Tools: Smart Dimension (click two points; horizontal,
+  vertical or aligned from where you put it), Horizontal / Vertical /
+  Aligned, Radius, Diameter, Hole Callout (count, THRU or depth,
+  counterbore and countersink found on the 3D part, and a thread from a
+  list of UNC/UNF/metric sizes), Call Out All Holes (stacked beside the
+  view), Note, Leader Note and numbered Balloon; clicks snap to ends,
+  midpoints, centres and quadrants; select, drag, edit text, delete,
+  undo/redo; centre marks on holes; sheet tabs, add/delete sheets, sheet
+  size, view scale, hidden lines on/off. Refresh from Part projects the
+  views again; dimensions re-attach, and a dimension end whose corner moved
+  follows the edge whose other end stayed (a height change updates the
+  height dimension); anything that cannot re-attach is shown red, never
+  dropped. Output: PDF with one page per sheet at true sheet size (drawn by
+  the same code as the screen), and one DXF per sheet with real DXF
+  dimensions; both read back. Command line:
+  `python -m forgecad.tools.make_drawing PART OUT.pdf --views ... --dxf --keep`.
+  IGES written by other CAD systems often stores every edge as a spline:
+  projected splines that are really lines, circles or arcs are recognised
+  (pieces of one circle fitted together, to 0.005 mm) so they snap and
+  dimension correctly.
+  Tested (real kernel): a 2.000 x 1.000 x .500 plate dimensions 2.000 and
+  .500 by clicks; "2X Ø .177 THRU" called out automatically for two M4
+  clearance holes; "2X 8-32 UNC THRU" with a thread; the height dimension
+  follows the part from .500 to .750 after an edit while the width stays;
+  isometric dimensions refused; save/load round trip; PDF 4 pages at D size;
+  4 DXFs with their dimensions; the editor driven by clicks in the window.
+  Also checked by hand against a user's spline-only IGES parts and their
+  original drawings (not included): radii and hole sizes read as drawn.
+  Not yet: section and detail views, angle and ordinate dimensions, parts
+  lists, and THRU/depth on holes of spline-only IGES parts (they read as
+  plain diameters).
 - New window layout, organised the way Solid Edge and SolidWorks users expect
   (their behaviour as a guide; no names, icons or artwork copied):
   a tabbed command ribbon (Home, Sketch, Features, Direct Edit, Assembly,

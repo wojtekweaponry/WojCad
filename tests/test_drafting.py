@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 wojtekweaponry and ForgeCAD contributors
+"""Drawings: views from the part, snapped dimensions, callouts, re-attachment after a
+part edit, and PDF / DXF output read back."""
+import math
+import os
+
+import pytest
+
+from forgecad.document.session import Session
+from forgecad.drafting.curves import recognise
+from forgecad.drafting.model import DrawingError, fmt, label, load_drawing, save_drawing, to_paper
+from forgecad.drafting.session import DraftSession, drawing_for_part
+
+INCH = 25.4
+
+
+def _plate(kernel, path, width=2 * INCH, depth=INCH, height=0.5 * INCH, holes=True):
+    s = Session(kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0,
+                    "x2": width, "y2": depth})
+    body = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": height})["feature_id"]
+    if holes:
+        top = s.execute_dict({"command": "create_sketch", "plane": "XY", "offset": height})["feature_id"]
+        for x in (0.4 * INCH, width - 0.4 * INCH):
+            s.execute_dict({"command": "sketch_add_circle", "sketch_id": top, "cx": x, "cy": depth / 2, "radius": 1.0})
+        s.execute_dict({"command": "create_hole", "sketch_id": top, "target": body, "size": "M4"})
+    s.save(str(path))
+    return s
+
+
+def test_views_dimensions_callouts_and_output_on_occt(occt_kernel, tmp_path):
+    _plate(occt_kernel, tmp_path / "plate.fcad")
+    ds = drawing_for_part(occt_kernel, str(tmp_path / "plate.fcad"), str(tmp_path / "plate.fcdrw"))
+    # one view per sheet, every orthographic sheet at one standard scale
+    orients = [s.views[0].orient for s in ds.drawing.sheets]
+    assert orients == ["front", "top", "right", "iso"]
+    scales = {s.views[0].scale for s in ds.drawing.sheets if s.views[0].orient != "iso"}
+    assert len(scales) == 1 and scales.pop() in (5, 10)
+    front = ds.drawing.sheets[0]
+    v = front.views[0]
+    # width: snap to the two lower corners (clicks a little off still snap)
+    a = ds.add_dimension(front, to_paper(v, 0.05, 0.0), to_paper(v, 2 * INCH, 0.05), (to_paper(v, INCH, 0)[0],
+                                                                                      to_paper(v, 0, -6)[1]))
+    assert a["orient"] == "horizontal" and label(ds.drawing, a) == ["2.000"]
+    h = ds.add_dimension(front, to_paper(v, 2 * INCH, 0), to_paper(v, 2 * INCH, 0.5 * INCH),
+                         (to_paper(v, 2 * INCH + 8, 0)[0], to_paper(v, 0, 6)[1]))
+    assert h["orient"] == "vertical" and label(ds.drawing, h) == [".500"]
+    with pytest.raises(DrawingError):
+        ds.add_dimension(front, to_paper(v, 30, 30), to_paper(v, 2 * INCH, 0), to_paper(v, 0, -10))
+    iso = ds.drawing.sheets[3]
+    corners = [p for p in ds.geoms[iso.views[0].id].points if p[2] == "end"][:2]
+    with pytest.raises(DrawingError, match="isometric"):
+        ds.add_dimension(iso, to_paper(iso.views[0], *corners[0][:2]), to_paper(iso.views[0], *corners[1][:2]),
+                         (100, 100))
+    # holes from the top: callout knows they go through, and counts them
+    top = ds.drawing.sheets[1]
+    added = ds.callout_holes(top)
+    assert len(added) == 1 and label(ds.drawing, added[0]) == ["2X Ø .177 THRU"]
+    tv = top.views[0]
+    cx, cy, r, _ = ds.geoms[tv.id].circles[0]
+    tapped = ds.add_circle_note(top, "hole", to_paper(tv, cx + r, cy), to_paper(tv, cx, cy + 15), "8-32 UNC")
+    assert label(ds.drawing, tapped)[0] == "2X 8-32 UNC THRU"
+    rad = ds.add_circle_note(top, "radius", to_paper(tv, cx, cy - r), to_paper(tv, cx - 10, cy - 10))
+    assert label(ds.drawing, rad) == [f"R {fmt(ds.drawing, r)}"]
+    note = ds.add_note(top, "BREAK ALL SHARP EDGES", (150, 80))
+    balloon = ds.add_note(top, "", (60, 300), leader=to_paper(tv, 0, 0), balloon=True)
+    assert balloon["text"] == "1" and balloon["leader_free"] is False
+    # undo and redo
+    ds.delete_annotation(note["id"])
+    assert ds.undo() and any(x["id"] == note["id"] for x in ds.drawing.sheets[1].annotations)
+    assert ds.redo() and not any(x["id"] == note["id"] for x in ds.drawing.sheets[1].annotations)
+    ds.set_title(drawn_by="J. Smith", drawing_number="FC-001", revision="A",
+                 revisions=[["A", "Initial release", "12/28/26", "WS"]])
+    assert ds.weight_text().endswith(" lb")
+    # files: the drawing round-trips; PDF has a page per sheet at D size; DXF per sheet
+    save_drawing(ds.drawing, str(tmp_path / "plate.fcdrw"))
+    again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "plate.fcdrw")))
+    assert again.detached == 0 and label(again.drawing, again.drawing.sheets[0].annotations[0]) == ["2.000"]
+    from forgecad.drafting.export import export_dxf, export_pdf
+    pdf = export_pdf(again, str(tmp_path / "plate.pdf"))
+    assert pdf["pages"] == 4 and pdf["sizes"] == ["D"] * 4
+    dxf = export_dxf(again, str(tmp_path / "plate.dxf"))
+    assert [os.path.basename(f) for f in dxf["files"]] == [f"plate_sheet{i}.dxf" for i in range(1, 5)]
+    import ezdxf
+    msp = ezdxf.readfile(dxf["files"][0]).modelspace()
+    assert len(msp.query("DIMENSION")) == 2
+
+
+def test_dimensions_follow_the_part_on_occt(occt_kernel, tmp_path):
+    s = _plate(occt_kernel, tmp_path / "p.fcad", holes=False)
+    ds = drawing_for_part(occt_kernel, str(tmp_path / "p.fcad"), str(tmp_path / "p.fcdrw"), orients=("front",))
+    sheet = ds.drawing.sheets[0]
+    v = sheet.views[0]
+    ann = ds.add_dimension(sheet, to_paper(v, 0, 0.5 * INCH), to_paper(v, 0, 0), to_paper(v, -8, 5))
+    assert label(ds.drawing, ann) == [".500"]
+    width = ds.add_dimension(sheet, to_paper(v, 0, 0), to_paper(v, 2 * INCH, 0), to_paper(v, 20, -8))
+    save_drawing(ds.drawing, str(tmp_path / "p.fcdrw"))
+    # the part gets taller: the height dimension follows; the width is untouched
+    extrude = next(f for f in s.document.features if f.type_name == "extrude")
+    s.execute_dict({"command": "set_feature_params", "feature_id": extrude.id, "params": {"distance": 0.75 * INCH}})
+    s.save()
+    again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "p.fcdrw")))
+    anns = {a["id"]: a for a in again.drawing.sheets[0].annotations}
+    assert label(again.drawing, anns[ann["id"]]) == [".750"]
+    assert label(again.drawing, anns[width["id"]]) == ["2.000"]
+    assert again.detached == 0
+
+
+def test_spline_circles_are_recognised():
+    """Splines that are really circles (IGES from other CAD) become circles and arcs."""
+    full = [(10 + 3 * math.cos(t), 5 + 3 * math.sin(t)) for t in [i * 2 * math.pi / 40 for i in range(41)]]
+    half1 = [(3 * math.cos(t), 3 * math.sin(t)) for t in [i * math.pi / 20 for i in range(21)]]
+    half2 = [(3 * math.cos(t), 3 * math.sin(t)) for t in [math.pi + i * math.pi / 20 for i in range(21)]]
+    straight = [(0, 0), (1, 1e-5), (2, 0), (3, 0)]
+    wobbly = [(0, 0), (1, 0.5), (2, -0.5), (3, 0.4), (4, 0)]
+    back_and_forth = [(0, 0), (1, 0.01), (2, 0), (1, -0.01), (0, 0)]
+    out = recognise([("poly", full), ("poly", half1), ("poly", half2), ("poly", straight), ("poly", wobbly),
+                     ("poly", back_and_forth)])
+    kinds = sorted(e[0] for e in out)
+    assert kinds == ["circle", "circle", "line", "poly", "poly"]
+    c = next(e for e in out if e[0] == "circle" and abs(e[1][0] - 10) < 1e-6)
+    assert c[2] == pytest.approx(3.0, abs=1e-9)
+
+
+def test_inch_and_mm_formatting(fake_kernel):
+    from forgecad.drafting.model import Drawing, Style
+    d = Drawing("x.fcad")
+    d.style = Style("inch", 3, False)
+    assert fmt(d, 8.128) == ".320" and fmt(d, 27.5082) == "1.083"
+    d.style = Style("mm", 2, True)
+    assert fmt(d, 0.5) == "0.50"
+
+
+def test_drawing_editor_in_the_window_on_occt(occt_kernel, tmp_path, monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from forgecad.ui.main_window import MainWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: pytest.fail(a[2]))
+    _plate(occt_kernel, tmp_path / "plate.fcad")
+    win = MainWindow(occt_kernel, use_3d_viewport=False)
+    win.resize(1400, 900)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.open_document(str(tmp_path / "plate.fcad"))
+    assert not win.act_dwg_pdf.isEnabled()
+    win.new_drawing(values={"orients": ["front", "top", "iso"], "layout": "separate", "size": "B", "units": "inch"})
+    ed = win.drawing_editor
+    assert win.stack.currentWidget() is ed and ed.tabs.count() == 3 and win.act_dwg_pdf.isEnabled()
+    canvas = ed.canvas
+    canvas.resize(1200, 700)
+    sheet = canvas.sheet
+    v = sheet.views[0]
+    # smart dimension by clicks: two corners, then below the part -> horizontal 2.000
+    canvas.set_tool("dimension")
+    canvas.click(*to_paper(v, 0.02, 0.01))
+    canvas.click(*to_paper(v, 2 * INCH - 0.02, 0.0))
+    canvas.hover(*to_paper(v, INCH, -6))
+    assert canvas._preview["orient"] == "horizontal"
+    canvas.click(*to_paper(v, INCH, -6))
+    dims = [a for a in sheet.annotations if a["type"] == "linear"]
+    assert len(dims) == 1 and label(win.draft.drawing, dims[0]) == ["2.000"]
+    # a hole callout with a thread, on the top view's sheet
+    ed.show_sheet(1)
+    top = canvas.sheet
+    tv = top.views[0]
+    cx, cy, r, _ = win.draft.geoms[tv.id].circles[0]
+    canvas.ask_thread = lambda: "8-32 UNC"
+    canvas.set_tool("hole")
+    canvas.click(*to_paper(tv, cx + r, cy))
+    canvas.click(*to_paper(tv, cx + 10, cy + 10))
+    hole = next(a for a in top.annotations if a["type"] == "hole")
+    assert label(win.draft.drawing, hole)[0] == "2X 8-32 UNC THRU"
+    # a note, then select it, drag it, delete it, undo
+    canvas.ask_text = lambda title, current="": "DEBURR"
+    canvas.set_tool("note")
+    canvas.click(120.0, 60.0)
+    note = next(a for a in top.annotations if a["type"] == "note")
+    canvas.set_tool("select")
+    canvas.click(120.0, 60.0)
+    assert canvas.selected == note["id"]
+    canvas.drag((120.0, 60.0), (140.0, 70.0))
+    assert win.draft.find(note["id"])[1]["sheet_at"] == [140.0, 70.0]
+    canvas.click(140.0, 70.0)
+    assert canvas.delete_selected()
+    win.drawing_undo()
+    assert any(a["type"] == "note" for a in canvas.sheet.annotations)
+    win.drawing_callout_holes()          # the hole size already has a callout: nothing doubled
+    assert len([a for a in canvas.sheet.annotations if a["type"] == "hole"]) == 1
+    # tabs: another ribbon tab shows the model, the Drawing tab the drawing again
+    win.ribbon.show_page("Home")
+    assert win.stack.currentWidget() is win.viewport
+    win.ribbon.show_page("Drawing")
+    assert win.stack.currentWidget() is ed
+    win.drawing_export_pdf(str(tmp_path / "plate.pdf"))
+    assert said[-1].startswith("Exported and verified plate.pdf: 3 pages")
+    assert win.save_drawing() and os.path.exists(tmp_path / "plate.fcdrw")
+    win.close_drawing()
+    assert win.stack.currentWidget() is win.viewport and not win.act_dwg_pdf.isEnabled()
+    win.open_drawing(str(tmp_path / "plate.fcdrw"))
+    assert ed.tabs.count() == 3
+    win.draft.dirty = False
+    win.session.document.dirty = False
+    win.close()
+
+
+def test_make_drawing_command_line_on_occt(occt_kernel, tmp_path, capsys):
+    from forgecad.tools.make_drawing import main
+    _plate(occt_kernel, tmp_path / "plate.fcad")
+    assert main([str(tmp_path / "plate.fcad"), str(tmp_path / "out.pdf"), "--views", "front,top",
+                 "--size", "B", "--dxf", "--keep"]) == 0
+    out = capsys.readouterr().out
+    assert "Called out 1 hole size(s)." in out and "out.pdf: 2 pages (B, B)" in out
+    assert (tmp_path / "out_sheet2.dxf").exists() and (tmp_path / "out.fcdrw").exists()
+    assert main([str(tmp_path / "missing.fcad"), str(tmp_path / "x.pdf")]) == 1
