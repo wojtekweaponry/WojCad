@@ -337,6 +337,14 @@ class GeometryKernel(ABC):
         does. Returns (shape, value before)."""
 
     @abstractmethod
+    def relate_faces(self, shape: Shape, kind: str, face: dict, to: dict, value: float = 0.0) -> Shape:
+        """Make `face` keep a relationship with `to` (both rules on `shape`); `face` moves:
+        "coplanar": a flat face moved into the plane of another facing the same way;
+        "offset":   a flat face held `value` mm from a parallel one;
+        "coaxial":  a hole moved so its axis is the axis of another round face.
+        Checked afterwards; raises when the relationship cannot be made."""
+
+    @abstractmethod
     def count_faces(self, shape: Shape, faces: dict) -> int:
         """How many faces of the shape the face rule matches."""
 

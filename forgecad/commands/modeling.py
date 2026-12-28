@@ -46,6 +46,32 @@ class CreateSketch(Command):
 
 @register_command
 @dataclass
+class CreateRelation(Command):
+    """Keep `face` coplanar with, offset `value` mm from, or coaxial with `to` (face moves)."""
+
+    name = "create_relation"
+    label = "Relationship"
+    target: str = ""
+    kind: str = "coplanar"
+    face: dict = field(default_factory=dict)
+    to: dict = field(default_factory=dict)
+    value: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = create_feature("relation", document.new_feature_id(),
+                                 document.unique_name(self.kind.capitalize()),
+                                 {"target": self.target, "kind": self.kind, "face": self.face, "to": self.to,
+                                  "value": self.value})
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class CreateReferencePlane(Command):
     """A construction plane. kind "offset" {face, distance}, "angle" {edge, face, angle},
     "tangent" {face, angle}, "mid" {face, face2} on body `target`, or "points" {p1, p2, p3}."""

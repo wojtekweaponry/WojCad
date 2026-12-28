@@ -262,6 +262,9 @@ class MainWindow(QMainWindow):
         self.act_sel_symmetric = a("S&ymmetric Push/Pull...", self.symmetric_pushpull_selection)
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
         self.act_sel_dim = a("Driving &Dimension (pick the face to move first)...", self.dimension_selection, "Shift+D")
+        self.act_rel_coplanar = a("Keep &Coplanar (pick the face to move first)", lambda: self.relate("coplanar"))
+        self.act_rel_coaxial = a("Keep Co&axial (pick the hole to move first)", lambda: self.relate("coaxial"))
+        self.act_rel_offset = a("Keep &Offset (pick the face to move first)...", lambda: self.relate("offset"))
         self.act_sel_fillet = a("&Fillet Selected Edges...", lambda: self.fillet_selection(False))
         self.act_sel_chamfer = a("C&hamfer Selected Edges...", lambda: self.fillet_selection(True))
         self.act_sel_shell = a("&Shell, Leaving Selected Faces Open...", self.shell_selection)
@@ -284,6 +287,8 @@ class MainWindow(QMainWindow):
                                 self.act_sel_remove_feature])
         select_menu.addSeparator()
         select_menu.addAction(self.act_sel_dim)
+        relate_menu = select_menu.addMenu("&Relate Faces")
+        relate_menu.addActions([self.act_rel_coplanar, self.act_rel_coaxial, self.act_rel_offset])
         select_menu.addActions([self.act_sel_pushpull, self.act_sel_symmetric, self.act_sel_stretch, self.act_sel_upto, self.act_sel_remove, self.act_sel_fillet,
                                 self.act_sel_chamfer, self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch,
                                 self.act_sel_dxf, self.act_sel_gcode, self.act_sel_flat])
@@ -537,6 +542,7 @@ class MainWindow(QMainWindow):
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
                     self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch,
                     self.act_sel_resize_round, self.act_sel_edit_cut, self.act_sel_related, self.act_sel_dim,
+                       self.act_rel_coplanar, self.act_rel_coaxial, self.act_rel_offset,
                     self.act_sel_symmetric, self.act_sel_thread):
             act.setEnabled(not in_sketch)
         has_sketch = any(isinstance(f, SketchFeature) for f in doc.features)
@@ -1137,6 +1143,29 @@ class MainWindow(QMainWindow):
         if distance:
             self._after_create(self._run(lambda: self.session.execute(
                 CreatePushPull(picked[0], picked[1], distance, None, True, self._live_rules()))))
+
+    def relate(self, kind: str) -> None:
+        """Keep the first picked face coplanar with, coaxial with or offset from the second."""
+        items = []
+        for fid, sub in self._picked:
+            try:
+                what, rule = self.kernel.selector_for(sub)
+            except ForgeCadError:
+                continue
+            if what == "face":
+                items.append((fid, rule))
+        if len(items) != 2 or items[0][0] != items[1][0]:
+            self._say("Pick two faces of one body: the one that moves first, then the one it keeps to.")
+            return
+        value = 0.0
+        if kind == "offset":
+            value = self._value("Keep offset", "Distance between the faces (mm):", 10.0, 0.0001)
+            if value is None:
+                return
+        result = self._run(lambda: self.session.execute_dict(
+            {"command": "create_relation", "target": items[0][0], "kind": kind, "face": items[0][1],
+             "to": items[1][1], "value": value}))
+        self._after_create(result)
 
     def dimension_selection(self) -> None:
         """Two flat faces: their distance, the first one moving. One cylindrical face: its radius."""

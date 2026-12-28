@@ -1789,3 +1789,42 @@ def test_reference_planes_on_occt(occt_kernel):
     spot = _run(t, command="create_extrude", sketch_id=fs, distance=2.0, reversed=True, operation="cut", target=bar)["feature_id"]
     segment = 100 * math.acos(0.8) - 8 * 6       # circular segment 2 mm deep in an R10 circle
     assert _vol(t, occt_kernel, spot) == pytest.approx(math.pi * 100 * 20 - segment * 20, rel=1e-9)
+
+
+# --- kept relationships --------------------------------------------------------------------
+def test_coplanar_relation_follows_upstream_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base = _box(s)                                            # 40 x 30 x 10
+    step = _run(s, command="create_sketch", plane="XY", offset=10.0)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=step, x1=0.0, y1=0.0, x2=20.0, y2=30.0)
+    high = _run(s, command="create_extrude", sketch_id=step, distance=5.0, operation="add", target=base)["feature_id"]
+    low = {"select": "plane", "normal": "Z", "value": 10.0}
+    high_top = {"select": "plane", "normal": "Z", "value": 15.0}
+    rel = _run(s, command="create_relation", target=high, kind="coplanar", face=low, to=high_top)["feature_id"]
+    assert _vol(s, occt_kernel, rel) == pytest.approx(40 * 30 * 15)
+    # the raised part gets taller: the kept relationship brings the low top along
+    _run(s, command="set_feature_params", feature_id=high, params={"distance": 8.0})
+    f = s.document.find(rel)
+    assert f.status == FeatureStatus.OK and _vol(s, occt_kernel, rel) == pytest.approx(40 * 30 * 18)
+    off = _run(s, command="create_relation", target=rel, kind="offset", face={"select": "plane", "normal": "Z", "value": 18.0},
+               to=_z(0.0), value=12.0)["feature_id"]
+    assert _vol(s, occt_kernel, off) == pytest.approx(40 * 30 * 12)
+
+
+def test_coaxial_relation_moves_a_hole_on_occt(occt_kernel):
+    from forgecad.kernel import occt_relations as rel
+    s = Session(occt_kernel)
+    base = _box(s)
+    end = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=end, cx=40.0, cy=15.0, radius=15.0)
+    rounded = _run(s, command="create_extrude", sketch_id=end, distance=10.0, operation="add", target=base)["feature_id"]
+    top = _run(s, command="create_sketch", plane="XY", offset=10.0)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=top, cx=25.0, cy=12.0, radius=1.0)
+    hid = _run(s, command="create_hole", sketch_id=top, target=rounded, size="M6")["feature_id"]
+    v0 = _vol(s, occt_kernel, hid)
+    centred = _run(s, command="create_relation", target=hid, kind="coaxial", face={"select": "cylinder", "radius": 3.3},
+                   to={"select": "cylinder", "radius": 15.0})["feature_id"]
+    f = s.document.find(centred)
+    assert f.status == FeatureStatus.OK and _vol(s, occt_kernel, centred) == pytest.approx(v0, rel=1e-9)
+    hole = occt_kernel._select_faces(f.result, {"select": "cylinder", "radius": 3.3})[0][0]
+    assert rel._cylinder_key(hole)[1][0] == pytest.approx(40.0) and rel._cylinder_key(hole)[1][1] == pytest.approx(15.0)

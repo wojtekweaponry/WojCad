@@ -634,6 +634,76 @@ class OcctKernel(GeometryKernel):
         cos = max(-1.0, min(1.0, sum(x * y for x, y in zip(na2, nb))))
         return 180.0 - math.degrees(math.acos(cos))
 
+    def relate_faces(self, shape: Shape, kind: str, face: dict, to: dict, value: float = 0.0) -> Shape:
+        from forgecad.kernel import occt_relations as rel
+        if kind == "offset":
+            if not value > 0:
+                raise KernelError("An offset relationship needs a distance greater than zero (use coplanar for 0).")
+            return self.drive_dimension(shape, "distance", [face, to], value)[0]
+        if kind == "coplanar":
+            fa, fb = self._select_faces(shape, face), self._select_faces(shape, to)
+            if len(fa) != 1 or len(fb) != 1:
+                raise KernelError("Coplanar relates one flat face to one other flat face.")
+            if rel.planar_normal(fa[0][0]) is None or rel.planar_normal(fb[0][0]) is None:
+                raise KernelError("Coplanar works on flat faces.")
+            na, nb = self._outward(shape, fa[0][0]), self._outward(shape, fb[0][0])
+            if sum(x * y for x, y in zip(na, nb)) < 1 - 1e-9:
+                raise KernelError("Coplanar faces must be parallel and face the same way.")
+            pa = BRepAdaptor_Surface(fa[0][0]).Plane().Location()
+            pb = BRepAdaptor_Surface(fb[0][0]).Plane().Location()
+            move = sum(n * (b - a) for n, a, b in zip(na, (pa.X(), pa.Y(), pa.Z()), (pb.X(), pb.Y(), pb.Z())))
+            if abs(move) < 1e-9:
+                return shape
+            result, _n = self.push_pull(shape, face, move)
+            target = sum(n * b for n, b in zip(na, (pb.X(), pb.Y(), pb.Z())))
+            planes = [f for f, *_r in self._select_faces(result, {"select": "plane", "normal": list(na)})
+                      if abs(_plane_offset(f, gp_Dir(*na)) - target) < 1e-7]
+            if not planes:
+                raise KernelError("The face could not be brought into the other face's plane; refusing it.")
+            return result
+        if kind == "coaxial":
+            return self._move_hole_onto(shape, face, to)
+        raise KernelError(f"Unknown relationship '{kind}' (coplanar, offset or coaxial).")
+
+    def _move_hole_onto(self, shape: Shape, face: dict, to: dict) -> Shape:
+        """Fill the hole exactly, then cut it again moved onto the other face's axis."""
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_pliable as pl
+        from forgecad.kernel import occt_relations as rel
+        chosen, other = self._select_faces(shape, face), self._select_faces(shape, to)
+        if len(chosen) != 1 or len(other) != 1:
+            raise KernelError("Coaxial relates one hole wall to one other round face.")
+        key_a, key_b = rel._cylinder_key(chosen[0][0]), rel._cylinder_key(other[0][0])
+        if key_a is None or key_b is None:
+            raise KernelError("Coaxial works on round faces (holes, bosses, rounded ends).")
+        (pa, da), (pb, db) = key_a[1:3], key_b[1:3]
+        pa, da, pb, db = (np_tuple(v) for v in (pa, da, pb, db))
+        if abs(abs(sum(x * y for x, y in zip(da, db))) - 1.0) > 1e-9:
+            raise KernelError("The two round faces' axes are not parallel.")
+        diff = tuple(b - a for a, b in zip(pa, pb))
+        along = sum(x * y for x, y in zip(diff, da))
+        shift = tuple(x - along * d for x, d in zip(diff, da))       # move across the axis only
+        if math.sqrt(sum(c * c for c in shift)) < 1e-9:
+            return shape
+        topology = ff.Topology(shape.native)
+        found = ff.require_feature(topology, face_id=topology.face_id(chosen[0][0]))
+        if found.is_boss:
+            raise KernelError("Coaxial moves holes for now; that face belongs to a boss.")
+        filler, cut = ff.rebuild_cutters(shape.native, found.info)
+        before, fill_volume = pl.volume_of(shape.native), pl.volume_of(filler)
+        filled = self.boolean("union", shape, [Shape(filler)])
+        if abs(pl.volume_of(filled.native) - before - fill_volume) > 1e-6 * max(1.0, before):
+            raise KernelError("This hole does not match its own description closely enough to move it.")
+        trsf = gp_Trsf()
+        trsf.SetTranslation(gp_Vec(*shift))
+        moved_cut = BRepBuilderAPI_Transform(cut, trsf, True).Shape()
+        result = self.boolean("subtract", filled, [Shape(moved_cut)])
+        holes = [f for f, *_r in self._select_faces(result, {"select": "cylinder", "radius": key_a[0]})
+                 if rel._same_line(rel._cylinder_key(f)[1:3], key_b[1:3])]
+        if not holes:
+            raise KernelError("The hole did not land on the other face's axis; refusing it.")
+        return result
+
     def count_faces(self, shape: Shape, faces: dict) -> int:
         check_face_selector(faces)
         try:
@@ -2128,3 +2198,10 @@ def _frame(plane: Plane) -> Plane:
     if lx < 1e-12:
         raise KernelError("The sketch plane's X direction lies along its normal.")
     return Plane(tuple(plane.origin), tuple(v / lx for v in x), n)
+
+
+def np_tuple(v) -> tuple:
+    """A point or direction (numpy array or OCCT gp type) as a plain tuple."""
+    if hasattr(v, "X"):
+        return (v.X(), v.Y(), v.Z())
+    return tuple(float(c) for c in v)

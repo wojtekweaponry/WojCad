@@ -507,6 +507,11 @@ class FakeKernel(GeometryKernel):
         n["volume"] = n["volume"] * value / before if kind == "distance" else n["volume"]
         return Shape(n), before
 
+    def relate_faces(self, shape, kind, face, to, value=0.0):
+        if kind not in ("coplanar", "offset", "coaxial"):
+            raise KernelError(f"Unknown relationship '{kind}'.")
+        return shape
+
     def count_faces(self, shape, faces):
         return 1
 

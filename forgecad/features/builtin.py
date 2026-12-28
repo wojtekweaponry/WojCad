@@ -245,6 +245,55 @@ class ExtrudeFeature(Feature):
         return _apply_operation(ctx, self, tool)
 
 
+@register_feature
+class RelationFeature(Feature):
+    """A kept relationship between two faces of a body, re-applied on every recompute:
+    coplanar, offset (a set distance) or coaxial. The first face moves; when an earlier
+    change moves the second, the first follows."""
+
+    type_name = "relation"
+    display_type = "Relationship"
+    produces_body = True
+    KINDS = (("coplanar", "Coplanar"), ("offset", "Offset"), ("coaxial", "Coaxial"))
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.kind, self.face, self.to, self.value = "", "coplanar", {}, {}, 0.0
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("value", "Offset (mm)", "length", 1e-6)] if self.kind == "offset" else []
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body the faces are on.")
+        if merged.get("kind") not in dict(self.KINDS):
+            raise FeatureError("A relationship is coplanar, offset or coaxial.")
+        face, to = _check_faces(merged.get("face")), _check_faces(merged.get("to"))
+        value = require_number({"value": merged.get("value", 0.0)}, "value")
+        if merged["kind"] == "offset" and not value > 0:
+            raise FeatureError("An offset relationship needs a distance greater than zero.")
+        self.target, self.kind, self.face, self.to, self.value = merged["target"], merged["kind"], face, to, value
+
+    def params_to_dict(self) -> dict[str, Any]:
+        out = {"target": self.target, "kind": self.kind, "face": dict(self.face), "to": dict(self.to)}
+        if self.kind == "offset":
+            out["value"] = self.value
+        return out
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        body = _body(ctx, self.target).result
+        face = _attached(ctx, self, body, self.face, "face")
+        to = _attached(ctx, self, body, self.to, "to")
+        return ctx.kernel.relate_faces(body, self.kind, face, to, self.value)
+
+
 REF_PLANE_KINDS = ("offset", "angle", "tangent", "mid", "points")
 
 

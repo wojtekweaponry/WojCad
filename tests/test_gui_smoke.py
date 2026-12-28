@@ -829,3 +829,26 @@ def test_reference_plane_actions(app, fake_kernel, monkeypatch):
     assert sketch.ref == plane.id and sketch.plane().origin == (0.0, 0.0, 15.0)
     s.document.dirty = False
     win.close()
+
+
+def test_relate_faces_actions(app, fake_kernel, monkeypatch):
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    b = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})["feature_id"]
+    rules = {"a": {"select": "plane", "normal": "Z", "value": 10.0}, "b": {"select": "plane", "normal": "Z", "value": 0.0}}
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", rules[sub.native]))
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win._picked = [(b, Shape("a"))]
+    win.relate("coplanar")
+    assert "Pick two faces" in said[-1]
+    win._picked = [(b, Shape("a")), (b, Shape("b"))]
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 12.0)
+    win.relate("offset")
+    rel = [f for f in s.document.features if f.type_name == "relation"][-1]
+    assert rel.params_to_dict() == {"target": b, "kind": "offset", "face": rules["a"], "to": rules["b"], "value": 12.0}
+    s.document.dirty = False
+    win.close()

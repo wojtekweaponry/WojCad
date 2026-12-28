@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Kept relationships between faces (Selection > Relate Faces): Keep Coplanar,
+  Keep Coaxial (a hole moves onto another round face's axis) and Keep Offset.
+  Pick the face that moves first, then the one it keeps to. They stay in the
+  feature tree and are applied again on every recompute, so when an earlier
+  change moves the second face the first follows. Command `create_relation`.
+  Tests: a low top kept coplanar with a raised step follows it from 15 to
+  18 mm; a hole re-centred in a rounded end, volume unchanged.
 - Reference planes (Model > Reference Planes), from what is picked in the 3D
   view: offset from a flat face, at an angle through a straight edge, tangent
   to a cylinder at a chosen angle round it, midway between two parallel
