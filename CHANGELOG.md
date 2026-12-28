@@ -7,6 +7,18 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## Unreleased
+
+### Added
+- Mesh to features now rebuilds cones too: countersinks, chamfered hole
+  edges and cone bosses (cone fitted to the mesh vertices). Holes with a
+  countersink or counterbore are rebuilt as one revolved shape: a cut
+  0.001 mm oversize clears the facets, the clean oversize faces are removed,
+  and the exact shape is cut, so no edge of the result rests on a facet.
+  Positions snap to 0.0001 mm and diameters to 0.001 mm when the file allows.
+  Tests: M6 countersunk and counterbored holes from coarse and fine STLs come
+  back with the original face count and volume (to 1e-4 mm³).
+
 ## 0.8.0 - 2026-12-28
 
 ### Added

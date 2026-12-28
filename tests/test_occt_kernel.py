@@ -1494,16 +1494,22 @@ def test_stl_import_rebuilds_holes_and_rounds_on_occt(occt_kernel, tmp_path):
     assert f.status == FeatureStatus.OK and sorted(f.rebuilt) == ["hole R3.3"] * 2 + ["round R5"] * 4
 
 
-def test_mesh_to_features_leaves_what_it_cannot_fit_on_occt(occt_kernel, tmp_path):
+@pytest.mark.parametrize("kind, expect", [("countersink", ["hole R3.3", "countersink 90° Ø13.44"]),
+                                          ("counterbore", ["hole R3.3", "hole R5.5"])])
+def test_mesh_to_features_countersink_and_counterbore_on_occt(occt_kernel, tmp_path, kind, expect):
+    from OCP.TopAbs import TopAbs_FACE
     from forgecad.exchange.stl import export_stl
     s = Session(occt_kernel)
     base, top = _plate_marks(s, ((20, 15),))
-    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind="countersink", size="M6")["feature_id"]
-    assert export_stl(occt_kernel, [s.document.find(hid).result], str(tmp_path / "cs.stl"), "coarse").ok
-    mesh = occt_kernel.import_stl(str(tmp_path / "cs.stl"))
-    shape, done, skipped = occt_kernel.mesh_to_features(mesh)
-    # a countersink's cone is not recognised yet: the hole under it must not be forced
-    assert done == [] and skipped == ["hole R3.3"] and shape is mesh
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, kind=kind, size="M6")["feature_id"]
+    part = s.document.find(hid).result
+    for quality in ("coarse", "fine"):
+        assert export_stl(occt_kernel, [part], str(tmp_path / "h.stl"), quality).ok
+        mesh = occt_kernel.import_stl(str(tmp_path / "h.stl"))
+        shape, done, skipped = occt_kernel.mesh_to_features(mesh)
+        assert done == expect and skipped == []
+        assert occt_kernel._count(shape.native, TopAbs_FACE) == occt_kernel._count(part.native, TopAbs_FACE)
+        assert occt_kernel._volume(shape.native) == pytest.approx(occt_kernel._volume(part.native), abs=1e-4)
 
 
 # --- driving dimensions ------------------------------------------------------------------------
