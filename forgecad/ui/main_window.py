@@ -209,6 +209,8 @@ class MainWindow(QMainWindow):
         self.act_import_dxf = a("&Import DXF into Sketch...", self.import_dxf)
         self.act_export_sketch_dxf = a("E&xport Sketch as DXF...", self.export_sketch_dxf)
         self.act_sketch_offset = a("&Offset Loops...", self.offset_sketch)
+        self.act_project = a("&Project Picked Faces / Edges", self.project_into_sketch, "Shift+P")
+        self.act_construction_project = a("Project as Construction Geometry", lambda: None, None, True)
         self.act_sketch_gcode = a("Export Sketch as Cutting &G-code...", lambda: self.export_gcode("sketch"))
         tools = QActionGroup(self)
         self._tool_actions = {"select": self.act_select, "line": self.act_line, "rectangle": self.act_rect,
@@ -218,7 +220,7 @@ class MainWindow(QMainWindow):
         for act in self._tool_actions.values():
             tools.addAction(act)
         self._sketch_actions = [*self._tool_actions.values(), self.act_rect_size, self.act_circle_size,
-                                self.act_fillet_corner,
+                                self.act_fillet_corner, self.act_project, self.act_construction_project,
                                 self.act_construction, self.act_import_dxf, self.act_export_sketch_dxf,
                                 self.act_sketch_gcode, self.act_sketch_offset,
                                 self.act_finish]
@@ -1301,7 +1303,8 @@ class MainWindow(QMainWindow):
             CreateDraft(picked[0], picked[1], angle, "Z", neutral))))
 
     def sketch_on_selection(self) -> None:
-        """Start a sketch on a picked flat face that faces X, Y or Z."""
+        """Start a sketch on a picked flat face, at any slope; its outline comes in as
+        construction geometry to draw against."""
         faces = []
         for fid, sub in self._picked:
             try:
@@ -1309,17 +1312,38 @@ class MainWindow(QMainWindow):
             except ForgeCadError:
                 continue
             if kind == "face":
-                faces.append(rule)
-        if len(faces) != 1 or faces[0].get("select") != "plane" or not isinstance(faces[0].get("normal"), str):
-            self._say("Select exactly one flat face facing X, Y or Z to sketch on "
-                      "(sloped faces are not supported yet).")
+                faces.append((fid, rule))
+        if len(faces) != 1 or faces[0][1].get("select") != "plane":
+            self._say("Select exactly one flat face to sketch on.")
             return
-        normal, value = faces[0]["normal"], float(faces[0]["value"])
-        plane, offset = {"Z": ("XY", value), "Y": ("XZ", -value), "X": ("YZ", value)}[normal]
-        result = self._run(lambda: self.session.execute(CreateSketch(plane=plane, offset=offset)))
+        from forgecad.commands.modeling import CreateSketchOnFace
+        result = self._run(lambda: self.session.execute(CreateSketchOnFace(faces[0][0], faces[0][1])))
         if result:
             self._enter_sketch(result["feature_id"])
             self.canvas.set_tool("rectangle")
+
+    def project_into_sketch(self) -> None:
+        """Bring the faces' outlines and edges picked in the 3D view into the open sketch."""
+        if not self._active_sketch:
+            self._say("Open a sketch first, then project faces or edges picked in the 3D view.")
+            return
+        items, bodies = [], set()
+        for fid, sub in self._picked:
+            try:
+                kind, rule = self.kernel.selector_for(sub)
+            except ForgeCadError:
+                continue
+            if kind in ("face", "edge"):
+                items.append({kind: rule})
+                bodies.add(fid)
+        if not items or len(bodies) != 1:
+            self._say("Pick faces or edges of one body in the 3D view, then Project.")
+            return
+        from forgecad.commands.modeling import ProjectIntoSketch
+        result = self._run(lambda: self.session.execute(
+            ProjectIntoSketch(self._active_sketch, bodies.pop(), items, self.act_construction_project.isChecked())))
+        if result:
+            self._say(f"Projected {len(result['entity_ids'])} curve(s) into the sketch.")
 
     def fillet(self, chamfer: bool = False) -> None:
         bodies = [(f.id, f.name) for f in self.session.document.bodies()]

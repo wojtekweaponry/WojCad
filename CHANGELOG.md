@@ -10,6 +10,19 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Sketch on any flat face, sloped ones included (Selection > Sketch on
+  Selected Face): the sketch plane is taken from the face (normal out of the
+  part, X along its longest straight edge) and the face's outline comes in as
+  construction geometry. Extrudes and cuts from such sketches go square to
+  the face. Command `create_sketch_on_face`; sketches can also have a custom
+  plane (`plane: "custom"` with a frame).
+- Project into sketch (Sketch > Project Picked Faces / Edges, Shift+P): the
+  outlines of faces and the edges picked in the 3D view are brought into the
+  open sketch, as normal or construction geometry. Circles square to the
+  sketch stay circles and arcs; other curves become polylines. Command
+  `sketch_project`. Tests: a hole cut square into a 45 degree chamfer face
+  (exact volume), its rim projected back as a circle, a plate's top face
+  with its two holes projected as 4 lines and 2 circles.
 - Sketch tools: Arc Through 3 Points; Tangent Arc (click the end of a line or
   arc, then where the arc ends; it stays tangent); Trim (click the piece of a
   line, arc or circle to cut away between crossings; a circle becomes an

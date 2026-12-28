@@ -420,6 +420,18 @@ class GeometryKernel(ABC):
         Front looks along +Y, top along -Z, right along -X (third-angle layout)."""
 
     @abstractmethod
+    def face_frame(self, shape: Shape, face: dict) -> Plane:
+        """A sketch plane on the one flat face matched by `face` (any slope): origin at
+        its centre, normal pointing out of the part, X along its longest straight edge."""
+
+    @abstractmethod
+    def project_edges(self, shape: Shape, rules: Sequence[dict], plane: Plane) -> list[tuple]:
+        """Edges of the body projected onto `plane` as 2D curves ("line", "arc",
+        "circle", "poly"), from rules {"face": face rule} (its boundary) or
+        {"edge": edge rule}. Circles become circles or arcs when they lie square to
+        the view, otherwise polylines."""
+
+    @abstractmethod
     def face_profile(self, face: Shape) -> tuple[Plane, list[tuple]]:
         """Outline of a flat face as 2D curves, seen from outside the part."""
 

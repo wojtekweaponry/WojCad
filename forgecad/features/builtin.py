@@ -25,33 +25,67 @@ class SketchFeature(Feature):
         super().__init__(feature_id, name)
         self.plane_name = "XY"
         self.offset = 0.0
+        self.frame: Plane | None = None      # plane "custom": any plane, e.g. a sloped face
         self.sketch = Sketch()
 
     def plane(self) -> Plane:
-        """The standard plane, moved `offset` mm along its normal."""
-        return STANDARD_PLANES[self.plane_name].offset(self.offset)
+        """The standard (or custom) plane, moved `offset` mm along its normal."""
+        base = self.frame if self.plane_name == "custom" else STANDARD_PLANES[self.plane_name]
+        return base.offset(self.offset)
 
     def dependencies(self) -> list[str]:
         return []
 
     def set_params(self, params: dict[str, Any]) -> None:
         plane = params.get("plane", self.plane_name)
-        if plane not in STANDARD_PLANES:
+        frame = self.frame
+        if plane == "custom":
+            frame = _check_frame(params.get("frame", _frame_dict(self.frame) if self.frame else None))
+        elif plane not in STANDARD_PLANES:
             raise FeatureError(
-                f"Unknown sketch plane '{plane}'. Choose one of {', '.join(STANDARD_PLANES)}.")
+                f"Unknown sketch plane '{plane}'. Choose one of {', '.join(STANDARD_PLANES)} or custom.")
+        else:
+            frame = None
         offset = require_number({"offset": params.get("offset", self.offset)}, "offset")
         sketch = Sketch.from_dict(params["sketch"]) if "sketch" in params else self.sketch
-        self.plane_name, self.offset, self.sketch = plane, offset, sketch
+        self.plane_name, self.offset, self.sketch, self.frame = plane, offset, sketch, frame
 
     def param_specs(self) -> list[ParamSpec]:
         return [ParamSpec("offset", "Plane offset (mm)", "length")]
 
     def params_to_dict(self) -> dict[str, Any]:
-        return {"plane": self.plane_name, "offset": self.offset, "sketch": self.sketch.to_dict()}
+        out = {"plane": self.plane_name, "offset": self.offset, "sketch": self.sketch.to_dict()}
+        if self.frame is not None:
+            out["frame"] = _frame_dict(self.frame)
+        return out
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         return ctx.kernel.wireframe(self.plane(), self.sketch.segments(), self.sketch.circle_tuples(),
                                     self.sketch.arc_tuples())
+
+
+def _frame_dict(plane: Plane) -> dict:
+    return {"origin": list(plane.origin), "x_dir": list(plane.x_dir), "normal": list(plane.normal)}
+
+
+def _check_frame(frame) -> Plane:
+    """A custom sketch plane: origin, unit X direction and unit normal at right angles."""
+    import math
+    if not isinstance(frame, dict):
+        raise FeatureError("A custom sketch plane needs a frame: origin, x_dir and normal.")
+    vecs = []
+    for key in ("origin", "x_dir", "normal"):
+        v = frame.get(key)
+        if (not isinstance(v, (list, tuple)) or len(v) != 3
+                or not all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) for c in v)):
+            raise FeatureError(f"The sketch frame's {key} must be three numbers.")
+        vecs.append(tuple(float(c) for c in v))
+    origin, x, n = vecs
+    if abs(math.hypot(*x) - 1.0) > 1e-6 or abs(math.hypot(*n) - 1.0) > 1e-6:
+        raise FeatureError("The sketch frame's directions must be unit vectors.")
+    if abs(sum(a * b for a, b in zip(x, n))) > 1e-6:
+        raise FeatureError("The sketch frame's X direction must be square to its normal.")
+    return Plane(origin, x, n)
 
 
 OPERATIONS = (("new", "New body"), ("add", "Add to body"), ("cut", "Cut from body"))

@@ -504,6 +504,24 @@ class FakeKernel(GeometryKernel):
             return shape, [], []
         return Shape(n), ["round R1"] * count, []
 
+    def face_frame(self, shape, face):
+        from forgecad.kernel.types import Plane
+        if face.get("select") != "plane":
+            raise KernelError("Sketches go on flat faces.")
+        normal = face["normal"]
+        n = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}.get(normal, tuple(normal))
+        x = (0.0, 1.0, 0.0) if abs(n[0]) > 0.9 else (1.0, 0.0, 0.0)
+        value = face.get("value", 0.0)
+        return Plane(tuple(v * value for v in n), x, n)
+
+    def project_edges(self, shape, rules, plane):
+        """Stand-in: a 10 x 10 square per rule."""
+        out = []
+        for _r in rules:
+            out += [("line", (0.0, 0.0), (10.0, 0.0)), ("line", (10.0, 0.0), (10.0, 10.0)),
+                    ("line", (10.0, 10.0), (0.0, 10.0)), ("line", (0.0, 10.0), (0.0, 0.0))]
+        return out
+
     def merge_faces(self, shape):
         """Shapes marked with "split_faces" lose that many faces."""
         n = dict(shape.native)

@@ -1548,3 +1548,43 @@ def test_driving_distance_with_live_rule_and_radius_on_occt(occt_kernel):
     both = _run(t, command="create_dimension", target=hid, kind="radius", faces=[wall], value=4.0,
                 rules=["equal_radius"])["feature_id"]
     assert _vol(t, occt_kernel, both) == pytest.approx(12000 - 2 * math.pi * 16 * 10, rel=1e-7)
+
+
+# --- sketching on sloped faces, projecting edges ----------------------------------------------
+def test_sketch_on_sloped_face_and_cut_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    box = _box(s)
+    edge = {"select": "parallel", "axis": "X", "within": [-1, 29, 9, 41, 31, 11]}
+    wedge = _run(s, command="create_fillet", target=box, size=8.0, chamfer=True, edges=edge)["feature_id"]
+    assert _vol(s, occt_kernel, wedge) == pytest.approx(12000 - 40 * 32)
+    slope = {"select": "plane", "normal": [0.0, 1.0, 1.0]}
+    sk = _run(s, command="create_sketch_on_face", target=wedge, face=slope)["feature_id"]
+    f = s.document.find(sk)
+    plane = f.plane()
+    r2 = math.sqrt(0.5)
+    assert plane.normal == pytest.approx((0.0, r2, r2)) and plane.origin == pytest.approx((20.0, 26.0, 6.0))
+    assert len(f.sketch.construction) == 4 and len(f.sketch.lines) == 4          # the face outline
+    lengths = sorted(math.dist(*(((f.sketch.points[ln.p1].x, f.sketch.points[ln.p1].y)),
+                                 (f.sketch.points[ln.p2].x, f.sketch.points[ln.p2].y))) for ln in f.sketch.lines.values())
+    assert lengths == pytest.approx([8 * math.sqrt(2)] * 2 + [40.0] * 2)
+    _run(s, command="sketch_add_circle", sketch_id=sk, cx=0.0, cy=0.0, radius=2.0)
+    cut = _run(s, command="create_extrude", sketch_id=sk, distance=3.0, reversed=True, operation="cut",
+               target=wedge)["feature_id"]
+    assert _vol(s, occt_kernel, cut) == pytest.approx(12000 - 1280 - math.pi * 4 * 3, rel=1e-9)
+    # the round's edges project back into the sketch as a circle, square to the view
+    hole_rim = {"select": "circular", "within": [17, 22, 2, 23, 30, 9]}
+    out = _run(s, command="sketch_project", sketch_id=sk, target=cut, items=[{"edge": hole_rim}])
+    circles = [c for c in f.sketch.circles.values() if c.radius == pytest.approx(2.0)]
+    assert len(out["entity_ids"]) >= 1 and len(circles) >= 2
+
+
+def test_project_face_outline_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    base, top = _plate_marks(s)
+    hid = _run(s, command="create_hole", sketch_id=top, target=base, size="M6")["feature_id"]
+    sk = _run(s, command="create_sketch", plane="XY", offset=20.0)["feature_id"]
+    ids = _run(s, command="sketch_project", sketch_id=sk, target=hid,
+               items=[{"face": {"select": "plane", "normal": "Z", "value": 10.0}}])["entity_ids"]
+    f = s.document.find(sk).sketch
+    assert len(f.lines) == 4 and sorted(c.radius for c in f.circles.values()) == pytest.approx([3.3, 3.3])
+    assert len(ids) == 6 and not f.construction

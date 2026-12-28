@@ -253,25 +253,7 @@ class OcctKernel(GeometryKernel):
         check_edge_selector(edges)
         check_round_mode(chamfer, mode, radius, size2)
         what = "chamfer" if chamfer else "fillet"
-        found = TopTools_IndexedMapOfShape()
-        TopExp.MapShapes_s(shape.native, ta.TopAbs_EDGE, found)
-        chosen = []
-        for i in range(1, found.Extent() + 1):
-            edge = TopoDS.Edge_s(found.FindKey(i))
-            curve = BRepAdaptor_Curve(edge)
-            ctype = curve.GetType()
-            kind, direction = "other", (0.0, 0.0, 0.0)
-            if ctype == GeomAbs_Line:
-                d = curve.Line().Direction()
-                kind, direction = "line", (d.X(), d.Y(), d.Z())
-            elif ctype == GeomAbs_Circle:
-                kind = "circle"
-            box = Bnd_Box()
-            BRepBndLib.Add_s(edge, box)
-            box.SetGap(0.0)
-            bbox = tuple(float(v) for v in box.Get())
-            if edge_matches(edges, kind, direction, bbox):
-                chosen.append(edge)
+        chosen = self._select_edges(shape, edges)
         if not chosen:
             raise KernelError(f"No edges match the {what} edge selection.")
         maker = BRepFilletAPI_MakeChamfer(shape.native) if chamfer else BRepFilletAPI_MakeFillet(shape.native)
@@ -1152,6 +1134,124 @@ class OcctKernel(GeometryKernel):
             raise KernelError(f"The {view} view came out empty.")
         return visible, hidden
 
+    def _select_edges(self, shape: Shape, edges: dict) -> list:
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape.native, ta.TopAbs_EDGE, found)
+        chosen = []
+        for i in range(1, found.Extent() + 1):
+            edge = TopoDS.Edge_s(found.FindKey(i))
+            curve = BRepAdaptor_Curve(edge)
+            ctype = curve.GetType()
+            kind, direction = "other", (0.0, 0.0, 0.0)
+            if ctype == GeomAbs_Line:
+                d = curve.Line().Direction()
+                kind, direction = "line", (d.X(), d.Y(), d.Z())
+            elif ctype == GeomAbs_Circle:
+                kind = "circle"
+            box = Bnd_Box()
+            BRepBndLib.Add_s(edge, box)
+            box.SetGap(0.0)
+            bbox = tuple(float(v) for v in box.Get())
+            if edge_matches(edges, kind, direction, bbox):
+                chosen.append(edge)
+        return chosen
+
+    def face_frame(self, shape: Shape, face: dict) -> Plane:
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError("Pick exactly one flat face to sketch on.")
+        native = chosen[0][0]
+        surf = BRepAdaptor_Surface(native)
+        if surf.GetType() != GeomAbs_Plane:
+            raise KernelError("Sketches go on flat faces.")
+        d = surf.Plane().Axis().Direction()
+        n = (d.X(), d.Y(), d.Z())
+        if native.Orientation() == ta.TopAbs_REVERSED:
+            n = (-n[0], -n[1], -n[2])
+        # x along the face's longest straight edge, so a sloped face's sketch is square to it
+        x, best = None, -1.0
+        explorer = TopExp_Explorer(native, ta.TopAbs_EDGE)
+        while explorer.More():
+            curve = BRepAdaptor_Curve(TopoDS.Edge_s(explorer.Current()))
+            explorer.Next()
+            if curve.GetType() != GeomAbs_Line:
+                continue
+            length = curve.Value(curve.FirstParameter()).Distance(curve.Value(curve.LastParameter()))
+            if length > best + 1e-9:
+                ld = curve.Line().Direction()
+                x, best = (ld.X(), ld.Y(), ld.Z()), length
+        if x is None:
+            xd = surf.Plane().Position().XDirection()
+            x = (xd.X(), xd.Y(), xd.Z())
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(native, props)
+        c = props.CentreOfMass()
+        # make sure the normal points out of the material: a point just ahead of the
+        # face must be outside the body (face orientation flags can mislead)
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.TopAbs import TopAbs_IN
+        step = 1e-3
+        probe = gp_Pnt(c.X() + n[0] * step, c.Y() + n[1] * step, c.Z() + n[2] * step)
+        if BRepClass3d_SolidClassifier(shape.native, probe, 1e-7).State() == TopAbs_IN:
+            n = (-n[0], -n[1], -n[2])
+        return _frame(Plane((c.X(), c.Y(), c.Z()), x, n))
+
+    def project_edges(self, shape: Shape, rules: Sequence[dict], plane: Plane) -> list[tuple]:
+        edges = []
+        for rule in rules:
+            if "face" in rule:
+                for face, *_r in self._select_faces(shape, rule["face"]):
+                    explorer = TopExp_Explorer(face, ta.TopAbs_EDGE)
+                    while explorer.More():
+                        edges.append(TopoDS.Edge_s(explorer.Current()))
+                        explorer.Next()
+            elif "edge" in rule:
+                check_edge_selector(rule["edge"])
+                edges += self._select_edges(shape, rule["edge"])
+            else:
+                raise KernelError("Project faces ({\"face\": rule}) or edges ({\"edge\": rule}).")
+        if not edges:
+            raise KernelError("Nothing to project: no face or edge matches.")
+        o, x, y, nrm = plane.origin, plane.x_dir, plane.y_dir, plane.normal
+
+        def uv(p):
+            d = (p.X() - o[0], p.Y() - o[1], p.Z() - o[2])
+            return (d[0] * x[0] + d[1] * x[1] + d[2] * x[2], d[0] * y[0] + d[1] * y[1] + d[2] * y[2])
+
+        out, seen = [], set()
+        for edge in edges:
+            curve = BRepAdaptor_Curve(edge)
+            t0, t1 = curve.FirstParameter(), curve.LastParameter()
+            ctype = curve.GetType()
+            key = (round(t0, 9), round(t1, 9), tuple(round(v, 6) for v in uv(curve.Value(t0))),
+                   tuple(round(v, 6) for v in uv(curve.Value(t1))))
+            if key in seen:
+                continue                    # the same edge reached from two faces
+            seen.add(key)
+            if ctype == GeomAbs_Line:
+                a, b = uv(curve.Value(t0)), uv(curve.Value(t1))
+                if math.dist(a, b) > 1e-9:  # edges along the view direction project to points
+                    out.append(("line", a, b))
+                continue
+            if ctype == GeomAbs_Circle:
+                ax = curve.Circle().Axis().Direction()
+                if abs(abs(ax.X() * nrm[0] + ax.Y() * nrm[1] + ax.Z() * nrm[2]) - 1.0) < 1e-9:
+                    c, r = uv(curve.Circle().Location()), curve.Circle().Radius()
+                    if abs((t1 - t0) - 2 * math.pi) < 1e-9:
+                        out.append(("circle", c, r))
+                        continue
+                    a, m, b = uv(curve.Value(t0)), uv(curve.Value((t0 + t1) / 2)), uv(curve.Value(t1))
+                    ccw = (a[0] - c[0]) * (m[1] - c[1]) - (a[1] - c[1]) * (m[0] - c[0]) > 0
+                    start, end = (a, b) if ccw else (b, a)
+                    out.append(("arc", c, r, math.degrees(math.atan2(start[1] - c[1], start[0] - c[0])) % 360.0,
+                                math.degrees(math.atan2(end[1] - c[1], end[0] - c[0])) % 360.0))
+                    continue
+            pts = [uv(curve.Value(t0 + (t1 - t0) * i / 64)) for i in range(65)]
+            pts = [p for i, p in enumerate(pts) if i == 0 or math.dist(p, pts[i - 1]) > 1e-9]
+            if len(pts) > 1:
+                out.append(("poly", pts))
+        return out
+
     def face_profile(self, face: Shape) -> tuple[Plane, list[tuple]]:
         native = face.native
         if native.ShapeType() != ta.TopAbs_FACE:
@@ -1593,3 +1693,17 @@ def _plane_offset(face, normal) -> float:
     """Signed offset of a flat face's plane along `normal`."""
     p = BRepAdaptor_Surface(face).Plane().Location()
     return normal.X() * p.X() + normal.Y() * p.Y() + normal.Z() * p.Z()
+
+
+def _frame(plane: Plane) -> Plane:
+    """The plane with unit, square axes: x made perpendicular to the normal."""
+    n = plane.normal
+    ln = math.sqrt(sum(v * v for v in n))
+    n = tuple(v / ln for v in n)
+    x = plane.x_dir
+    dot = sum(a * b for a, b in zip(x, n))
+    x = tuple(a - dot * b for a, b in zip(x, n))
+    lx = math.sqrt(sum(v * v for v in x))
+    if lx < 1e-12:
+        raise KernelError("The sketch plane's X direction lies along its normal.")
+    return Plane(tuple(plane.origin), tuple(v / lx for v in x), n)

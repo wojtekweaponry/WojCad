@@ -237,7 +237,8 @@ def test_picked_faces_drive_direct_edits(app, fake_kernel, monkeypatch):
     top["value"], top["within"] = 15.0, [0, 0, 15, 40, 30, 15]
     win.sketch_on_selection()
     sketch = win.session.document.find(win._active_sketch)
-    assert sketch.plane_name == "XY" and sketch.offset == 15.0
+    assert sketch.plane_name == "custom" and sketch.plane().origin[2] == 15.0
+    assert sketch.plane().normal == (0.0, 0.0, 1.0) and len(sketch.sketch.construction) == 4   # face outline
     win.session.document.dirty = False
     win.close()
 
@@ -682,5 +683,28 @@ def test_arc_trim_extend_tools_in_window(app, fake_kernel):
     ys = sorted((sk().points[sk().lines[wall].p1].y, sk().points[sk().lines[wall].p2].y))
     assert ys == [-30.0, 5.0]
     assert isinstance(QPointF(), QPointF) and lid in sk().lines
+    win.session.document.dirty = False
+    win.close()
+
+
+def test_project_picked_into_open_sketch(app, fake_kernel, monkeypatch):
+    from forgecad.commands.modeling import AddRectangle, CreateExtrude, CreateSketch
+    from forgecad.kernel.types import Shape
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    sid = win.session.execute(CreateSketch(plane="XY"))["feature_id"]
+    win.session.execute(AddRectangle(sid, 0.0, 0.0, 40.0, 30.0))
+    base = win.session.execute(CreateExtrude(sid, 10.0))["feature_id"]
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.project_into_sketch()
+    assert "Open a sketch first" in said[-1]
+    other = win.session.execute(CreateSketch(plane="XY", offset=10.0))["feature_id"]
+    win._enter_sketch(other)
+    monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("edge", {"select": "all"}))
+    win._picked = [(base, Shape("e"))]
+    win.act_construction_project.setChecked(True)
+    win.project_into_sketch()
+    sk = win.session.document.find(other).sketch
+    assert said[-1] == "Projected 4 curve(s) into the sketch." and len(sk.construction) == 4
     win.session.document.dirty = False
     win.close()

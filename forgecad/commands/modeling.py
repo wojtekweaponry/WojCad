@@ -34,13 +34,70 @@ class CreateSketch(Command):
 
     def validate(self, document) -> None:
         if self.plane not in STANDARD_PLANES:
-            raise CommandError(f"Unknown plane '{self.plane}'. Use one of {', '.join(STANDARD_PLANES)}.")
+            raise CommandError(f"Unknown plane '{self.plane}'. Use one of {', '.join(STANDARD_PLANES)} "
+                               "(create_sketch_on_face sketches on any flat face).")
 
     def apply(self, document, kernel) -> dict[str, Any]:
         feature = create_feature("sketch", document.new_feature_id(),
                                  document.unique_name("Sketch"), {"plane": self.plane, "offset": self.offset})
         document.add_feature(feature)
         return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateSketchOnFace(Command):
+    """Sketch on a flat face of a body, at any slope: the plane is taken from the face
+    (normal out of the part, X along its longest straight edge). With `outline`, the
+    face's edges are projected in as construction geometry to draw against."""
+
+    name = "create_sketch_on_face"
+    label = "Sketch on face"
+    target: str = ""
+    face: dict = field(default_factory=dict)
+    outline: bool = True
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        from forgecad.features.builtin import _frame_dict
+        body = document.find(self.target)
+        plane = kernel.face_frame(body.result, self.face)
+        feature = create_feature("sketch", document.new_feature_id(), document.unique_name("Sketch"),
+                                 {"plane": "custom", "frame": _frame_dict(plane), "offset": 0.0})
+        if self.outline:
+            feature.sketch.add_entities(kernel.project_edges(body.result, [{"face": self.face}], plane),
+                                        construction=True)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class ProjectIntoSketch(Command):
+    """Project faces' boundaries ({"face": rule}) or edges ({"edge": rule}) of a body
+    into a sketch, as normal or construction geometry."""
+
+    name = "sketch_project"
+    label = "Project edges"
+    sketch_id: str = ""
+    target: str = ""
+    items: list = field(default_factory=list)
+    construction: bool = False
+
+    def validate(self, document) -> None:
+        _sketch(document, self.sketch_id)
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+        if not self.items:
+            raise CommandError("Choose faces or edges to project.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        feature = _sketch(document, self.sketch_id)
+        curves = kernel.project_edges(document.find(self.target).result, self.items, feature.plane())
+        return {"entity_ids": feature.sketch.add_entities(curves, self.construction)}
 
 
 @register_command

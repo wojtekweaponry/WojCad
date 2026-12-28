@@ -273,6 +273,38 @@ class Sketch:
                              self.add_point(*end, reuse=True))
         return aid
 
+    def add_entities(self, entities, construction: bool = False) -> list[str]:
+        """Add 2D curves ("line", a, b) | ("circle", c, r) | ("arc", c, r, start deg, end deg,
+        counter-clockwise) | ("poly", [points]); shared end points are joined."""
+        snapshot = self.to_dict()
+        ids: list[str] = []
+        try:
+            for ent in entities:
+                kind = ent[0]
+                if kind == "line":
+                    if math.dist(ent[1], ent[2]) >= MIN_SIZE:
+                        ids.append(self.add_line(*ent[1], *ent[2]))
+                elif kind == "circle":
+                    ids.append(self.add_circle(ent[1][0], ent[1][1], ent[2]))
+                elif kind == "arc":
+                    (cx, cy), r, a0, a1 = ent[1], ent[2], math.radians(ent[3]), math.radians(ent[4])
+                    ids.append(self._arc_exact(cx, cy, (cx + r * math.cos(a0), cy + r * math.sin(a0)),
+                                               (cx + r * math.cos(a1), cy + r * math.sin(a1))))
+                elif kind == "poly":
+                    pts = ent[1]
+                    for a, b in zip(pts, pts[1:]):
+                        if math.dist(a, b) >= MIN_SIZE:
+                            ids.append(self.add_line(*a, *b))
+                else:
+                    raise ProfileError(f"Unknown curve '{kind}'.")
+            if construction:
+                self.construction |= set(ids)
+            self._check_geometry()
+        except ProfileError:
+            self._restore(snapshot)
+            raise
+        return ids
+
     # --- trim and extend ----------------------------------------------------
     def trim(self, entity_id: str, x: float, y: float) -> list[str]:
         """Cut away the piece of a line, arc or circle around (x, y) that lies between
