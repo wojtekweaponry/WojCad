@@ -32,6 +32,7 @@ class Session:
         self.document = document or Document()
         self.bus = CommandBus(self.document, kernel)
         self.load_warnings: list[str] = []
+        self.last_publish = None   # result of the export set written by the last save, if any
         self._listeners: list[Callable[[], None]] = []
 
     # --- change notification ---------------------------------------------
@@ -73,8 +74,20 @@ class Session:
         if not target:
             raise ExchangeError("Choose a file name to save this document.")
         save_document(self.document, target)
+        self.last_publish = None
+        if self.document.properties.get("publish", {}).get("on_save"):
+            # the save itself has succeeded; a failed export is reported, never undoes it
+            try:
+                self.last_publish = self.publish()
+            except ExchangeError as exc:
+                self.last_publish = str(exc)
         self._notify()
         return target
+
+    def publish(self, settings=None):
+        """Write the export set (several formats at once, verified, backed up)."""
+        from forgecad.exchange.publish import publish
+        return publish(self, settings)
 
     @classmethod
     def open(cls, path: str, kernel: GeometryKernel) -> "Session":

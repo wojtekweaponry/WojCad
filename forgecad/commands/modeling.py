@@ -1356,6 +1356,38 @@ class SetBodyColour(Command):
 
 @register_command
 @dataclass
+class SetExportSet(Command):
+    """Remember which formats File > Export Set writes, where, and whether it runs on every save."""
+
+    name = "set_export_set"
+    label = "Set export set"
+    formats: list = field(default_factory=lambda: ["step", "iges", "stl"])
+    folder: str = ""
+    on_save: bool = False
+    backup: bool = True
+    keep: int = 10
+    quality: str = "fine"
+    unit: str = ""
+
+    def _settings(self):
+        from forgecad.exchange.publish import PublishSettings
+        from forgecad.core.errors import ExchangeError
+        try:
+            return PublishSettings(list(self.formats), self.folder, bool(self.on_save), bool(self.backup),
+                                   int(self.keep), self.quality, self.unit).check()
+        except ExchangeError as exc:
+            raise CommandError(str(exc)) from exc
+
+    def validate(self, document) -> None:
+        self._settings()
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        document.properties["publish"] = self._settings().to_dict()
+        return {}
+
+
+@register_command
+@dataclass
 class SetMaterial(Command):
     """Set the document material (used for mass)."""
 

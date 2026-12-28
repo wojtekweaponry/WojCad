@@ -17,7 +17,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6", reason="PySide6 is not installed")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
 from forgecad.features.base import FeatureStatus  # noqa: E402
 from forgecad.ui.main_window import MainWindow  # noqa: E402
@@ -877,4 +877,31 @@ def test_open_assembly_shows_placed_parts(app, fake_kernel, monkeypatch, tmp_pat
     assert names == ["base", "cap"] and "cap: placed by 1 mate" in said
     cap = win.session.document.bodies()[1]
     assert cap.result.native["bbox"][2] == pytest.approx(10.0)
+    win.close()
+
+
+def test_export_set_dialog_and_again(app, fake_kernel, monkeypatch, tmp_path):
+    from forgecad.exchange.publish import PublishSettings
+    from forgecad.ui.dialogs import ExportSetDialog
+    dialog = ExportSetDialog(PublishSettings(formats=["step", "stl"], keep=4), str(tmp_path))
+    dialog.checks["iges"].setChecked(True)
+    dialog.on_save.setChecked(True)
+    values = dialog.values()
+    assert values["formats"] == ["step", "iges", "stl"] and values["on_save"] and values["keep"] == 4
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+    s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10})
+    s.save(str(tmp_path / "p.fcad"))
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(ExportSetDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    monkeypatch.setattr(ExportSetDialog, "values", lambda self: {**values, "formats": ["step", "stl"]})
+    win.export_set()                                   # first time: asks, remembers, writes
+    assert sorted(os.listdir(tmp_path / "p exports")) == ["backups", "p.step", "p.stl"]
+    assert said[-1].startswith("Exported and verified 2 of 2 files")
+    win.save_document()                                # on_save was ticked: writes the set again
+    assert said[-1].startswith("Exported and verified 2 of 2 files")
     win.close()

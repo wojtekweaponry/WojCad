@@ -10,6 +10,23 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Export sets (File > Export Set, then Export Set Again, Ctrl+Shift+E):
+  pick any of STEP, IGES, STL, 3MF, Rhino 3DM and a DXF/SVG drawing, and
+  one click writes them all into "<part> exports" next to the part (or a
+  folder you choose). Each file is written under a temporary name and read
+  back; only a file that verifies replaces the previous one, so a failed
+  format never destroys a good earlier file, and one failure does not stop
+  the others. After each run the part and every file are copied into
+  `backups/<date time>/`, keeping the newest 10 (adjustable); folders there
+  that ForgeCAD did not name are never touched. Tick "Write the set again
+  every time I save" and Save does it automatically. Settings are kept in
+  the part file (command `set_export_set`, undoable). Batch export takes
+  several formats at once: `--format step,iges,stl`. Parasolid is not
+  offered: writing it needs Siemens' licensed kernel; asking for it gives a
+  plain explanation. Tests (real kernel): five formats written and verified,
+  STEP read back at exactly 12000 mm³; after two edits and saves the STEP
+  holds the new 18000 mm³ part and only 2 backups remain; an IGES failure
+  leaves the old IGES untouched while STEP is still written.
 - Assemblies: individual part files (.fcad, STEP, IGES, STL...) placed by
   mates and saved as a `.fcasm` file. Mates: Mate (flat faces against each
   other, with an optional gap), Align (flat faces flush, same way round) and

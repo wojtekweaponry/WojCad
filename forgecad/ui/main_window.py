@@ -170,6 +170,8 @@ class MainWindow(QMainWindow):
         self.act_batch = a("&Batch Export...", self.batch_export)
         self.act_export_section = a("Export &Section as DXF...", self.export_section_dxf)
         self.act_export_raster = a("Export 3D &Finishing G-code (mill)...", self.export_raster_gcode)
+        self.act_export_set = a("Export Se&t (several formats at once)...", self.export_set)
+        self.act_export_set_again = a("Export Set A&gain", self.export_set_again, "Ctrl+Shift+E")
         self.act_open_assembly = a("Open &Assembly (view, check, export)...", self.open_assembly)
         self.act_export_drawing = a("Export &Drawing (DXF + printable SVG)...", self.export_drawing, "Ctrl+D")
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl, self.act_export_3mf, self.act_export_3dm]
@@ -177,6 +179,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.act_import)
         file_menu.addActions(self._export_actions)
+        file_menu.addActions([self.act_export_set, self.act_export_set_again])
         file_menu.addAction(self.act_export_section)
         file_menu.addAction(self.act_export_raster)
         file_menu.addAction(self.act_open_assembly)
@@ -1735,6 +1738,7 @@ class MainWindow(QMainWindow):
         if saved:
             self._say(f"Saved {saved}")
             self.autosave()          # clears the recovery copy now that nothing is unsaved
+            self._report_publish(self.session.last_publish)
         return bool(saved)
 
     def save_document_as(self) -> bool:
@@ -1748,7 +1752,52 @@ class MainWindow(QMainWindow):
         if saved:
             self._say(f"Saved {saved}")
             self.autosave()
+            self._report_publish(self.session.last_publish)
         return bool(saved)
+
+    # --- export sets: several formats at once, verified and backed up -----------
+    def export_set(self) -> None:
+        """Choose formats and folder, remember them in the document, and write the set."""
+        from forgecad.exchange.publish import default_folder, settings_of
+        from forgecad.ui.dialogs import ExportSetDialog
+        doc = self.session.document
+        try:
+            current, suggested = settings_of(doc), (default_folder(doc) if doc.path else "")
+        except ForgeCadError as exc:
+            self._say(str(exc))
+            return
+        dialog = ExportSetDialog(current, suggested, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dialog.values()
+        if not values["folder"] and not doc.path:
+            self._say("Save the document first, or choose a folder for the export set.")
+            return
+        if self._run(lambda: self.session.execute_dict({"command": "set_export_set", **values})) is None:
+            return
+        self.export_set_again()
+
+    def export_set_again(self) -> None:
+        """Write the export set with the settings last chosen for this document."""
+        doc = self.session.document
+        if "publish" not in doc.properties:
+            self.export_set()
+            return
+        self._report_publish(self._run(self.session.publish), popup=True)
+
+    def _report_publish(self, result, popup: bool = False) -> None:
+        if result is None:
+            return
+        if isinstance(result, str):          # the save worked but its export set could not start
+            self._say("Saved, but the export set was not written: " + result)
+            QMessageBox.warning(self, APP_NAME, "Saved, but the export set was not written:\n\n" + result)
+            return
+        self._say(result.summary())
+        if not result.ok:
+            QMessageBox.warning(self, APP_NAME, result.summary()
+                                + "\n\nThe files that failed were not replaced; the earlier ones are unchanged.")
+        elif popup:
+            QMessageBox.information(self, APP_NAME, result.summary())
 
     def export_file(self, fmt: str) -> None:
         base = os.path.splitext(self.session.document.path or self.session.document.name)[0]

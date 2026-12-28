@@ -523,3 +523,58 @@ class HelicalSweepDialog(_FormDialog, _OperationMixin):
         op, target = self.operation_value()
         return {"axis": self.axis.currentData(), "pitch": self.pitch.value(), "turns": self.turns.value(),
                 "left": self.left.isChecked(), "operation": op, "target": target}
+
+
+class ExportSetDialog(_FormDialog):
+    """Which formats to write together, where, how many backups, and whether every
+    save writes the set again."""
+
+    def __init__(self, settings, default_folder: str = "", parent=None):
+        from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QSpinBox, QWidget
+        from forgecad.exchange.publish import PUBLISH_FORMATS
+        super().__init__("Export set", parent)
+        self.checks = {}
+        for fmt, (_suffix, label) in PUBLISH_FORMATS.items():
+            box = QCheckBox(label)
+            box.setChecked(fmt in settings.formats)
+            self.checks[fmt] = box
+            self._form.addRow("Formats" if len(self.checks) == 1 else "", box)
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.folder = QLineEdit(settings.folder)
+        self.folder.setPlaceholderText(default_folder or "next to the document")
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(lambda: self.folder.setText(
+            QFileDialog.getExistingDirectory(self, "Export folder", self.folder.text() or default_folder)
+            or self.folder.text()))
+        lay.addWidget(self.folder)
+        lay.addWidget(browse)
+        self._form.addRow("Folder", row)
+        self.quality = QComboBox()
+        for value, label in (("fine", "Fine"), ("standard", "Standard"), ("coarse", "Coarse")):
+            self.quality.addItem(label, value)
+        self.quality.setCurrentIndex(max(0, self.quality.findData(settings.quality)))
+        self._form.addRow("Mesh quality", self.quality)
+        self.unit = QComboBox()
+        for value, label in (("", "Document's unit"), ("mm", "mm"), ("inch", "inch")):
+            self.unit.addItem(label, value)
+        self.unit.setCurrentIndex(max(0, self.unit.findData(settings.unit)))
+        self._form.addRow("STEP / IGES unit", self.unit)
+        self.backup = QCheckBox("Keep a dated backup of the part and every file")
+        self.backup.setChecked(settings.backup)
+        self._form.addRow("Backup", self.backup)
+        self.keep = QSpinBox()
+        self.keep.setRange(1, 999)
+        self.keep.setValue(settings.keep)
+        self._form.addRow("Backups kept", self.keep)
+        self.on_save = QCheckBox("Write the set again every time I save")
+        self.on_save.setChecked(settings.on_save)
+        self._form.addRow("Automatic", self.on_save)
+        self._finish()
+
+    def values(self) -> dict:
+        return {"formats": [f for f, box in self.checks.items() if box.isChecked()],
+                "folder": self.folder.text().strip(), "on_save": self.on_save.isChecked(),
+                "backup": self.backup.isChecked(), "keep": self.keep.value(),
+                "quality": self.quality.currentData(), "unit": self.unit.currentData()}
