@@ -432,6 +432,43 @@ class CutSettingsDialog(_FormDialog):
                            torch_off=self.torch_off.text().strip().upper())
 
 
+class RasterDialog(_FormDialog):
+    """Cutter and pass settings for 3D raster finishing."""
+
+    def __init__(self, parent=None):
+        from PySide6.QtWidgets import QLabel
+        super().__init__("3D finishing G-code", parent)
+        note = QLabel("Parallel passes over all bodies; Z is the tool tip, the part's own origin is the\n"
+                      "work zero. Always simulate the file before cutting.")
+        note.setWordWrap(True)
+        self._form.addRow(note)
+        self.kind = QComboBox()
+        self.kind.addItem("Ball-end mill", "ball")
+        self.kind.addItem("Flat end mill", "flat")
+        self._form.addRow("Cutter", self.kind)
+        self.diameter = self._spin("Cutter diameter", 6.0, 0.01)
+        self.stepover = self._spin("Stepover", 0.5, 0.001)
+        self.step = self._spin("Point spacing", 0.25, 0.001)
+        self.direction = QComboBox()
+        self.direction.addItems(["X", "Y"])
+        self._form.addRow("Passes along", self.direction)
+        self.safe = self._spin("Clearance above the part", 5.0, 0.1)
+        self.feed = self._spin("Feed rate", 1000.0, 1.0)
+        self.feed.setSuffix(" mm/min")
+        self.plunge = self._spin("Plunge rate", 300.0, 1.0)
+        self.plunge.setSuffix(" mm/min")
+        self.spindle = self._spin("Spindle speed", 12000.0, 1.0)
+        self.spindle.setSuffix(" rpm")
+        self._finish()
+
+    def values(self):
+        from forgecad.cam.surface import RasterSettings, Tool
+        return (Tool(self.kind.currentData(), self.diameter.value()),
+                RasterSettings(stepover=self.stepover.value(), step=self.step.value(),
+                               direction=self.direction.currentText(), safe_z=self.safe.value(),
+                               feed=self.feed.value(), plunge=self.plunge.value(), spindle=self.spindle.value()))
+
+
 class EditHoleDialog(_FormDialog):
     """Change a hole found from one picked face; starts with its current values."""
 

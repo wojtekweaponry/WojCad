@@ -8,6 +8,8 @@ reimport verification in both millimetres and inches.
 """
 import math
 
+import numpy as np
+
 import pytest
 
 from forgecad.commands.modeling import (AddCircle, AddRectangle, CreateExtrude, CreateSketch,
@@ -1387,3 +1389,20 @@ def test_export_3dm_meshes_verified_on_occt(occt_kernel, tmp_path):
     from forgecad.exchange.stl import mesh_stats
     stats = mesh_stats(tris)
     assert stats.volume == pytest.approx(12000.0, rel=1e-9) and stats.open_edges == 0
+
+
+def test_raster_finishing_g_code_on_occt(occt_kernel, tmp_path):
+    from forgecad.cam.surface import RasterSettings, Tool, read_moves
+    s = Session(occt_kernel)
+    base = _box(s)
+    _run(s, command="create_fillet", target=base, size=5.0, edges={"select": "at", "axis": "Z", "value": 10.0})
+    out = s.export_raster_gcode(str(tmp_path / "finish.nc"), Tool("ball", 6.0), RasterSettings(stepover=2.0, step=1.0))
+    moves = read_moves((tmp_path / "finish.nc").read_text())
+    assert len(moves) == out["points"] and "gouges" in out["summary"]
+    z = np.array([m[2] for m in moves])
+    assert z.max() == pytest.approx(10.0, abs=1e-6)     # the flat top; the R5 rounds only lower the path
+    assert z.min() == pytest.approx(0.0)
+    # straight runs over the flat top are merged into single moves that sit exactly on it
+    on_top = [(a, b) for a, b in zip(moves, moves[1:]) if a[2] == b[2] == pytest.approx(10.0, abs=1e-6)
+              and abs(a[0] - b[0]) > 5]
+    assert on_top and all(5.0 - 1e-6 <= min(a[1], b[1]) for a, b in on_top)

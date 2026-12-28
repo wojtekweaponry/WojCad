@@ -166,6 +166,7 @@ Linux). This is the least-proven part of the release - see Known limitations.
   views and overall dimensions (DXF, plus SVG to print at 1:1).
 - 3MF export for 3D printing (named bodies, millimetres).
 - Rhino .3dm: exact NURBS import of surfaces and solids; export as named meshes.
+- 3D finishing G-code for milling (ball or flat end mill, gouge-checked).
 - Sheet metal: flat patterns of bent parts (K-factor, bend lines with
   direction, angle and radius) as DXF for the laser or plasma table.
 - Profile-cutting G-code for plasma, laser and waterjet: holes first, lead-ins

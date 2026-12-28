@@ -182,6 +182,35 @@ class Session:
             raise ExchangeError(f"Unknown G-code source '{source}'.")
         return write_gcode(entities, path, settings, title=self.document.name, offsetter=self.kernel.offset_contour)
 
+    def export_raster_gcode(self, path: str, tool=None, settings=None, quality: str = "fine") -> dict:
+        """3D raster finishing G-code over every valid body (ball or flat end mill, drop
+        cutter on the verified STL mesh; see cam/surface.py). The path is checked for
+        gouges against the mesh and the written file is read back."""
+        import os
+        import tempfile
+        from forgecad.cam.surface import RasterSettings, Tool, gouges, raster, write_gcode
+        from forgecad.exchange.stl import export_stl, read_stl
+        tool = tool or Tool()
+        settings = settings or RasterSettings()
+        bodies = self.document.valid_bodies()
+        if not bodies:
+            raise ExchangeError("There is no valid solid body to machine.")
+        with tempfile.TemporaryDirectory() as tmp:
+            stl_path = os.path.join(tmp, "part.stl")
+            stl = export_stl(self.kernel, [b.result for b in bodies], stl_path, quality)
+            if not stl.ok:
+                raise ExchangeError("The part could not be meshed for machining: " + " ".join(stl.problems))
+            triangles = read_stl(stl_path)
+        passes = raster(triangles, tool, settings)
+        worst = gouges(triangles, tool, passes)
+        if worst > 1e-6:
+            raise ExchangeError(f"The toolpath would cut {worst:.4f} mm into the part; not written.")
+        report = write_gcode(passes, path, tool, settings, title=self.document.name)
+        report["summary"] = (f"3D finishing G-code: {report['passes']} passes, {report['points']} points, "
+                             f"{report['length']:.0f} mm of cutting (about {report['minutes']:.1f} min at "
+                             f"{settings.feed:g} mm/min); checked for gouges and read back.")
+        return report
+
     def export_flat_pattern(self, body_id: str, face: dict, path: str, k_factor: float = 0.33) -> dict:
         """Sheet-metal flat pattern of a body, seen from the picked face's side,
         as a verified DXF (see exchange/flat_pattern.py)."""

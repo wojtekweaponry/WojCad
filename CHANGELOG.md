@@ -10,6 +10,16 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- 3D milling: File > Export 3D Finishing G-code (mill). Parallel zig-zag
+  passes over all bodies with a ball-end or flat end mill (drop-cutter on the
+  verified mesh: vertex, facet and edge contacts), straight runs merged,
+  stepover, point spacing, direction, feeds and spindle settable. Every path
+  is checked for gouges against the mesh before writing, and the written file
+  is read back move by move. Tests against exact answers (ball over a box
+  edge, ball and flat mill on a 30 degree plane, ball over a sphere = offset
+  sphere) and on a real filleted part. opencamlib was planned, but it has no
+  wheels for Python 3.12 or later, so the algorithm is ForgeCAD's own.
+  Roughing (waterline / step-down) is not done yet.
 - Rhino .3dm files (new dependency: rhino3dm, MIT; run
   `pip install -r requirements.txt`):
   - Import reads every surface, solid and extrusion as exact NURBS, sews the

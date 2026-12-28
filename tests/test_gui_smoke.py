@@ -558,3 +558,24 @@ def test_choice_parameters_edit_as_lists(app, fake_kernel):
     assert edited == [{"keep": "above"}]
     s.document.dirty = False
     win.close()
+
+
+def test_export_raster_gcode_action(app, fake_kernel, monkeypatch, tmp_path):
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.export_raster_gcode()
+    assert "Build a body first" in said[-1]
+    calls = []
+    monkeypatch.setattr(win.session, "valid_bodies", lambda: [1], raising=False)
+    monkeypatch.setattr(win.session.document, "valid_bodies", lambda: [object()])
+    monkeypatch.setattr("forgecad.ui.dialogs.RasterDialog.exec", lambda self: 1)
+    monkeypatch.setattr("forgecad.ui.main_window.QFileDialog.getSaveFileName",
+                        lambda *a, **k: (str(tmp_path / "part"), ""))
+    monkeypatch.setattr("forgecad.ui.main_window.QMessageBox.information", lambda *a, **k: None)
+    monkeypatch.setattr(win.session, "export_raster_gcode",
+                        lambda path, tool, settings: calls.append((path, tool, settings)) or {"summary": "done"})
+    win.export_raster_gcode()
+    assert calls and calls[0][0].endswith("part.nc") and calls[0][1].kind == "ball" and said[-1] == "done"
+    win.session.document.dirty = False
+    win.close()

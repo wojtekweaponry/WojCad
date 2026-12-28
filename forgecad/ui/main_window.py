@@ -164,6 +164,7 @@ class MainWindow(QMainWindow):
         self.act_export_3dm = a("Export &Rhino 3DM (meshes)...", lambda: self.export_file("3dm"))
         self.act_batch = a("&Batch Export...", self.batch_export)
         self.act_export_section = a("Export &Section as DXF...", self.export_section_dxf)
+        self.act_export_raster = a("Export 3D &Finishing G-code (mill)...", self.export_raster_gcode)
         self.act_export_drawing = a("Export &Drawing (DXF + printable SVG)...", self.export_drawing, "Ctrl+D")
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl, self.act_export_3mf, self.act_export_3dm]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
@@ -171,6 +172,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_import)
         file_menu.addActions(self._export_actions)
         file_menu.addAction(self.act_export_section)
+        file_menu.addAction(self.act_export_raster)
         file_menu.addAction(self.act_export_drawing)
         file_menu.addAction(self.act_batch)
         file_menu.addSeparator()
@@ -1548,6 +1550,29 @@ class MainWindow(QMainWindow):
         if report:
             for note in report["notes"]:
                 self._say("Note: " + note)
+            self._say(report["summary"])
+            QMessageBox.information(self, APP_NAME, report["summary"])
+
+    def export_raster_gcode(self) -> None:
+        from forgecad.ui.dialogs import RasterDialog
+        if not self.session.document.valid_bodies():
+            self._say("Build a body first: 3D finishing machines the solid bodies.")
+            return
+        dialog = RasterDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        tool, settings = self._run(dialog.values) or (None, None)
+        if tool is None:
+            return
+        base = os.path.splitext(self.session.document.path or self.session.document.name)[0]
+        path, _ = QFileDialog.getSaveFileName(self, "Save 3D finishing G-code", base + "_finish.nc",
+                                              "G-code (*.nc *.ngc *.tap *.gcode)")
+        if not path:
+            return
+        if os.path.splitext(path)[1].lower() not in (".nc", ".ngc", ".tap", ".gcode"):
+            path += ".nc"
+        report = self._run(lambda: self.session.export_raster_gcode(path, tool, settings))
+        if report:
             self._say(report["summary"])
             QMessageBox.information(self, APP_NAME, report["summary"])
 
