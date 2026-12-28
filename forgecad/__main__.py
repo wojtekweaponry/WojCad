@@ -37,7 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
-    app.setStyle("Fusion")
+    from forgecad.ui import theme
+    theme.apply(app)
 
     def excepthook(exc_type, exc, tb):
         logging.getLogger("forgecad").critical("Unhandled exception", exc_info=(exc_type, exc, tb))

@@ -22,24 +22,127 @@ BODY_RGB = (0.62, 0.68, 0.74)
 STALE_RGB = (0.85, 0.55, 0.30)     # last-good shape of a failed/blocked feature
 SKETCH_RGB = (0.10, 0.35, 0.85)
 BACKGROUND_RGB = (0.93, 0.94, 0.96)
+GRADIENT_TOP = (0.98, 0.99, 1.00)
+GRADIENT_BOTTOM = (0.74, 0.79, 0.86)
 
 VIEW_NAMES = ("front", "back", "left", "right", "top", "bottom", "iso")
 
 
 class NullViewport(QLabel):
-    """Stand-in used for headless tests or when the 3D viewer cannot start."""
+    """Stand-in used for headless tests or when the 3D viewer cannot start. Given a
+    kernel, it draws a still, shaded picture of the bodies (no picking or orbiting),
+    so a machine without working 3D graphics still shows the model."""
 
     initFailed = Signal(str)
     selectionChanged = Signal(list)   # [(feature_id, Shape)]
+    VIEWS = {"iso": (45.0, 35.264), "front": (0.0, 0.0), "back": (180.0, 0.0), "right": (90.0, 0.0),
+             "left": (-90.0, 0.0), "top": (0.0, 90.0), "bottom": (0.0, -90.0)}
 
-    def __init__(self, message: str = "3D viewport disabled", parent=None):
+    def __init__(self, message: str = "3D viewport disabled", parent=None, kernel=None):
         super().__init__(message, parent)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setWordWrap(True)
+        self._kernel = kernel
+        self._document = None
+        self._triangles = None          # (n, 3, 3) array, or None when not built yet
+        self._view = "iso"
 
-    def show_document(self, document) -> None: ...
-    def fit(self) -> None: ...
-    def set_view(self, name: str) -> None: ...
+    def show_document(self, document) -> None:
+        self._document = document
+        self._triangles = None           # rebuilt when next painted
+        self.update()
+
+    def fit(self) -> None:
+        self.update()
+
+    def set_view(self, name: str) -> None:
+        if name in self.VIEWS:
+            self._view = name
+            self.update()
+
+    def _mesh(self):
+        import os
+        import tempfile
+
+        import numpy as np
+        if self._triangles is not None:
+            return self._triangles
+        tris = []
+        bodies = self._document.valid_bodies() if self._document is not None else []
+        if self._kernel is not None and bodies:
+            folder = tempfile.mkdtemp(prefix="forgecad-preview-")
+            try:
+                for i, body in enumerate(bodies):
+                    path = os.path.join(folder, f"{i}.stl")
+                    self._kernel.export_stl(body.result, path, 0.05, 0.3)
+                    with open(path, "rb") as fh:
+                        data = fh.read()
+                    count = int.from_bytes(data[80:84], "little")
+                    if len(data) == 84 + 50 * count:
+                        rec = np.frombuffer(data[84:], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)),
+                                                                        ("a", "<u2")]), count=count)
+                        tris.append(rec["v"].astype(float))
+            finally:
+                for name in os.listdir(folder):
+                    os.remove(os.path.join(folder, name))
+                os.rmdir(folder)
+        self._triangles = np.concatenate(tris) if tris else np.zeros((0, 3, 3))
+        return self._triangles
+
+    def paintEvent(self, event) -> None:
+        import math
+
+        import numpy as np
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
+        p = QPainter(self)
+        grad = QLinearGradient(0, 0, 0, self.height())
+        grad.setColorAt(0, QColor.fromRgbF(*GRADIENT_TOP))
+        grad.setColorAt(1, QColor.fromRgbF(*GRADIENT_BOTTOM))
+        p.fillRect(self.rect(), grad)
+        try:
+            tris = self._mesh()
+        except Exception:
+            log.warning("Preview could not be drawn", exc_info=True)
+            tris = np.zeros((0, 3, 3))
+        if not len(tris):
+            p.setPen(QColor("#5d6d7e"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
+            p.end()
+            return
+        az, el = (math.radians(a) for a in self.VIEWS[self._view])
+        # camera axes: right, up, towards the viewer (Z up in the model)
+        towards = np.array([math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)])
+        right = np.cross(np.array([0.0, 0.0, 1.0]) if abs(el) < 1.5 else np.array([0.0, 1.0, 0.0]), towards)
+        right /= np.linalg.norm(right)
+        up = np.cross(towards, right)
+        pts = tris.reshape(-1, 3)
+        u, v, depth = pts @ right, pts @ up, pts @ towards
+        span = max(np.ptp(u), np.ptp(v), 1e-9)
+        scale = 0.8 * min(self.width(), self.height()) / span
+        cx, cy = (u.max() + u.min()) / 2, (v.max() + v.min()) / 2
+        sx = (self.width() / 2 + (u - cx) * scale).reshape(-1, 3)
+        sy = (self.height() / 2 - (v - cy) * scale).reshape(-1, 3)
+        d = depth.reshape(-1, 3).mean(axis=1)
+        normals = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+        lengths = np.linalg.norm(normals, axis=1)
+        keep = lengths > 1e-12
+        normals[keep] /= lengths[keep, None]
+        light = np.array([-0.35, 0.6, 0.72]) @ np.array([right, up, towards])
+        light /= np.linalg.norm(light)
+        shade = np.clip(0.35 + 0.65 * np.abs(normals @ light), 0, 1)
+        facing = normals @ towards > 0
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        base = np.array([0.62, 0.70, 0.80])
+        for i in np.argsort(d):                         # far to near
+            if not keep[i] or not facing[i]:
+                continue
+            c = QColor.fromRgbF(*(base * shade[i]))
+            p.setPen(QPen(c, 0.8))
+            p.setBrush(c)
+            p.drawPolygon(QPolygonF([QPointF(sx[i, k], sy[i, k]) for k in range(3)]))
+        p.end()
+
     def set_orthographic(self, enabled: bool) -> None: ...
     def set_grid(self, enabled: bool) -> None: ...
     def set_pick_mode(self, mode: str) -> None: ...
@@ -117,8 +220,31 @@ class OcctViewport(QWidget):
         self._viewer.SetLightOn()
         self._view.SetBackgroundColor(
             Quantity_Color(*BACKGROUND_RGB, Quantity_TypeOfColor.Quantity_TOC_RGB))
+        try:                                    # soft top-to-bottom gradient behind the model
+            from OCP.Aspect import Aspect_GradientFillMethod
+            self._view.SetBgGradientColors(
+                Quantity_Color(*GRADIENT_TOP, Quantity_TypeOfColor.Quantity_TOC_RGB),
+                Quantity_Color(*GRADIENT_BOTTOM, Quantity_TypeOfColor.Quantity_TOC_RGB),
+                Aspect_GradientFillMethod.Aspect_GradientFillMethod_Vertical, False)
+        except Exception:
+            log.warning("Gradient background not available", exc_info=True)
         self._view.TriedronDisplay(Aspect_TypeOfTriedronPosition.Aspect_TOTP_LEFT_LOWER,
                                    Quantity_Color(0.1, 0.1, 0.1, Quantity_TypeOfColor.Quantity_TOC_RGB), 0.1)
+        self._cube = None
+        try:                                    # orientation cube, top right; click a face to look at it
+            from OCP.AIS import AIS_ViewCube
+            from OCP.Graphic3d import Graphic3d_TransformModeFlags, Graphic3d_TransformPers, Graphic3d_Vec2i
+            cube = AIS_ViewCube()
+            cube.SetSize(48)
+            cube.SetFontHeight(11)
+            cube.SetBoxColor(Quantity_Color(0.80, 0.85, 0.90, Quantity_TypeOfColor.Quantity_TOC_RGB))
+            cube.SetTransformPersistence(Graphic3d_TransformPers(
+                Graphic3d_TransformModeFlags.Graphic3d_TMF_TriedronPers,
+                Aspect_TypeOfTriedronPosition.Aspect_TOTP_RIGHT_UPPER, Graphic3d_Vec2i(80, 80)))
+            self._context.Display(cube, False)
+            self._cube = cube
+        except Exception:
+            log.warning("View cube not available", exc_info=True)
         self._context.SetDisplayMode(1, False)                      # 1 = shaded
         self._context.DefaultDrawer().SetFaceBoundaryDraw(True)     # show edges on shaded solids
         self._ready = True
@@ -210,6 +336,8 @@ class OcctViewport(QWidget):
         from OCP.AIS import AIS_SelectionScheme
         from forgecad.kernel.types import Shape
         self._context.MoveTo(x, y, self._view, True)
+        if self._cube is not None and self._cube_clicked():
+            return
         scheme = AIS_SelectionScheme.AIS_SelectionScheme_XOR if add else AIS_SelectionScheme.AIS_SelectionScheme_Replace
         self._context.SelectDetected(scheme)
         self._context.UpdateCurrentViewer()
@@ -226,6 +354,22 @@ class OcctViewport(QWidget):
                     picked.append((fid, Shape(sub)))
             self._context.NextSelected()
         self.selectionChanged.emit(picked)
+
+    def _cube_clicked(self) -> bool:
+        """A click on the orientation cube turns the view to the face, edge or corner clicked."""
+        try:
+            from OCP.AIS import AIS_ViewCube, AIS_ViewCubeOwner
+            if not self._context.HasDetected() or not isinstance(self._context.DetectedInteractive(), AIS_ViewCube):
+                return False
+            owner = self._context.DetectedOwner()
+            if not isinstance(owner, AIS_ViewCubeOwner):
+                owner = AIS_ViewCubeOwner.DownCast_s(owner)
+            self._view.SetProj(owner.MainOrientation())
+            self.fit()
+            return True
+        except Exception:
+            log.warning("View cube click not handled", exc_info=True)
+            return False
 
     def _body_containing(self, sub):
         from OCP.TopExp import TopExp

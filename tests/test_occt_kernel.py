@@ -1828,3 +1828,30 @@ def test_coaxial_relation_moves_a_hole_on_occt(occt_kernel):
     assert f.status == FeatureStatus.OK and _vol(s, occt_kernel, centred) == pytest.approx(v0, rel=1e-9)
     hole = occt_kernel._select_faces(f.result, {"select": "cylinder", "radius": 3.3})[0][0]
     assert rel._cylinder_key(hole)[1][0] == pytest.approx(40.0) and rel._cylinder_key(hole)[1][1] == pytest.approx(15.0)
+
+
+def test_still_preview_draws_the_model(occt_kernel):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QApplication
+    from forgecad.document.session import Session
+    from forgecad.ui.viewport import NullViewport
+    QApplication.instance() or QApplication([])
+    s = Session(occt_kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 40.0, "y2": 20.0})
+    s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10.0})
+    view = NullViewport(kernel=occt_kernel)
+    view.resize(400, 300)
+    view.show_document(s.document)
+    image = view.grab().toImage()
+    # the middle of the picture is the model (blue-grey), not the background gradient
+    centre = QColor(image.pixel(200, 150))
+    assert centre.blue() > centre.red() and abs(centre.red() - centre.green()) < 40
+    background = QColor(image.pixel(3, 3))
+    assert background.lightness() > centre.lightness() + 20
+    assert len(view._mesh()) >= 12
+    for name in ("front", "top"):
+        view.set_view(name)
+        assert not view.grab().isNull()

@@ -25,6 +25,10 @@ class FeatureTree(QTreeWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setHeaderLabels(["Model", "Status"])
+        from PySide6.QtWidgets import QHeaderView
+        self.header().setStretchLastSection(False)
+        self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.setColumnWidth(0, 170)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_menu)
@@ -45,7 +49,17 @@ class FeatureTree(QTreeWidget):
         if item is not None and item.data(0, _ID_ROLE):
             self.menuRequested.emit(item.data(0, _ID_ROLE), self.viewport().mapToGlobal(pos))
 
+    ICONS = {"sketch": "sketch", "extrude": "extrude", "relation": "rel_coplanar", "ref_plane": "plane_offset",
+             "thin_extrude": "thin", "rib": "rib", "revolve": "revolve", "boolean": "boolean",
+             "imported_body": "import", "fillet": "fillet", "pattern": "pattern_linear", "move_body": "move",
+             "scale_body": "scale", "plane_cut": "plane_cut", "dimension": "drive_dim", "mesh_to_features": "mesh",
+             "merge_faces": "cleanup", "helical_sweep": "helix", "thread_hole": "thread", "edit_cut": "edit_pocket",
+             "resize_round": "resize_round", "stretch": "stretch", "edit_hole": "edit_hole", "hole": "hole",
+             "push_pull": "pushpull", "remove_faces": "remove_faces", "shell": "shell", "loft": "loft",
+             "draft": "plane_angle", "sweep": "sweep"}
+
     def populate(self, document, select_id: str | None = None) -> None:
+        from forgecad.ui.icons import icon
         keep = select_id if select_id is not None else self.selected_id()
         self.blockSignals(True)
         self.clear()
@@ -56,6 +70,7 @@ class FeatureTree(QTreeWidget):
         for feature in document.features:
             item = QTreeWidgetItem(history, [f"{feature.name}  ({feature.display_type})", feature.status.value])
             item.setData(0, _ID_ROLE, feature.id)
+            item.setIcon(0, icon(self.ICONS.get(feature.type_name, "")))
             item.setToolTip(0, feature.message or feature.status.value)
             item.setToolTip(1, feature.message or feature.status.value)
             colour = _STATUS_COLOURS.get(feature.status)
@@ -73,6 +88,7 @@ class FeatureTree(QTreeWidget):
                 state = "last valid shape" if feature.result_is_stale else "OK"
                 body = QTreeWidgetItem(bodies, [f"Body of {feature.name}", state])
                 body.setData(0, _ID_ROLE, feature.id)
+                body.setIcon(0, icon("view_iso"))
         self.expandAll()
         if to_select is not None:
             self.setCurrentItem(to_select)

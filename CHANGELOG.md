@@ -10,6 +10,25 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- New window layout, organised the way Solid Edge and SolidWorks users expect
+  (their behaviour as a guide; no names, icons or artwork copied):
+  a tabbed command ribbon (Home, Sketch, Features, Direct Edit, Assembly,
+  Export, View) of grouped large and small buttons with short labels; 135
+  ForgeCAD icons drawn in code, also shown in the menus and the model
+  tree; the model tree above the selected feature's properties on the
+  left, with Variables behind it as a tab; the Sketch tab and the
+  Constraints panel come up by themselves while a sketch is open; a thinner
+  message strip (View menu toggles each panel); a view bar over the model
+  (fit, standard views, perspective, grid, pick filter, measure); a light
+  blue-grey theme. In the 3D view: a soft gradient background and an
+  orientation cube in the top right corner (click a face, edge or corner
+  to look along it). Where 3D graphics cannot start, the view now shows a
+  still, shaded picture of the model instead of a blank panel.
+  Tested: every main command is on the ribbon, labels stay short, all
+  icons draw, the sketch tab/panel switching, and the still picture
+  (real kernel: model pixels in the middle, background around). Written,
+  not yet executed: the gradient and orientation cube in the real 3D view
+  (CI has no screen); check them by hand. Screenshots: docs/screenshots.
 - The full set of assembly relationships (Assembly menu), each by picking
   on the moving part first: Mate and Align (flat faces, with a gap), Axial
   (round faces, circular or straight edges), Insert (a pin or bolt into a

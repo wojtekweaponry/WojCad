@@ -905,3 +905,29 @@ def test_export_set_dialog_and_again(app, fake_kernel, monkeypatch, tmp_path):
     win.save_document()                                # on_save was ticked: writes the set again
     assert said[-1].startswith("Exported and verified 2 of 2 files")
     win.close()
+
+
+def test_ribbon_layout_and_sketch_mode(app, fake_kernel):
+    from forgecad.ui.icons import DRAW, icon
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    tabs = [win.ribbon.tabText(i) for i in range(win.ribbon.count())]
+    assert tabs == ["Home", "Sketch", "Features", "Direct Edit", "Assembly", "Export", "View"]
+    shown = win.ribbon.actions_shown()
+    for act in (win.act_extrude, win.act_cut, win.act_hole, win.act_sel_pushpull, win.act_asm_insert,
+                win.act_asm_center, win.act_export_set, win.act_finish, *win._tool_actions.values(),
+                *win._constraint_actions, *win._view_actions):
+        assert act in shown, act.text()
+    assert all(not icon(name).isNull() for name in DRAW)
+    # short labels stay when an action's state changes
+    button = next(b for g in win.ribbon.pages["Home"].groups for b in g.buttons if b.defaultAction() is win.act_cut)
+    win.act_cut.setEnabled(False)
+    win.act_cut.setEnabled(True)
+    assert button.text() == "Cut"
+    s = win.session
+    sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+    win._enter_sketch(sid)
+    assert win.ribbon.currentWidget() is win.ribbon.pages["Sketch"] and not win._constraints_dock.isHidden()
+    win.finish_sketch()
+    assert win.ribbon.currentWidget() is win.ribbon.pages["Home"] and win._constraints_dock.isHidden()
+    win.session.document.dirty = False
+    win.close()
