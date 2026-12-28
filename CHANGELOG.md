@@ -10,6 +10,23 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Assemblies: individual part files (.fcad, STEP, IGES, STL...) placed by
+  mates and saved as a `.fcasm` file. Mates: Mate (flat faces against each
+  other, with an optional gap), Align (flat faces flush, same way round) and
+  Axial (two round faces on one axis). One part is grounded; each other part
+  is turned and moved by the least amount that satisfies its mates, and every
+  mate is measured again afterwards, so a mate that cannot hold is reported
+  rather than silently ignored. Interference check (shared volume between
+  any two parts) and STEP export with one named solid per part, read back to
+  check. File > Open Assembly shows the placed parts to look at and export;
+  `python -m forgecad.tools.assemble jig.fcasm [out.step]` does the same from
+  the command line. Tests (real kernel): a headed pin dropped into an M6 hole
+  lands on the hole's axis with its head on the top face; a block sits flush
+  in the plate's corner; no interference; three solids in the STEP file; a
+  conflicting mate is reported; a cap sunk 2 mm into a base shows exactly
+  2400 mm³ of interference. Not yet: picking mates by clicking faces in the
+  3D view (they are written in the .fcasm file or built in Python for now),
+  and parts that move after placement (no motion or limits).
 - Kept relationships between faces (Selection > Relate Faces): Keep Coplanar,
   Keep Coaxial (a hole moves onto another round face's axis) and Keep Offset.
   Pick the face that moves first, then the one it keeps to. They stay in the

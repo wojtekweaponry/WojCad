@@ -852,3 +852,29 @@ def test_relate_faces_actions(app, fake_kernel, monkeypatch):
     assert rel.params_to_dict() == {"target": b, "kind": "offset", "face": rules["a"], "to": rules["b"], "value": 12.0}
     s.document.dirty = False
     win.close()
+
+
+def test_open_assembly_shows_placed_parts(app, fake_kernel, monkeypatch, tmp_path):
+    from forgecad.assembly import Assembly, save_assembly
+    from forgecad.document.session import Session
+    for name, h in (("base", 10), ("cap", 5)):
+        s = Session(fake_kernel)
+        sid = s.execute_dict({"command": "create_sketch"})["feature_id"]
+        s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0, "y1": 0, "x2": 40, "y2": 30})
+        s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": h})
+        s.save(str(tmp_path / f"{name}.fcad"))
+    asm = Assembly(path=str(tmp_path / "a.fcasm"))
+    asm.add("base", "base.fcad", grounded=True)
+    asm.add("cap", "cap.fcad")
+    asm.mate("mate", "cap", {"select": "plane", "normal": "Z", "value": 0.0}, "base",
+             {"select": "plane", "normal": "Z", "value": 10.0})
+    save_assembly(asm, asm.path)
+    win = MainWindow(fake_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.open_assembly(asm.path)
+    names = [b.name for b in win.session.document.bodies()]
+    assert names == ["base", "cap"] and "cap: placed by 1 mate" in said
+    cap = win.session.document.bodies()[1]
+    assert cap.result.native["bbox"][2] == pytest.approx(10.0)
+    win.close()

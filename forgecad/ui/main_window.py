@@ -170,6 +170,7 @@ class MainWindow(QMainWindow):
         self.act_batch = a("&Batch Export...", self.batch_export)
         self.act_export_section = a("Export &Section as DXF...", self.export_section_dxf)
         self.act_export_raster = a("Export 3D &Finishing G-code (mill)...", self.export_raster_gcode)
+        self.act_open_assembly = a("Open &Assembly (view, check, export)...", self.open_assembly)
         self.act_export_drawing = a("Export &Drawing (DXF + printable SVG)...", self.export_drawing, "Ctrl+D")
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl, self.act_export_3mf, self.act_export_3dm]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
@@ -178,6 +179,7 @@ class MainWindow(QMainWindow):
         file_menu.addActions(self._export_actions)
         file_menu.addAction(self.act_export_section)
         file_menu.addAction(self.act_export_raster)
+        file_menu.addAction(self.act_open_assembly)
         file_menu.addAction(self.act_export_drawing)
         file_menu.addAction(self.act_batch)
         file_menu.addSeparator()
@@ -1872,6 +1874,41 @@ class MainWindow(QMainWindow):
                 self._say("Note: " + note)
             self._say(report["summary"])
             QMessageBox.information(self, APP_NAME, report["summary"])
+
+    def open_assembly(self, path: str | None = None) -> None:
+        """Solve an assembly file and show its placed parts as a new document (one body
+        per component, named after it), ready to check and export as STEP."""
+        if not self._confirm_discard():
+            return
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Open assembly", "", "ForgeCAD assemblies (*.fcasm)")
+            if not path:
+                return
+        from forgecad.assembly.model import interference, load_assembly, solve
+        from forgecad.document.session import Session
+        from forgecad.features.base import create_feature
+        from forgecad.features.engine import recompute
+
+        def build():
+            asm = load_assembly(path)
+            result = solve(asm, self.kernel)
+            session = Session(self.kernel)
+            for name, shape in result["placed"].items():
+                session.document.add_feature(create_feature(
+                    "imported_body", session.document.new_feature_id(), name,
+                    {"source": name, "brep": self.kernel.serialize(shape)}))
+            recompute(session.document, self.kernel)
+            session.document.dirty = False
+            return session, result, interference(self.kernel, result["placed"], tol=1e-3)
+        built = self._run(build)
+        if not built:
+            return
+        session, result, clashes = built
+        self._set_session(session)
+        for line in result["report"] + result["problems"]:
+            self._say(line)
+        self._say("No interference." if not clashes else
+                  "; ".join(f"{a} and {b} overlap by {v:.3f} mm³" for a, b, v in clashes))
 
     def export_raster_gcode(self) -> None:
         from forgecad.ui.dialogs import RasterDialog

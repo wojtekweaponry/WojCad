@@ -421,6 +421,9 @@ class FakeKernel(GeometryKernel):
             i = {"YZ": 0, "XZ": 1, "XY": 2}[params["plane"]]
             off = params.get("offset", 0.0)
             moved = [tuple(2 * off - v if j == i else v for j, v in enumerate(c)) for c in corners]
+        elif kind == "matrix":
+            r = params["rows"]
+            moved = [tuple(r[i][0] * x + r[i][1] * y + r[i][2] * z + r[i][3] for i in range(3)) for x, y, z in corners]
         elif kind == "rigid":
             moved = [(x + params["dx"], y + params["dy"], z + params["dz"]) for x, y, z in corners]
         elif kind == "scale":
@@ -511,6 +514,24 @@ class FakeKernel(GeometryKernel):
         if kind not in ("coplanar", "offset", "coaxial"):
             raise KernelError(f"Unknown relationship '{kind}'.")
         return shape
+
+    def mate_geometry(self, shape, faces):
+        b = shape.native["bbox"]
+        if faces.get("select") == "cylinder":
+            return {"kind": "axis", "point": ((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, 0.0), "dir": (0.0, 0.0, 1.0),
+                    "radius": faces.get("radius", 1.0)}
+        n = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}[faces["normal"]]
+        i = "XYZ".index(faces["normal"])
+        value = faces.get("value", b[i + 3])
+        sign = 1.0 if abs(value - b[i + 3]) < abs(value - b[i]) else -1.0
+        point = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2]
+        point[i] = value
+        return {"kind": "plane", "point": tuple(point), "normal": tuple(sign * c for c in n)}
+
+    def common_volume(self, a, b):
+        x = [max(a.native["bbox"][i], b.native["bbox"][i]) for i in range(3)]
+        y = [min(a.native["bbox"][i + 3], b.native["bbox"][i + 3]) for i in range(3)]
+        return max(0.0, y[0] - x[0]) * max(0.0, y[1] - x[1]) * max(0.0, y[2] - x[2])
 
     def count_faces(self, shape, faces):
         return 1

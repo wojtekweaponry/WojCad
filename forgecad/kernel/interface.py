@@ -345,6 +345,15 @@ class GeometryKernel(ABC):
         Checked afterwards; raises when the relationship cannot be made."""
 
     @abstractmethod
+    def mate_geometry(self, shape: Shape, faces: dict) -> dict:
+        """What an assembly mate holds on to: {"kind": "plane", "point", "normal"
+        (out of the material)} or {"kind": "axis", "point", "dir", "radius"}."""
+
+    @abstractmethod
+    def common_volume(self, a: Shape, b: Shape) -> float:
+        """Volume two solids share (0 when they only touch): interference."""
+
+    @abstractmethod
     def count_faces(self, shape: Shape, faces: dict) -> int:
         """How many faces of the shape the face rule matches."""
 
@@ -500,7 +509,8 @@ class GeometryKernel(ABC):
         """kind "translate" {dx, dy, dz} | "rotate" {axis: X/Y/Z, angle deg} |
         "mirror" {plane: XY/XZ/YZ, offset along its normal (default 0)} |
         "scale" {factor}, all about the origin; "rigid" {point, axis, angle deg, dx, dy, dz}:
-        turn about the axis through the point, then move."""
+        turn about the axis through the point, then move; "matrix" {rows: 3 rows of
+        4 numbers, rotation then translation}."""
 
     @abstractmethod
     def plane_cut(self, shape: Shape, plane: str, offset: float, keep: str) -> Shape:

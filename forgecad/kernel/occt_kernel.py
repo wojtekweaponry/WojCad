@@ -512,9 +512,7 @@ class OcctKernel(GeometryKernel):
         from forgecad.kernel import occt_relations as rel
         n = rel.planar_normal(face)
         v = (n.X(), n.Y(), n.Z())
-        props = GProp_GProps()
-        BRepGProp.SurfaceProperties_s(face, props)
-        c = props.CentreOfMass()
+        c = _point_on_face(face)          # not the centre: a ring's centre is in its hole
         probe = gp_Pnt(c.X() + v[0] * 1e-3, c.Y() + v[1] * 1e-3, c.Z() + v[2] * 1e-3)
         if BRepClass3d_SolidClassifier(shape.native, probe, 1e-7).State() == TopAbs_IN:
             v = (-v[0], -v[1], -v[2])
@@ -703,6 +701,29 @@ class OcctKernel(GeometryKernel):
         if not holes:
             raise KernelError("The hole did not land on the other face's axis; refusing it.")
         return result
+
+    def mate_geometry(self, shape: Shape, faces: dict) -> dict:
+        from forgecad.kernel import occt_relations as rel
+        chosen = self._select_faces(shape, faces)
+        if len(chosen) != 1:
+            raise KernelError(f"A mate holds one face (the rule matches {len(chosen)}).")
+        face = chosen[0][0]
+        if rel.planar_normal(face) is not None:
+            props = GProp_GProps()
+            BRepGProp.SurfaceProperties_s(face, props)
+            c = props.CentreOfMass()
+            return {"kind": "plane", "point": (c.X(), c.Y(), c.Z()), "normal": self._outward(shape, face)}
+        key = rel._cylinder_key(face)
+        if key is not None:
+            p, d = np_tuple(key[1]), np_tuple(key[2])
+            return {"kind": "axis", "point": p, "dir": d, "radius": key[0]}
+        raise KernelError("Mates hold flat faces and round faces (holes, pins, bosses).")
+
+    def common_volume(self, a: Shape, b: Shape) -> float:
+        op = BRepAlgoAPI_Common(a.native, b.native)
+        if not op.IsDone():
+            raise KernelError("OCCT could not check the two parts against each other.")
+        return max(0.0, self._volume(op.Shape()))
 
     def count_faces(self, shape: Shape, faces: dict) -> int:
         check_face_selector(faces)
@@ -1541,7 +1562,8 @@ class OcctKernel(GeometryKernel):
         from OCP.BRepClass3d import BRepClass3d_SolidClassifier
         from OCP.TopAbs import TopAbs_IN
         step = 1e-3
-        probe = gp_Pnt(c.X() + n[0] * step, c.Y() + n[1] * step, c.Z() + n[2] * step)
+        on = _point_on_face(native)
+        probe = gp_Pnt(on.X() + n[0] * step, on.Y() + n[1] * step, on.Z() + n[2] * step)
         if BRepClass3d_SolidClassifier(shape.native, probe, 1e-7).State() == TopAbs_IN:
             n = (-n[0], -n[1], -n[2])
         return _frame(Plane((c.X(), c.Y(), c.Z()), x, n))
@@ -1735,6 +1757,10 @@ class OcctKernel(GeometryKernel):
             move = gp_Trsf()
             move.SetTranslation(gp_Vec(float(params["dx"]), float(params["dy"]), float(params["dz"])))
             trsf = move.Multiplied(trsf)
+        elif kind == "matrix":
+            r = [[float(v) for v in row] for row in params["rows"]]
+            trsf.SetValues(r[0][0], r[0][1], r[0][2], r[0][3], r[1][0], r[1][1], r[1][2], r[1][3],
+                           r[2][0], r[2][1], r[2][2], r[2][3])
         elif kind == "scale":
             factor = float(params["factor"])
             if not 1e-6 < factor < 1e6:
@@ -2205,3 +2231,22 @@ def np_tuple(v) -> tuple:
     if hasattr(v, "X"):
         return (v.X(), v.Y(), v.Z())
     return tuple(float(c) for c in v)
+
+
+def _point_on_face(face) -> "gp_Pnt":
+    """A point lying on the face itself (inside its boundary)."""
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.BRepTools import BRepTools
+    from OCP.gp import gp_Pnt2d
+    from OCP.TopAbs import TopAbs_IN
+    umin, umax, vmin, vmax = BRepTools.UVBounds_s(face)
+    surface = BRepAdaptor_Surface(face)
+    for i in range(1, 8):
+        for j in range(1, 8):
+            u = umin + (umax - umin) * ((i * 0.618034) % 1.0)
+            v = vmin + (vmax - vmin) * ((j * 0.381966 + i * 0.1) % 1.0)
+            if BRepClass_FaceClassifier(face, gp_Pnt2d(u, v), 1e-7).State() == TopAbs_IN:
+                return surface.Value(u, v)
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, props)
+    return props.CentreOfMass()
