@@ -173,14 +173,23 @@ Linux). This is the least-proven part of the release - see Known limitations.
   checked by replaying the program. Always dry-run in your controller.
 - Measuring that knows holes, fillets and centre distances; body mass in the
   chosen material.
+- Synchronous-style editing: live rules (coplanar faces, equal holes) and
+  driving dimensions typed on the solid.
+- STL editing: holes, bosses and rounds in a mesh are rebuilt as real
+  geometry on import.
+- Sketch on any flat face (sloped too), project edges, 3-point and tangent
+  arcs, trim and extend.
 - AI/scripting: command catalogue and JSON script runner.
 
-## Known limitations (0.7.0)
+## Known limitations (0.8.0)
 
 - Interactive viewport and 3D picking not yet verified on a real screen.
-- Direct editing has push/pull, stretch, hole / pocket / fillet edits and
-  related-face selection; live rules (keep concentric, tangent ...) and 3D
-  driving dimensions are not done yet. Sketch on face supports X/Y/Z-facing faces.
+- Direct editing has push/pull, stretch, hole / pocket / fillet edits,
+  live rules (coplanar, equal holes) and driving dimensions (face distance,
+  hole / boss radius). Not yet: concentric / tangent / symmetric as live
+  rules, locked dimensions solved together, angle dimensions.
+- STL holes and rounds are rebuilt as true geometry when they are cylinders;
+  cones (countersinks), spheres and tori stay as facets.
 - Picked faces are remembered as geometric rules, so an upstream change that
   moves a face can make a later edit miss it; the edit then fails visibly
   rather than hitting the wrong face.
