@@ -719,15 +719,42 @@ class CreatePattern(Command):
     options: dict = field(default_factory=dict)
 
     def validate(self, document) -> None:
-        if self.target not in {f.id for f in document.bodies()}:
+        bodies = {f.id for f in document.bodies()}
+        if self.target not in bodies:
             raise CommandError(f"'{self.target}' is not a current body in this document.")
+        cut = (self.options or {}).get("cut_from")
+        if cut and cut not in bodies:
+            raise CommandError(f"'{cut}' is not a current body to cut the pattern from.")
 
     def apply(self, document, kernel) -> dict[str, Any]:
-        base = {"linear": "Linear pattern", "circular": "Circular pattern", "mirror": "Mirror"}.get(self.kind, "Pattern")
+        base = {"linear": "Linear pattern", "circular": "Circular pattern", "mirror": "Mirror",
+                "fill": "Fill pattern"}.get(self.kind, "Pattern")
         feature = create_feature("pattern", document.new_feature_id(), document.unique_name(base),
                                  {"target": self.target, "kind": self.kind, "options": self.options})
         document.add_feature(feature)
         return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class EditPattern(Command):
+    """Change a pattern's options (kind kept unless given): spacing, count, margin..."""
+
+    name = "edit_pattern"
+    label = "Edit pattern"
+    feature_id: str = ""
+    options: dict = field(default_factory=dict)
+    kind: str = ""
+
+    def validate(self, document) -> None:
+        f = document.require(self.feature_id)
+        if f.type_name != "pattern":
+            raise CommandError(f"'{f.name}' is not a pattern.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        f = document.require(self.feature_id)
+        f.set_params({"options": self.options, **({"kind": self.kind} if self.kind else {})})
+        return {"feature_id": f.id}
 
 
 @register_command
@@ -907,6 +934,36 @@ class EditHole(Command):
                                                 "head_diameter", "head_depth", "head_angle", "all_equal")}
         feature = create_feature("edit_hole", document.new_feature_id(),
                                  document.unique_name("Edit holes" if self.all_equal else "Edit hole"), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class EditHolePattern(Command):
+    """Respace or resize the pattern of holes (bolt circle, row, grid) that the hole
+    wall `face` belongs to. pattern: circle / row / grid; zero keeps a value."""
+
+    name = "edit_hole_pattern"
+    label = "Edit hole pattern"
+    target: str = ""
+    face: dict = field(default_factory=lambda: {"select": "cylinder"})
+    pattern: str = "circle"
+    bolt_diameter: float = 0.0
+    rotate: float = 0.0
+    spacing: float = 0.0
+    spacing2: float = 0.0
+    diameter: float = 0.0
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "face", "pattern", "bolt_diameter", "rotate", "spacing",
+                                                "spacing2", "diameter")}
+        feature = create_feature("edit_hole_pattern", document.new_feature_id(),
+                                 document.unique_name("Edit hole pattern"), params)
         document.add_feature(feature)
         return {"feature_id": feature.id}
 

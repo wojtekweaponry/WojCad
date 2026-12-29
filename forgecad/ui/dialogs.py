@@ -283,6 +283,55 @@ class PatternDialog(_FormDialog):
         return self.target.currentData(), options
 
 
+class FillPatternDialog(_FormDialog):
+    """Copies of a body on a grid filling a closed sketch outline, kept a margin in from
+    its edge; optionally cut from another body (a vent grid or lightening holes)."""
+
+    def __init__(self, bodies, sketches, parent=None, current: dict | None = None):
+        super().__init__("Fill pattern", parent)
+        o = current or {}
+        self.target = QComboBox()
+        for body_id, name in bodies:
+            self.target.addItem(name, body_id)
+        self._form.addRow("Body to copy", self.target)
+        self.sketch = QComboBox()
+        for sid, name in sketches:
+            self.sketch.addItem(name, sid)
+        self._form.addRow("Outline sketch (closed)", self.sketch)
+        self.spacing = self._spin("Spacing", o.get("spacing", 10.0), 0.001)
+        self.spacing2 = self._spin("Row spacing (0 = same)", o.get("spacing2", 0.0), 0.0)
+        self.stagger = QCheckBox("Shift every other row by half")
+        self.stagger.setChecked(bool(o.get("stagger", False)))
+        self._form.addRow("", self.stagger)
+        self.angle = QDoubleSpinBox()
+        self.angle.setRange(-360.0, 360.0)
+        self.angle.setValue(o.get("angle", 0.0))
+        self.angle.setSuffix(" \u00b0")
+        self._form.addRow("Grid angle", self.angle)
+        self.margin = self._spin("Margin from the outline", o.get("margin", 2.0), 0.0)
+        self.cut = QComboBox()
+        self.cut.addItem("Nothing (keep the copies as a body)", "")
+        for body_id, name in bodies:
+            self.cut.addItem(name, body_id)
+        self._form.addRow("Cut the copies out of", self.cut)
+        for combo, key in ((self.sketch, "sketch"), (self.cut, "cut_from")):
+            i = combo.findData(o.get(key, ""))
+            if i >= 0:
+                combo.setCurrentIndex(i)
+        if not current and self.cut.count() > 2:
+            self.target.setCurrentIndex(self.target.count() - 1)     # usually: the tool was made last
+            self.cut.setCurrentIndex(self.cut.count() - 2)
+        self._finish()
+
+    def result(self) -> tuple[str, dict]:
+        options = {"sketch": self.sketch.currentData(), "spacing": self.spacing.value(),
+                   "spacing2": self.spacing2.value(), "stagger": self.stagger.isChecked(),
+                   "angle": self.angle.value(), "margin": self.margin.value()}
+        if self.cut.currentData():
+            options["cut_from"] = self.cut.currentData()
+        return self.target.currentData(), options
+
+
 class HoleDialog(_FormDialog):
     """Standard metric holes at the circle centres of a sketch."""
 

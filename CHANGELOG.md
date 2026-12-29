@@ -10,6 +10,24 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Fill pattern (Features > Fill, Model menu): copies of a body on a grid
+  (square or staggered, turned to any angle) wherever the whole copy plus a
+  margin fits inside a closed sketch outline, the grid running through the
+  original. Any pattern can now be cut out of another body in the same step
+  (a vent grid or lightening holes from one tool body), and patterns can be
+  edited after they are made (Edit Pattern; edit_pattern command). Tested
+  (real kernel): 45 holes in a 100 x 60 plate at 10 mm with a 2.5 mm margin,
+  47 staggered, overlap refused; round outline (fake kernel).
+- Hole patterns found in any solid, imported ones included (Find Hole
+  Patterns): holes alike in size, depth and type are grouped and named as a
+  bolt circle (diameter, centre, even or uneven), a row (spacing) or a grid.
+  Edit Hole Pattern, from one picked wall, changes the whole pattern in one
+  rebuild: bolt circle diameter and turn, row or grid spacing, hole diameter;
+  the result is checked to be the pattern asked for, or refused. Drawing hole
+  callouts add "EQ SP ON Ø .. B.C." for an even bolt circle. Tested (real
+  kernel, on a STEP file read back): 6-hole bolt circle Ø 50 → Ø 60 turned
+  30°, 4-hole row 15 → 20 mm opened to Ø 5, a row run off the plate refused;
+  grid respaced from the window.
 - Drawing annotation for machining: geometric tolerance frames (all 14
   characteristics drawn as vector symbols, tolerance, Ø zone, (M)/(L)
   modifier, up to three datums, with or without a leader; types that need a

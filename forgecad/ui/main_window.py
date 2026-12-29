@@ -296,6 +296,8 @@ class MainWindow(QMainWindow):
         self.act_sel_remove = a("&Remove Selected Faces", self.remove_selection, "Ctrl+Delete")
         self.act_sel_info = a("Hole / Boss &Info", self.feature_info_selection, "I")
         self.act_sel_edit_hole = a("&Edit Hole...", self.edit_hole_selection, "Ctrl+H")
+        self.act_sel_hole_pattern = a("Edit Hole Pa&ttern (bolt circle, row, grid)...", self.edit_hole_pattern_selection)
+        self.act_find_hole_patterns = a("Find &Hole Patterns", self.find_hole_patterns)
         self.act_sel_edit_cut = a("Edit &Pocket / Slot...", self.edit_cut_selection, "Ctrl+K")
         self.act_sel_thread = a("&Thread Hole...", self.thread_hole_selection)
         self.act_sel_resize_round = a("Resize &Fillet / Chamfer...", self.resize_round_selection, "Ctrl+R")
@@ -326,7 +328,8 @@ class MainWindow(QMainWindow):
                                self.act_rule_symmetric])
         select_menu.addSeparator()
         select_menu.addAction(self.act_sel_related)
-        select_menu.addActions([self.act_sel_info, self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_edit_cut,
+        select_menu.addActions([self.act_sel_info, self.act_sel_hole_pattern, self.act_find_hole_patterns,
+                                self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_edit_cut,
                                 self.act_sel_resize_round,
                                 self.act_sel_remove_feature])
         select_menu.addSeparator()
@@ -390,10 +393,13 @@ class MainWindow(QMainWindow):
         self.act_body_colour = a("Body &Colour...", self.body_colour)
         self.act_rib = a("&Rib...", self.rib)
         self.act_path_pattern = a("Pattern Along &Path...", self.path_pattern)
+        self.act_fill_pattern = a("&Fill Pattern (grid inside an outline)...", self.fill_pattern)
+        self.act_edit_pattern = a("Edit Patter&n...", self.edit_pattern)
         self.act_plane_cut = a("Cut With &Plane...", self.plane_cut)
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
         self._body_actions = [self.act_move_body, self.act_pushpull, self.act_remove, self.act_hole, self.act_fillet, self.act_chamfer, self.act_linear, self.act_circular, self.act_mirror, self.act_merge_faces, self.act_scale_body, self.act_plane_cut, self.act_mesh_features,
-                                self.act_thin_wall, self.act_rib, self.act_path_pattern,
+                                self.act_thin_wall, self.act_rib, self.act_path_pattern, self.act_fill_pattern,
+                                self.act_edit_pattern,
                                 self.act_body_colour, self.act_plane_offset, self.act_plane_angle,
                                 self.act_plane_tangent, self.act_plane_mid, self.act_plane_points,
                                 self.act_sketch_on_plane]
@@ -408,6 +414,7 @@ class MainWindow(QMainWindow):
         planes_menu.addAction(self.act_sketch_on_plane)
         model_menu.addActions([self.act_thin_wall, self.act_rib])
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_path_pattern,
+                               self.act_fill_pattern, self.act_edit_pattern,
                                self.act_move_body,
                                self.act_scale_body, self.act_plane_cut, self.act_merge_faces,
                                self.act_mesh_features, self.act_body_colour])
@@ -644,6 +651,7 @@ class MainWindow(QMainWindow):
         g.small(self.act_circular, "Circular", "pattern_circular")
         g.small(self.act_mirror, "Mirror", "pattern_mirror")
         g.small(self.act_path_pattern, "Along Path", "pattern_path")
+        g.small(self.act_fill_pattern, "Fill", "pattern_fill")
         g = ft.group("Reference Planes")
         g.small(self.act_plane_offset, "Offset", "plane_offset")
         g.small(self.act_plane_angle, "At Angle", "plane_angle")
@@ -683,6 +691,8 @@ class MainWindow(QMainWindow):
         g = de.group("Holes and Rounds")
         g.small(self.act_sel_info, "Info", "info")
         g.small(self.act_sel_edit_hole, "Edit Hole", "edit_hole")
+        g.small(self.act_sel_hole_pattern, "Hole Pattern", "pattern_circular")
+        g.small(self.act_find_hole_patterns, "Find Patterns", "info")
         g.small(self.act_sel_thread, "Thread", "thread")
         g.small(self.act_sel_edit_cut, "Edit Pocket", "edit_pocket")
         g.small(self.act_sel_resize_round, "Resize Round", "resize_round")
@@ -973,6 +983,7 @@ class MainWindow(QMainWindow):
                     self.act_sel_shell, self.act_sel_draft, self.act_sel_sketch, self.act_sel_upto,
                     self.act_sel_info, self.act_sel_remove_feature, self.act_sel_dxf, self.act_sel_gcode,
                     self.act_measure, self.act_sel_flat, self.act_sel_edit_hole, self.act_sel_stretch,
+                    self.act_sel_hole_pattern, self.act_find_hole_patterns,
                     self.act_sel_resize_round, self.act_sel_edit_cut, self.act_sel_related, self.act_sel_dim,
                        self.act_rel_coplanar, self.act_rel_coaxial, self.act_rel_offset,
                     self.act_sel_symmetric, self.act_sel_thread):
@@ -1761,6 +1772,70 @@ class MainWindow(QMainWindow):
                   "all_equal": self.act_rule_equal.isChecked()}
         self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
+    def find_hole_patterns(self) -> None:
+        """List the hole patterns of every body in the messages."""
+        lines = []
+        for body in self.session.document.bodies():
+            try:
+                _holes, patterns = self.session.hole_patterns(body.id)
+            except ForgeCadError as exc:
+                lines.append(f"{body.name}: {exc}")
+                continue
+            if not patterns:
+                lines.append(f"{body.name}: no holes found.")
+            for p in patterns:
+                lines.append(f"{body.name}: {p['summary']}")
+        self._say("\n".join(lines) if lines else "There are no bodies to look at.")
+
+    def edit_hole_pattern_selection(self) -> None:
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        body_id, rule = picked
+        if "any" in rule:
+            self._say("Pick one wall of one hole in the pattern.")
+            return
+        try:
+            holes, patterns = self.session.hole_patterns(body_id)
+            found = self.session.find_feature(body_id, rule)
+        except ForgeCadError as exc:
+            self._say(str(exc))
+            return
+        info = found.get("info", {})
+        entry = info.get("entry")
+        mine = next((p for p in patterns for i in p["holes"]
+                     if entry is not None and max(abs(a - b) for a, b in zip(holes[i]["entry"], entry)) < 1e-6), None)
+        if mine is None or mine["pattern"] not in ("circle", "row", "grid"):
+            self._say(f"That hole is not part of a bolt circle, row or grid ({mine['summary'] if mine else 'not found'}). "
+                      "Edit Hole changes it alone.")
+            return
+        title = "Edit hole pattern"
+        self._say(mine["summary"])
+        params = {"command": "edit_hole_pattern", "target": body_id, "face": rule, "pattern": mine["pattern"]}
+        if mine["pattern"] == "circle":
+            v = self._value(title, "Bolt circle diameter (mm):", 2 * mine["radius"], 0.001)
+            if v is None:
+                return
+            turn = self._value(title, "Turn the pattern (degrees):", 0.0, -360.0)
+            if turn is None:
+                return
+            params.update(bolt_diameter=v if abs(v - 2 * mine["radius"]) > 1e-9 else 0.0, rotate=turn)
+        else:
+            v = self._value(title, "Spacing (mm):", mine["spacing"], 0.001)
+            if v is None:
+                return
+            params["spacing"] = v if abs(v - mine["spacing"]) > 1e-9 else 0.0
+            if mine["pattern"] == "grid":
+                v2 = self._value(title, "Spacing across (mm):", mine["spacing2"], 0.001)
+                if v2 is None:
+                    return
+                params["spacing2"] = v2 if abs(v2 - mine["spacing2"]) > 1e-9 else 0.0
+        d = self._value(title, "Hole diameter (mm):", mine["diameter"], 0.001)
+        if d is None:
+            return
+        params["diameter"] = d if abs(d - mine["diameter"]) > 1e-9 else 0.0
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
+
     def feature_info_selection(self) -> None:
         found = self._picked_feature()
         if found:
@@ -2058,6 +2133,61 @@ class MainWindow(QMainWindow):
         self._after_create(self._run(lambda: self.session.execute_dict(
             {"command": "create_pattern", "target": target, "kind": "path",
              "options": {"sketch": path, "count": count, "spacing": spacing, "align": align}})))
+
+    def fill_pattern(self, current_feature: str = "") -> None:
+        from forgecad.ui.dialogs import FillPatternDialog
+        doc = self.session.document
+        bodies = [(f.id, f.name) for f in doc.bodies()]
+        sketches = [(f.id, f.name) for f in doc.features if isinstance(f, SketchFeature)]
+        if not bodies or not sketches:
+            self._say("A fill pattern needs a body to copy and a sketch with a closed outline to fill.")
+            return
+        current = doc.find(current_feature) if current_feature else None
+        if current is not None:
+            bodies = [(current.target, doc.find(current.target).name)] + \
+                ([(current.options["cut_from"], doc.find(current.options["cut_from"]).name)]
+                 if current.options.get("cut_from") else []) + bodies
+        dialog = FillPatternDialog(bodies, sketches, self, current.options if current is not None else None)
+        if current is not None:
+            dialog.target.setEnabled(False)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        target, options = dialog.result()
+        if current is not None:
+            self._after_create(self._run(lambda: self.session.execute_dict(
+                {"command": "edit_pattern", "feature_id": current.id, "options": options})))
+        else:
+            self._after_create(self._run(lambda: self.session.execute_dict(
+                {"command": "create_pattern", "target": target, "kind": "fill", "options": options})))
+
+    def edit_pattern(self) -> None:
+        pats = [f for f in self.session.document.features if f.type_name == "pattern"]
+        if not pats:
+            self._say("There is no pattern to edit.")
+            return
+        names = [f.name for f in pats]
+        name, ok = QInputDialog.getItem(self, "Edit pattern", "Pattern:", names, len(names) - 1, False)
+        if not ok:
+            return
+        f = pats[names.index(name)]
+        if f.kind == "fill":
+            self.fill_pattern(f.id)
+            return
+        o = dict(f.options)
+        keys = [k for k in ("count", "count2", "dx", "dy", "dz", "dx2", "dy2", "dz2", "angle", "spacing", "offset")
+                if k in o]
+        for k in keys:
+            if isinstance(o[k], int) and not isinstance(o[k], bool):
+                v, ok = QInputDialog.getInt(self, "Edit pattern", f"{k}:", o[k], 1, 1000)
+                if not ok:
+                    return
+            else:
+                v = self._value("Edit pattern", f"{k}:", float(o[k]), -1e6)
+                if v is None:
+                    return
+            o[k] = v
+        self._after_create(self._run(lambda: self.session.execute_dict(
+            {"command": "edit_pattern", "feature_id": f.id, "options": o})))
 
     def scale_body(self) -> None:
         target = self._pick_body("Scale body")

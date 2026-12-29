@@ -242,6 +242,19 @@ class Session:
         pattern = self.kernel.flat_pattern(body.result, face, k_factor)
         return write_flat_pattern(pattern, path, title=body.name)
 
+    def hole_patterns(self, body_id: str) -> tuple[list[dict], list[dict]]:
+        """(holes, patterns) of a body: every hole and how they group into bolt circles,
+        rows and grids (see core/hole_patterns.py); patterns carry a "summary" line."""
+        from forgecad.core.hole_patterns import describe, find_patterns
+        body = self.document.find(body_id)
+        if body is None or body.result is None:
+            raise ExchangeError("Choose a valid body.")
+        holes = self.kernel.holes(body.result)
+        patterns = find_patterns(holes)
+        for p in patterns:
+            p["summary"] = describe(p)
+        return holes, patterns
+
     def find_feature(self, body_id: str, face: dict) -> dict:
         """The hole or round boss one face of a body belongs to (see
         GeometryKernel.find_feature), plus a plain-language "summary"."""

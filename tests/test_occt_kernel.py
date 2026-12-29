@@ -1880,3 +1880,178 @@ def test_spline_only_part_gets_true_geometry(occt_kernel, tmp_path):
     # an exact part is left alone
     same, rep = occt_kernel.true_geometry(exact)
     assert same is exact and rep["spline_faces"] == 0
+
+
+def test_fill_pattern_cut_from_plate_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=0.0, y1=0.0, x2=100.0, y2=60.0)
+    plate = _run(s, command="create_extrude", sketch_id=sid, distance=5.0)["feature_id"]
+    tool = _run(s, command="create_sketch", plane="XY", offset=-1.0)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=tool, cx=10.0, cy=10.0, radius=2.5)
+    peg = _run(s, command="create_extrude", sketch_id=tool, distance=7.0)["feature_id"]
+    outline = _run(s, command="create_sketch", plane="XY", offset=5.0)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=outline, x1=0.0, y1=0.0, x2=100.0, y2=60.0)
+    # 10 mm grid through the tool; 2.5 mm clear of the edge: centres from 5 to 95 by 5 to 55
+    pat = _run(s, command="create_pattern", target=peg, kind="fill",
+               options={"sketch": outline, "spacing": 10.0, "margin": 2.5, "cut_from": plate})["feature_id"]
+    f = s.document.find(pat)
+    assert f.status == FeatureStatus.OK, f.message
+    assert _vol(s, occt_kernel, pat) == pytest.approx(100 * 60 * 5 - 45 * math.pi * 2.5 ** 2 * 5, rel=1e-9)
+    assert [b.id for b in s.document.bodies()] == [pat]             # tool and plate both used up
+    # staggered rows fit fewer in the same outline; a wider margin fewer still
+    _run(s, command="edit_pattern", feature_id=pat,
+         options={"sketch": outline, "spacing": 10.0, "margin": 2.5, "stagger": True, "cut_from": plate})
+    holes = round((100 * 60 * 5 - _vol(s, occt_kernel, pat)) / (math.pi * 2.5 ** 2 * 5))
+    assert holes == 9 + 10 + 9 + 10 + 9               # shifted rows reach x = 5 and x = 95
+    _run(s, command="edit_pattern", feature_id=pat, options={"sketch": outline, "spacing": 4.0, "cut_from": plate})
+    assert s.document.find(pat).status == FeatureStatus.FAILED and "overlap" in s.document.find(pat).message
+
+
+def test_fill_pattern_inside_a_round_outline_fake(fake_kernel):
+    from forgecad.features.builtin import fill_placements
+    s = Session(fake_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=0.0, cy=0.0, radius=1.0)
+    outline = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    sk = s.document.find(outline).sketch
+    sk.add_arc(0, 0, 20, 0, -20, 0)
+    sk.add_arc(0, 0, -20, 0, 20, 0)
+    moves = fill_placements(s.document.find(outline), (-1, -1, 0, 1, 1, 5), 5.0, 0.0, False, 0.0, 1.0)
+    # every centre at least 2 mm inside the 20 mm circle: |p| <= 18
+    assert all(math.hypot(m[0], m[1]) <= 18 + 1e-6 for m in moves)
+    assert len(moves) + 1 == sum(1 for i in range(-4, 5) for j in range(-4, 5) if math.hypot(5 * i, 5 * j) <= 18)
+
+
+def test_hole_patterns_found_and_respaced_on_imported_step(occt_kernel, tmp_path):
+    from forgecad.core.hole_patterns import describe, find_patterns
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=0.0, y1=0.0, x2=100.0, y2=100.0)
+    body = _run(s, command="create_extrude", sketch_id=sid, distance=10.0)["feature_id"]
+    bc = _run(s, command="create_sketch", plane="XY", offset=10.0)["feature_id"]
+    for k in range(6):
+        a = math.radians(60 * k + 30)
+        _run(s, command="sketch_add_circle", sketch_id=bc, cx=50 + 25 * math.cos(a), cy=50 + 25 * math.sin(a), radius=1.0)
+    _run(s, command="create_hole", sketch_id=bc, target=body, size="M6")
+    row = _run(s, command="create_sketch", plane="XY", offset=10.0)["feature_id"]
+    for x in (10.0, 25.0, 40.0, 55.0):
+        _run(s, command="sketch_add_circle", sketch_id=row, cx=x, cy=10.0, radius=1.0)
+    _run(s, command="create_hole", sketch_id=row, target=s.document.bodies()[-1].id, size="M4")
+    path = str(tmp_path / "plate.step")
+    assert s.export_step(path, "mm").ok
+    t = Session(occt_kernel)
+    iid = t.execute_dict({"command": "import_step", "path": path})["feature_id"]
+    shape = t.document.find(iid).result
+    holes = occt_kernel.holes(shape)
+    assert len(holes) == 10
+    pats = {p["pattern"]: p for p in find_patterns(holes)}
+    circle, line = pats["circle"], pats["row"]
+    assert circle["count"] == 6 and circle["radius"] == pytest.approx(25.0) and circle["equal"]
+    assert circle["centre"][0] == pytest.approx(50.0) and circle["centre"][1] == pytest.approx(50.0)
+    assert line["count"] == 4 and line["spacing"] == pytest.approx(15.0)
+    assert "bolt circle" in describe(circle) and "Ø 50.00 mm" in describe(circle)
+    v0 = _vol(t, occt_kernel, iid)
+    # bolt circle 50 -> 60, turned 30 degrees: same holes, same volume
+    wall = circle and holes[circle["holes"][0]]["face"]
+    e1 = t.execute_dict({"command": "edit_hole_pattern", "target": iid, "face": wall, "pattern": "circle",
+                         "bolt_diameter": 60.0, "rotate": 30.0})["feature_id"]
+    f = t.document.find(e1)
+    assert f.status == FeatureStatus.OK, f.message
+    assert "Ø 60.00 mm bolt circle" in f.found and _vol(t, occt_kernel, e1) == pytest.approx(v0, rel=1e-9)
+    after = {p["pattern"]: p for p in find_patterns(occt_kernel.holes(f.result))}
+    angles = sorted(round(math.degrees(math.atan2(h["entry"][1] - 50, h["entry"][0] - 50)) % 360, 6) % 360
+                    for h in occt_kernel.holes(f.result) if abs(h["diameter"] - 6.6) < 1e-6)
+    assert angles == [0, 60, 120, 180, 240, 300]          # were at 30, 90 ... before the turn
+    assert after["circle"]["radius"] == pytest.approx(30.0)
+    # the row: 20 mm apart and opened up to 5 mm; the first hole stays
+    rwall = occt_kernel.holes(f.result)
+    rwall = next(h for h in rwall if abs(h["diameter"] - 4.5) < 1e-6)["face"]          # M4 clearance
+    e2 = t.execute_dict({"command": "edit_hole_pattern", "target": e1, "face": rwall, "pattern": "row",
+                         "spacing": 20.0, "diameter": 5.0})["feature_id"]
+    g = t.document.find(e2)
+    assert g.status == FeatureStatus.OK, g.message
+    row2 = next(p for p in find_patterns(occt_kernel.holes(g.result)) if p["pattern"] == "row")
+    assert row2["spacing"] == pytest.approx(20.0) and row2["diameter"] == pytest.approx(5.0)
+    assert sorted(round(occt_kernel.holes(g.result)[i]["entry"][0], 6) for i in row2["holes"]) == [10, 30, 50, 70]
+    # a spacing that runs the row off the plate is refused, the plate kept
+    e3 = t.execute_dict({"command": "edit_hole_pattern", "target": e2, "face": rwall, "pattern": "row",
+                         "spacing": 40.0})["feature_id"]
+    assert t.document.find(e3).status == FeatureStatus.FAILED
+    # a drawing's hole callouts name the bolt circle
+    from forgecad.drafting.model import label
+    from forgecad.drafting.session import drawing_for_part
+    s.save(str(tmp_path / "plate.fcad"))
+    ds = drawing_for_part(occt_kernel, str(tmp_path / "plate.fcad"), str(tmp_path / "plate.fcdrw"), orients=("top",),
+                          size="B", units="mm")
+    texts = [label(ds.drawing, a) for a in ds.callout_holes(ds.drawing.sheets[0])]
+    assert ["6X Ø 6.60 THRU", "EQ SP ON Ø 50.00 B.C."] in texts
+    assert not any("B.C." in " ".join(t) for t in texts if t[0].startswith("4X"))
+
+
+def test_hole_pattern_grid_and_group_fake():
+    from forgecad.core.hole_patterns import find_patterns, moved_positions
+    H = [{"diameter": 3.0, "entry": (5 + 8 * i, 2 + 7 * j, 0), "direction": (0, 0, 1), "through": True, "depth": 5}
+         for i in range(3) for j in range(2)]
+    H += [{"diameter": 4.0, "entry": e, "direction": (0, 0, 1), "through": True, "depth": 5}
+          for e in ((0, 0, 0), (3, 9, 0), (17, 1, 0))]
+    pats = {p["pattern"]: p for p in find_patterns(H)}
+    g = pats["grid"]
+    assert {g["count1"], g["count2"]} == {2, 3} and {round(g["spacing"], 6), round(g["spacing2"], 6)} == {7.0, 8.0}
+    assert pats["group"]["count"] == 3
+    m = moved_positions(H, g, {"spacing": 2 * g["spacing"]})
+    assert max(math.hypot(*v[:2]) for v in m.values()) == pytest.approx(2 * g["spacing"] if g["count1"] == 3
+                                                                         else g["spacing"])
+
+
+def test_fill_and_hole_pattern_actions_in_the_window_on_occt(occt_kernel, tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+    from forgecad.ui.dialogs import FillPatternDialog
+    from forgecad.ui.main_window import MainWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: pytest.fail(a[2]))
+    win = MainWindow(occt_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    s = win.session
+    sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=0.0, y1=0.0, x2=60.0, y2=40.0)
+    _run(s, command="create_extrude", sketch_id=sid, distance=4.0)
+    tool = _run(s, command="create_sketch", plane="XY", offset=-1.0)["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=tool, cx=10.0, cy=10.0, radius=2.0)
+    _run(s, command="create_extrude", sketch_id=tool, distance=6.0)
+    outline = _run(s, command="create_sketch", plane="XY", offset=4.0)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=outline, x1=0.0, y1=0.0, x2=60.0, y2=40.0)
+    win._refresh_all() if hasattr(win, "_refresh_all") else None
+    # the dialog's guesses: copy the last body, cut it from the one before; outline chosen by hand
+    seen = {}
+
+    def accept(dialog):
+        dialog.sketch.setCurrentIndex(dialog.sketch.findData(outline))
+        dialog.spacing.setValue(10.0)
+        dialog.margin.setValue(1.0)
+        seen.update(dialog.result()[1])
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(FillPatternDialog, "exec", accept)
+    win.fill_pattern()
+    pat = s.document.features[-1]
+    assert pat.type_name == "pattern" and pat.kind == "fill" and seen["cut_from"]
+    assert pat.status == FeatureStatus.OK, pat.message
+    # centres 3 mm clear of the edge: x 10..50 (5), y 10..30 (3)
+    assert len(occt_kernel.holes(pat.result)) == 15
+    win.find_hole_patterns()
+    assert "15 holes Ø 4.00 mm through in a" in said[-1] and "grid, 10.00 mm by 10.00 mm" in said[-1]
+    # respace the grid from one picked wall
+    holes, patterns = s.hole_patterns(pat.id)
+    monkeypatch.setattr(win, "_picked_rules", lambda kind: (pat.id, holes[0]["face"]))
+    answers = iter([11.0, 10.0, 4.0])
+    monkeypatch.setattr(win, "_value", lambda *a, **k: next(answers))
+    win.edit_hole_pattern_selection()
+    edit = s.document.features[-1]
+    assert edit.type_name == "edit_hole_pattern" and edit.status == FeatureStatus.OK, edit.message
+    assert "11.00 mm by 10.00 mm" in edit.found or "10.00 mm by 11.00 mm" in edit.found
+    s.document.dirty = False
+    win.close()

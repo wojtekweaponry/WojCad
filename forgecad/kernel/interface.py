@@ -404,6 +404,19 @@ class GeometryKernel(ABC):
         by `face` (that hole first), for editing them all alike."""
 
     @abstractmethod
+    def holes(self, shape: Shape) -> list[dict]:
+        """Every hole the body has (stepped holes once): "diameter", "entry" (on the axis at
+        the opening), "direction" (into the material), "depth", "through", "kind", "face"
+        (a rule for its main wall). See core/hole_patterns.py for grouping them."""
+
+    @abstractmethod
+    def edit_hole_pattern(self, shape: Shape, face: dict, changes: dict) -> tuple[Shape, dict]:
+        """Respace or resize, in one rebuild, every hole of the pattern that the hole wall
+        matched by `face` belongs to. changes: "radius" (bolt circle) and "rotate"
+        (degrees), or "spacing" / "spacing2" (row, grid), and/or "diameter". Returns the
+        shape and the pattern as found afterwards (checked against the changes)."""
+
+    @abstractmethod
     def symmetric_faces(self, shape: Shape, face: dict) -> dict:
         """Face rule for the picked flat face (or two opposite faces) and its mirror
         counterpart across the nearest origin plane, for symmetric push/pull."""

@@ -276,6 +276,13 @@ def _pattern_path(p):                                                           
     for t in (0.1, 0.5, 0.9):
         pt = path.pointAtPercent(t)
         p.setPen(_pen(OUTLINE, 2)); p.setBrush(QBrush(SOLID_LEFT)); p.drawEllipse(pt, 6, 6)    # noqa: E702
+def _pattern_fill(p):                                                                          # noqa: E302
+    _poly(p, [(4, 10), (60, 10), (60, 54), (4, 54)], SOLID_TOP, OUTLINE, 2)
+    p.setPen(_pen(SKETCH, 2, True)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawRect(QRectF(9, 15, 46, 34))  # noqa: E702
+    p.setPen(_pen(OUTLINE, 1.5)); p.setBrush(QBrush(QColor("white")))                          # noqa: E702
+    for j, y in enumerate((22, 32, 42)):
+        for x in ((16, 28, 40, 52) if j % 2 == 0 else (22, 34, 46)):
+            p.drawEllipse(QPointF(x, y), 3.5, 3.5)
 def _ref_plane(kind):                                                                          # noqa: E302
     def draw(p):
         plane(p, REF, 4, 50, 52, 30, 70)
@@ -472,7 +479,7 @@ DRAW = {
     "c_symmetric": _c_letter("⇹"), "c_fix": _c_letter("⚓"), "c_origin": _c_letter("O"),
     "loft": _loft, "sweep": _sweep, "helix": _helix, "thin": _thin, "rib": _rib, "plane_cut": _plane_cut,
     "pattern_linear": _pattern_linear, "pattern_circular": _pattern_circular, "pattern_mirror": _pattern_mirror,
-    "pattern_path": _pattern_path,
+    "pattern_path": _pattern_path, "pattern_fill": _pattern_fill,
     "plane_offset": _ref_plane("offset"), "plane_angle": _ref_plane("angle"), "plane_tangent": _ref_plane("tangent"),
     "plane_mid": _ref_plane("mid"), "plane_points": _ref_plane("points"), "plane_sketch": _ref_plane("sketch"),
     "boolean": _boolean, "move": _move, "scale": _scale, "colour": _colour, "material": _material,

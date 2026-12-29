@@ -848,6 +848,103 @@ class OcctKernel(GeometryKernel):
                 rules.append(self.selector_for(Shape(topo.face(i)))[1])
         return rules
 
+    def holes(self, shape: Shape) -> list[dict]:
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_relations as rel
+        topo = ff.Topology(shape.native)
+        out, seen = [], []
+        for face_id in range(topo.face_count):
+            key = rel._cylinder_key(topo.face(face_id))
+            # (the face orientation flag is not a reliable hole/boss test on cut tool walls:
+            # the hole finder decides)
+            if key is None or any(rel._same_line(key[1:3], s) for s in seen):
+                continue
+            try:
+                found = ff.find_feature(topo, face_id=face_id)
+            except Exception:                      # unusual geometry: not a hole we can vouch for
+                found = None
+            if found is None or found.is_boss or found.info is None:
+                continue
+            seen.append(key[1:3])
+            i = found.info
+            main = next((f for f in found.faces
+                         if (k := rel._cylinder_key(topo.face(f))) is not None and abs(2 * k[0] - i.diameter) < 1e-6),
+                        face_id)
+            out.append({"diameter": i.diameter, "entry": (i.entry.X(), i.entry.Y(), i.entry.Z()),
+                        "direction": (i.direction.X(), i.direction.Y(), i.direction.Z()), "depth": i.depth,
+                        "through": i.through, "kind": i.kind, "stages": [dict(s) for s in i.stages],
+                        "face": self.selector_for(Shape(topo.face(main)))[1]})
+        return out
+
+    def edit_hole_pattern(self, shape: Shape, face: dict, changes: dict) -> tuple[Shape, dict]:
+        from forgecad.core import hole_patterns as hp
+        from forgecad.kernel import occt_features as ff
+        from forgecad.kernel import occt_pliable as pl
+        from forgecad.kernel import occt_relations as rel
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one wall of a hole in the pattern (the rule matches {len(chosen)} faces).")
+        key = rel._cylinder_key(chosen[0][0])
+        if key is None:
+            raise KernelError("Pick the round wall of a hole.")
+        holes = self.holes(shape)
+        topo = ff.Topology(shape.native)
+        mine = next((n for n, h in enumerate(holes)
+                     if rel._same_line(key[1:3], (h["entry"], h["direction"]))), None)
+        if mine is None:
+            raise KernelError("That hole is not one ForgeCAD can rebuild.")
+        pattern = next(p for p in hp.find_patterns(holes) if mine in p["holes"])
+        moving = {k: v for k, v in changes.items() if k in ("radius", "rotate", "spacing", "spacing2")}
+        try:
+            moves = hp.moved_positions(holes, pattern, moving) if moving else {i: (0.0, 0.0, 0.0) for i in pattern["holes"]}
+        except ValueError as exc:
+            raise KernelError(str(exc)) from None
+        diameter = changes.get("diameter")
+        if diameter is not None and diameter <= 0:
+            raise KernelError("The hole diameter must be more than zero.")
+        fillers, cuts = [], []
+        for i in pattern["holes"]:
+            wall = self._select_faces(shape, holes[i]["face"])
+            found = ff.require_feature(topo, face_id=topo.face_id(wall[0][0]))
+            info = found.info
+            kw = check_hole_changes(info.diameter, info.depth, info.through, info.pass_length,
+                                    {"diameter": diameter} if diameter is not None else {})
+            filler, cut = ff.rebuild_cutters(shape.native, info, **kw)
+            trsf = gp_Trsf()
+            trsf.SetTranslation(gp_Vec(*moves[i]))
+            fillers.append(Shape(filler))
+            cuts.append(Shape(BRepBuilderAPI_Transform(cut, trsf, True).Shape()))
+        before = pl.volume_of(shape.native)
+        filled = self.boolean("union", shape, fillers)
+        if abs(pl.volume_of(filled.native) - before - sum(pl.volume_of(f.native) for f in fillers)) > 1e-6 * max(1.0, before):
+            raise KernelError("These holes do not match their own description closely enough to rebuild; "
+                              "refusing to change them.")
+        result = self.boolean("subtract", filled, cuts)
+        # check: the same number of holes, now in the pattern asked for
+        after = self.holes(result)
+        want_d = diameter if diameter is not None else pattern["diameter"]
+        moved_entries = [tuple(a + b for a, b in zip(holes[i]["entry"], moves[i])) for i in pattern["holes"]]
+        got = []
+        for e in moved_entries:
+            hit = [n for n, h in enumerate(after) if abs(h["diameter"] - want_d) < 1e-6 and
+                   rel._same_line((e, holes[pattern["holes"][0]]["direction"]), (h["entry"], h["direction"]))]
+            if not hit:
+                raise KernelError("A hole did not come out where the pattern puts it; refusing the change.")
+            got.append(hit[0])
+        new = next((p for p in hp.find_patterns(after) if set(got) <= set(p["holes"])), None)
+        if new is None:
+            raise KernelError("The holes no longer form one pattern after the change; refusing it.")
+        if "radius" in changes and abs(new.get("radius", -1.0) - changes["radius"]) > 1e-4:
+            raise KernelError(f"The bolt circle came out {2 * new.get('radius', 0):.4g} mm, not "
+                              f"{2 * changes['radius']:.4g}; refusing it.")
+        if pattern["pattern"] in ("row", "grid") and moving:
+            want = sorted([changes.get("spacing", pattern["spacing"])] +
+                          ([changes.get("spacing2", pattern["spacing2"])] if pattern["pattern"] == "grid" else []))
+            got_s = sorted([new.get("spacing", 0.0)] + ([new.get("spacing2", 0.0)] if new["pattern"] == "grid" else []))
+            if new["pattern"] != pattern["pattern"] or any(abs(a - b) > 1e-4 for a, b in zip(want, got_s)):
+                raise KernelError("The holes did not come out at the spacing asked for; refusing the change.")
+        return result, new
+
     def push_pull(self, shape: Shape, faces: dict, distance: float) -> tuple[Shape, int]:
         if not distance or not math.isfinite(distance):
             raise KernelError("The push/pull distance must be a non-zero number.")

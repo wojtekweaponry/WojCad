@@ -698,6 +698,13 @@ class PatternFeature(Feature):
                      (true: original plus mirror image, false: the mirror image only)
     kind "path":     sketch (its lines and arcs, start to end), count, spacing (mm along the
                      path; 0 = spread evenly from start to end), align (turn copies with the path)
+    kind "fill":     sketch (a closed outline of lines and arcs), spacing (mm between columns),
+                     spacing2 (between rows; 0 = same), stagger (shift every other row by half a
+                     column), angle (grid turned, degrees), margin (mm kept clear between the
+                     outline and each copy's edge). The grid runs through the original; copies go
+                     wherever the whole copy, plus the margin, fits inside the outline.
+    Any kind may name cut_from: a body the patterned result is cut out of (a hole pattern
+    from a tool body).
     """
 
     type_name = "pattern"
@@ -711,20 +718,23 @@ class PatternFeature(Feature):
         self.options: dict = {"dx": 10.0, "dy": 0.0, "dz": 0.0, "count": 2}
 
     def dependencies(self) -> list[str]:
-        if self.kind == "path":
-            return [self.target, self.options["sketch"]]
-        return [self.target]
+        deps = [self.target]
+        if self.kind in ("path", "fill"):
+            deps.append(self.options["sketch"])
+        if self.options.get("cut_from"):
+            deps.append(self.options["cut_from"])
+        return deps
 
     def consumes(self) -> list[str]:
-        return [self.target]
+        return [self.target] + ([self.options["cut_from"]] if self.options.get("cut_from") else [])
 
     def set_params(self, params: dict[str, Any]) -> None:
         merged = {**self.params_to_dict(), **params}
         target, kind, options = merged.get("target"), merged.get("kind"), merged.get("options")
         if not isinstance(target, str) or not target:
             raise FeatureError("A pattern needs a target body.")
-        if kind not in ("linear", "circular", "mirror", "path") or not isinstance(options, dict):
-            raise FeatureError("The pattern kind must be linear, circular, mirror or path.")
+        if kind not in ("linear", "circular", "mirror", "path", "fill") or not isinstance(options, dict):
+            raise FeatureError("The pattern kind must be linear, circular, mirror, path or fill.")
         o = dict(options)
         if kind in ("linear", "circular", "path"):
             count = o.get("count")
@@ -750,6 +760,17 @@ class PatternFeature(Feature):
             o["angle"] = require_number({**{"angle": 360.0}, **o}, "angle")
             if not 0 < abs(o["angle"]) <= 360:
                 raise FeatureError("The circular pattern angle must be more than 0 and at most 360.")
+        elif kind == "fill":
+            if not isinstance(o.get("sketch"), str) or not o["sketch"]:
+                raise FeatureError("A fill pattern needs the sketch with the outline to fill.")
+            o = {"spacing2": 0.0, "stagger": False, "angle": 0.0, "margin": 0.0, **o}
+            for k in ("spacing", "spacing2", "angle", "margin"):
+                o[k] = require_number(o, k)
+            o["stagger"] = require_bool(o, "stagger")
+            if o["spacing"] <= 0 or o["spacing2"] < 0:
+                raise FeatureError("The fill spacing must be more than zero.")
+            if o["margin"] < 0:
+                raise FeatureError("The margin cannot be negative.")
         elif kind == "path":
             if not isinstance(o.get("sketch"), str) or not o["sketch"]:
                 raise FeatureError("A path pattern needs the sketch holding the path.")
@@ -764,6 +785,10 @@ class PatternFeature(Feature):
                 o["offset"] = require_number(o, "offset")
             if "keep" in o:
                 o["keep"] = require_bool(o, "keep", True)
+        if o.get("cut_from") in (None, ""):
+            o.pop("cut_from", None)
+        elif not isinstance(o["cut_from"], str) or o["cut_from"] == target:
+            raise FeatureError("Cut the pattern out of a different body than the one patterned.")
         self.target, self.kind, self.options = target, kind, o
 
     def params_to_dict(self) -> dict[str, Any]:
@@ -779,6 +804,11 @@ class PatternFeature(Feature):
             copies = [image]
         elif self.kind == "path":
             copies = self._path_copies(ctx, base)
+        elif self.kind == "fill":
+            sketch = _sketch_source(ctx, o["sketch"], "used as a fill outline")
+            moves = fill_placements(sketch, k.signature(base).bbox, o["spacing"], o["spacing2"], o["stagger"],
+                                    o["angle"], o["margin"])
+            copies = [k.transform(base, "translate", {"dx": m[0], "dy": m[1], "dz": m[2]}) for m in moves]
         elif self.kind == "linear":
             copies = []
             for j in range(o.get("count2", 1)):
@@ -792,13 +822,98 @@ class PatternFeature(Feature):
             n, angle = o["count"], o["angle"]
             step = angle / n if abs(abs(angle) - 360.0) < 1e-9 else angle / (n - 1)
             copies = [k.transform(base, "rotate", {"axis": o["axis"], "angle": step * i}) for i in range(1, n)]
-        return k.boolean("union", base, copies)
+        result = k.boolean("union", base, copies) if copies else base
+        if o.get("cut_from"):
+            return k.boolean("subtract", _body(ctx, o["cut_from"]).result, [result])
+        return result
 
     def _path_copies(self, ctx: ComputeContext, base: Shape) -> list:
         o = self.options
         path = _sketch_source(ctx, o["sketch"], "used as a path")
         return [ctx.kernel.transform(base, "rigid", move)
                 for move in _path_placements(path, o["count"], o["spacing"], o["align"])]
+
+
+def _outline(sketch_feature) -> list:
+    """The sketch's closed chain as a polygon (arcs every 3 degrees), in sketch coordinates."""
+    import math
+    from forgecad.core.errors import ProfileError
+    from forgecad.sketch.thin import chain
+    try:
+        segments, closed = chain(sketch_feature.sketch)
+    except ProfileError as exc:
+        raise FeatureError(str(exc)) from None
+    if not closed:
+        raise FeatureError("The fill outline must be closed: join its lines and arcs end to end.")
+    pts = []
+    for seg in segments:
+        n = max(1, int(math.degrees(abs(seg.sweep)) / 3)) if seg.is_arc else 1
+        pts += [seg.point_at(i / n) for i in range(n)]
+    return pts
+
+
+def _inside(poly, x, y) -> bool:
+    hit = False
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            hit = not hit
+    return hit
+
+
+def _clearance(poly, x, y) -> float:
+    import math
+    best = math.inf
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        dx, dy = x2 - x1, y2 - y1
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / L2))
+        best = min(best, math.hypot(x - x1 - t * dx, y - y1 - t * dy))
+    return best
+
+
+def fill_placements(sketch_feature, seed_bbox, spacing: float, spacing2: float, stagger: bool,
+                    angle: float, margin: float) -> list[tuple]:
+    """Moves (dx, dy, dz) from the seed to each further copy of a fill pattern. The seed's
+    size across the sketch plane comes from its bounding box (exact for round seeds standing
+    on the plane, cautious for others)."""
+    import math
+    plane = sketch_feature.plane()
+    poly = _outline(sketch_feature)
+    o, xd, yd = plane.origin, plane.x_dir, plane.y_dir
+    corners = [(seed_bbox[0 + 3 * i], seed_bbox[1 + 3 * j], seed_bbox[2 + 3 * k])
+               for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+    uv = [(sum((c[n] - o[n]) * xd[n] for n in range(3)), sum((c[n] - o[n]) * yd[n] for n in range(3))) for c in corners]
+    us, vs = [p[0] for p in uv], [p[1] for p in uv]
+    cu, cv = (min(us) + max(us)) / 2, (min(vs) + max(vs)) / 2
+    r = max(max(us) - min(us), max(vs) - min(vs)) / 2
+    need = r + margin
+    if not _inside(poly, cu, cv):
+        raise FeatureError("Put the original inside the fill outline: the grid starts from it.")
+    s1, s2 = spacing, spacing2 or spacing
+    if s1 < 2 * r - 1e-9 or s2 < 2 * r - 1e-9:
+        raise FeatureError(f"Copies {s1:g} x {s2:g} mm apart would overlap: each is {2 * r:.4g} mm across.")
+    a = math.radians(angle)
+    ex, ey = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+    reach = max(math.hypot(p[0] - cu, p[1] - cv) for p in poly)
+    rows, cols = int(reach / s2) + 2, int(reach / s1) + 2
+    if (2 * rows + 1) * (2 * cols + 1) > 400000:
+        raise FeatureError("That spacing is too fine for the outline: it would try over 400,000 places.")
+    moves = []
+    for j in range(-rows, rows + 1):
+        shift = 0.5 * s1 if stagger and j % 2 else 0.0
+        for i in range(-cols, cols + 1):
+            du, dv = i * s1 + shift, j * s2
+            if abs(du) < 1e-12 and abs(dv) < 1e-12:
+                continue
+            u, v = cu + du * ex[0] + dv * ey[0], cv + du * ex[1] + dv * ey[1]
+            if _inside(poly, u, v) and _clearance(poly, u, v) >= need - 1e-9:
+                d = (u - cu, v - cv)
+                moves.append(tuple(xd[n] * d[0] + yd[n] * d[1] for n in range(3)))
+    if len(moves) > 9999:
+        raise FeatureError(f"The fill would make {len(moves) + 1} copies; at most 10000.")
+    if not moves:
+        raise FeatureError("No copies fit inside the outline at that spacing and margin.")
+    return moves
 
 
 def _path_placements(sketch_feature, count: int, spacing: float, align: bool) -> list[dict]:
@@ -1512,6 +1627,84 @@ class EditHoleFeature(Feature):
             shape = ctx.kernel.edit_hole(shape, face, self.changes())
         self.hole_count = len(holes)
         return shape
+
+
+@register_feature
+class EditHolePatternFeature(Feature):
+    """Respace or resize a whole pattern of existing holes (also on imported solids),
+    found from one wall: a bolt circle's diameter and turn, a row's or grid's spacing, the
+    holes' diameter. Zero keeps a value."""
+
+    type_name = "edit_hole_pattern"
+    display_type = "Edit hole pattern"
+    produces_body = True
+    KEYS = ("bolt_diameter", "rotate", "spacing", "spacing2", "diameter")
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.face, self.pattern = "", {}, "circle"
+        for k in self.KEYS:
+            setattr(self, k, 0.0)
+        self.found = ""
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        specs = {"circle": [ParamSpec("bolt_diameter", "Bolt circle diameter (mm, 0 = keep)", "length", 0.0),
+                            ParamSpec("rotate", "Turn the pattern (degrees)", "angle", -360.0, 360.0)],
+                 "row": [ParamSpec("spacing", "Spacing (mm, 0 = keep)", "length", 0.0)],
+                 "grid": [ParamSpec("spacing", "Spacing along (mm, 0 = keep)", "length", 0.0),
+                          ParamSpec("spacing2", "Spacing across (mm, 0 = keep)", "length", 0.0)]}.get(self.pattern, [])
+        return specs + [ParamSpec("diameter", "Hole diameter (mm, 0 = keep)", "length", 0.0)]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body that holds the holes.")
+        face = _check_faces(merged.get("face"))
+        if merged.get("pattern") not in ("circle", "row", "grid", "group"):
+            raise FeatureError("The pattern is a bolt circle, a row, a grid or a group of holes.")
+        values = {k: require_number(merged, k) for k in self.KEYS}
+        if any(values[k] < 0 for k in ("bolt_diameter", "spacing", "spacing2", "diameter")):
+            raise FeatureError("Sizes cannot be negative (0 keeps the current value).")
+        self.target, self.face, self.pattern = merged["target"], face, merged["pattern"]
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "face": dict(self.face), "pattern": self.pattern,
+                **{k: getattr(self, k) for k in self.KEYS}}
+
+    def changes(self) -> dict:
+        out = {}
+        if self.pattern == "circle":
+            if self.bolt_diameter > 0:
+                out["radius"] = self.bolt_diameter / 2
+            if self.rotate:
+                out["rotate"] = self.rotate
+        elif self.pattern in ("row", "grid"):
+            if self.spacing > 0:
+                out["spacing"] = self.spacing
+            if self.pattern == "grid" and self.spacing2 > 0:
+                out["spacing2"] = self.spacing2
+        if self.diameter > 0:
+            out["diameter"] = self.diameter
+        return out
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        from forgecad.core.hole_patterns import describe
+        shape = _body(ctx, self.target).result
+        face = _attached(ctx, self, shape, self.face, "face")
+        changes = self.changes()
+        if not changes:
+            raise FeatureError("Nothing to change: give a new size, spacing or turn.")
+        result, found = ctx.kernel.edit_hole_pattern(shape, face, changes)
+        self.found = describe(found)
+        return result
 
 
 HOLE_KINDS = ("simple", "counterbore", "countersink")

@@ -559,6 +559,27 @@ class FakeKernel(GeometryKernel):
     def refind_face(self, shape, hint):
         raise KernelError("The analytic test kernel cannot re-find faces.")
 
+    def holes(self, shape):
+        """Holes recorded on the analytic shape under "holes" (dicts as the interface says)."""
+        return [dict(h) for h in shape.native.get("holes", [])]
+
+    def edit_hole_pattern(self, shape, face, changes):
+        from forgecad.core import hole_patterns as hp
+        holes = self.holes(shape)
+        if not holes:
+            raise KernelError("That hole is not one ForgeCAD can rebuild.")
+        pattern = hp.find_patterns(holes)[0]
+        moves = hp.moved_positions(holes, pattern, {k: v for k, v in changes.items() if k != "diameter"}) \
+            if set(changes) - {"diameter"} else {}
+        for i, m in moves.items():
+            holes[i]["entry"] = tuple(a + b for a, b in zip(holes[i]["entry"], m))
+        for i in pattern["holes"]:
+            if "diameter" in changes:
+                holes[i]["diameter"] = changes["diameter"]
+        n = dict(shape.native)
+        n["holes"] = holes
+        return Shape(n), next(p for p in hp.find_patterns(holes) if pattern["holes"][0] in p["holes"])
+
     def equal_holes(self, shape, face):
         return [face, {**face, "copy": 1}]
 

@@ -655,6 +655,11 @@ class DraftSession:
                     cx, cy, cr = max(circles, key=lambda c: (c[1], -c[0]))
                     ann = {"id": new_id(), "type": "hole", "view": view.id, "center": [cx, cy], "r": cr,
                            "count": len(circles), **facts}
+                    pattern = _bolt_circle(circles)
+                    if pattern:
+                        from forgecad.drafting.model import fmt
+                        ann["notes"] = list(ann.get("notes", [])) + \
+                            [f"EQ SP ON Ø {fmt(self.drawing, 2 * pattern['radius'])} B.C."]
                     rows = label(self.drawing, ann)
                     width = max(len(t) for t in rows) * 0.62 * 0.75 * th
                     py = min(column_y, to_paper(view, cx, cy)[1] + 3 * th)
@@ -883,3 +888,14 @@ def drawing_for_part(kernel: GeometryKernel, part_path: str, drawing_path: str =
     session.generate(list(orients), layout, size)
     session._undo.clear()
     return session
+
+
+def _bolt_circle(circles):
+    """The bolt circle (3 or more holes, equally spaced) that these view circles make, or None."""
+    if len(circles) < 3:
+        return None
+    from forgecad.core.hole_patterns import classify
+    holes = [{"diameter": 2 * c[2], "entry": (c[0], c[1], 0.0), "direction": (0.0, 0.0, 1.0), "through": True}
+             for c in circles]
+    p = classify(holes, list(range(len(holes))))
+    return p if p["pattern"] == "circle" and p["equal"] else None
