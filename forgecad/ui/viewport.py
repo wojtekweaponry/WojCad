@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import sys
 
 from PySide6.QtCore import Qt, Signal
@@ -37,6 +38,7 @@ class NullViewport(QLabel):
     selectionChanged = Signal(list)   # [(feature_id, Shape)]
     handleDragging = Signal(str, float, bool)    # part, raw value, fine (Shift held)
     handleDragged = Signal(str, float, bool)
+    handleClicked = Signal(str)                  # a click without a drag: type the value
     VIEWS = {"iso": (45.0, 35.264), "front": (0.0, 0.0), "back": (180.0, 0.0), "right": (90.0, 0.0),
              "left": (-90.0, 0.0), "top": (0.0, 90.0), "bottom": (0.0, -90.0)}
 
@@ -107,7 +109,11 @@ class NullViewport(QLabel):
             return
         part, start = self._handle_drag
         self._handle_drag = None
-        value = self._handle.drag(part, start, self.ray_at(event.position().x(), event.position().y()))
+        ray = self.ray_at(event.position().x(), event.position().y())
+        if math.dist(ray[0], start[0]) < 3 * self.mm_per_pixel():
+            self.handleClicked.emit(part)
+            return
+        value = self._handle.drag(part, start, ray)
         self.handleDragged.emit(part, value, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
 
     def _mesh(self):
@@ -222,6 +228,7 @@ class OcctViewport(QWidget):
     selectionChanged = Signal(list)   # [(feature_id, Shape)]
     handleDragging = Signal(str, float, bool)    # part, raw value, fine (Shift held)
     handleDragged = Signal(str, float, bool)
+    handleClicked = Signal(str)                  # a click without a drag: type the value
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -606,7 +613,9 @@ class OcctViewport(QWidget):
             part, start = self._handle_drag
             self._handle_drag = None
             ray = self.ray_at(*self._pixel(event))
-            if ray:
+            if ray and sum((a - b) ** 2 for a, b in zip(ray[0], start[0])) ** 0.5 < 3 * self.mm_per_pixel():
+                self.handleClicked.emit(part)
+            elif ray:
                 self.handleDragged.emit(part, self._handle.drag(part, start, ray),
                                         bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             return

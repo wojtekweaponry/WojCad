@@ -76,6 +76,8 @@ class DragHandle:
     normal: tuple
     u: tuple
     size: float = 20.0          # arrow length, ring radius = 0.6 of it
+    round_kind: str = ""        # "hole" or "round": one arrow out from the axis that changes the radius
+    radius: float = 0.0
 
     @property
     def v(self):
@@ -85,6 +87,8 @@ class DragHandle:
         return {"n": self.normal, "u": self.u, "v": self.v, "ru": self.u, "rv": self.v}[part]
 
     def parts(self) -> list[str]:
+        if self.round_kind:
+            return ["n"]
         out = ["n", "u", "v"]
         out += [r for r in ("ru", "rv") if model_axis(self.axis(r)) is not None]
         return out
@@ -93,7 +97,7 @@ class DragHandle:
         """[(part, polyline points)] to draw: arrows with heads, rings as 48-gons."""
         out = []
         L = self.size
-        for part in ("n", "u", "v"):
+        for part in (("n",) if self.round_kind else ("n", "u", "v")):
             a = self.axis(part)
             tip = _add(self.centre, a, L if part == "n" else 0.75 * L)
             side = self.u if part == "n" else self.normal
@@ -166,6 +170,13 @@ class DragHandle:
         """The command that does a drag of `value` on `part`."""
         if not value:
             raise ValueError("No change.")
+        if self.round_kind:
+            r = self.radius + value
+            if r <= 0:
+                raise ValueError("The radius cannot go to zero or below.")
+            if self.round_kind == "hole":
+                return {"command": "edit_hole", "target": body, "face": faces, "diameter": 2 * r}
+            return {"command": "resize_round", "target": body, "face": faces, "size": r}
         if part == "n":
             return {"command": "create_push_pull", "target": body, "faces": faces, "distance": value}
         if part in ("u", "v"):
@@ -175,7 +186,10 @@ class DragHandle:
         name, sign = model_axis(self.axis(part))
         return {"command": "create_stretch", "target": body, "faces": faces, "r" + name.lower(): sign * value}
 
-    @staticmethod
-    def describe(part: str, value: float) -> str:
+    def describe(self, part: str, value: float) -> str:
+        if self.round_kind == "hole":
+            return f"Hole Ø {2 * (self.radius + value):.4g} mm ({2 * value:+.4g})"
+        if self.round_kind:
+            return f"Round R {self.radius + value:.4g} mm ({value:+.4g})"
         what = {"n": "Push/pull", "u": "Slide", "v": "Slide", "ru": "Tilt", "rv": "Tilt"}[part]
         return f"{what} {value:+.4g}" + ("°" if part in ("ru", "rv") else " mm")

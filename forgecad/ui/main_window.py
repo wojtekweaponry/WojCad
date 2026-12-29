@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
         if hasattr(self.viewport, "handleDragged"):
             self.viewport.handleDragging.connect(self._handle_dragging)
             self.viewport.handleDragged.connect(self._handle_dragged)
+            self.viewport.handleClicked.connect(self._handle_clicked)
         self._handle_target = None
         self._picked: list = []
         self._related: tuple | None = None      # (body id, face rule, label) from Select Related Faces
@@ -1515,26 +1516,87 @@ class MainWindow(QMainWindow):
         body_id, rule = picked
         body = self.session.document.find(body_id)
         first = self.kernel.selector_for(faces[0][1])[1]
-        try:
-            frame = self.kernel.face_frame(body.result, first)
-        except ForgeCadError:
-            self._say("The drag handle goes on a flat face: pick one.")
-            hide()
-            return
         bb = self.kernel.signature(body.result).bbox
         size = max(2.0, 0.3 * max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]))
-        self._handle_target = (body_id, rule, DragHandle(frame.origin, frame.normal, frame.x_dir, size))
+        try:
+            frame = self.kernel.face_frame(body.result, first)
+            handle = DragHandle(frame.origin, frame.normal, frame.x_dir, size)
+        except ForgeCadError:
+            handle = self._round_handle(body, first, faces[0][1], size)
+            if handle is None:
+                self._say("The drag handle goes on a flat face, a hole wall or a fillet: pick one.")
+                hide()
+                return
+            rule = first
+        self._handle_target = (body_id, rule, handle)
         self.viewport.show_handle(self._handle_target[2])
         self._say("Drag an arrow to push/pull (blue) or slide (orange, green) the face, a ring to tilt it; "
                   "Shift for fine steps.")
+
+    def _round_handle(self, body, rule: dict, sub, size: float):
+        """A one-arrow handle on a hole wall (changes the diameter) or a fillet (its radius)."""
+        import numpy as np
+        from forgecad.ui.handle import DragHandle
+        kind = "round"
+        try:
+            found = self.kernel.find_feature(body.result, rule)
+            if found["kind"] == "hole":
+                kind = "hole"
+            elif found["kind"] == "boss":
+                return None
+        except ForgeCadError:
+            pass
+        try:
+            geo = self.kernel.mate_geometry(body.result, rule)
+        except ForgeCadError:
+            return None
+        if geo.get("kind") != "axis":
+            return None
+        p, d, r = np.array(geo["point"], float), np.array(geo["dir"], float), float(geo["radius"])
+        d /= np.linalg.norm(d)
+        b = self.kernel.signature(sub).bbox
+        mid = np.array([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2])
+        on_axis = p + ((mid - p) @ d) * d
+        out = mid - on_axis
+        if np.linalg.norm(out) < 1e-9 * max(1.0, r):    # a whole hole: its middle is on the axis
+            ref = np.array([0.0, 0.0, 1.0]) if abs(d[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+            out = ref - (ref @ d) * d
+        out /= np.linalg.norm(out)
+        centre = on_axis + r * out
+        return DragHandle(tuple(centre), tuple(out), tuple(d), max(2.0, min(size, 4 * r + 5)), kind, r)
+
+    def _handle_clicked(self, part: str) -> None:
+        """A click on a handle arrow (no drag): type the exact distance, angle or size."""
+        if self._handle_target is None:
+            return
+        body_id, rule, handle = self._handle_target
+        if handle.round_kind == "hole":
+            v = self._value("Hole", "New diameter (mm):", 2 * handle.radius, 0.001)
+            value = None if v is None else v / 2 - handle.radius
+        elif handle.round_kind:
+            v = self._value("Round", "New radius (mm):", handle.radius, 0.001)
+            value = None if v is None else v - handle.radius
+        elif part in ("ru", "rv"):
+            value = self._value("Tilt", "Tilt (degrees):", 0.0, -360.0)
+        else:
+            value = self._value("Move face", "Distance (mm, along the arrow):", 0.0, -1e6)
+        if not value:
+            return
+        try:
+            params = handle.command(part, value, body_id, rule)
+        except ValueError as exc:
+            self._say(str(exc))
+            return
+        self._say(handle.describe(part, value))
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def _snapped(self, part: str, value: float, fine: bool) -> float:
         from forgecad.ui.handle import DragHandle
         return DragHandle.snap(part, value, fine, self.session.document.units == "inch")
 
     def _handle_dragging(self, part: str, value: float, fine: bool) -> None:
-        from forgecad.ui.handle import DragHandle
-        self.statusBar().showMessage(DragHandle.describe(part, self._snapped(part, value, fine)))
+        if self._handle_target is not None:
+            self.statusBar().showMessage(self._handle_target[2].describe(part, self._snapped(part, value, fine)))
 
     def _handle_dragged(self, part: str, value: float, fine: bool) -> None:
         if self._handle_target is None:
@@ -1544,7 +1606,11 @@ class MainWindow(QMainWindow):
         if not value:
             self._say("No change (drag further, or hold Shift for small steps).")
             return
-        params = handle.command(part, value, body_id, rule)
+        try:
+            params = handle.command(part, value, body_id, rule)
+        except ValueError as exc:
+            self._say(str(exc))
+            return
         self._say(handle.describe(part, value))
         self._after_create(self._run(lambda: self.session.execute_dict(params)))
 

@@ -10,6 +10,12 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Drag handle on round faces: pick a hole wall and one arrow changes the
+  hole's diameter; pick a fillet and it changes the radius (the status bar
+  shows the new size as you drag). Click an arrow without dragging to type
+  the exact distance, angle, diameter or radius instead. Tested (still-picture
+  viewport, real kernel): Ø 6.6 hole dragged to Ø 8.6, then typed to Ø 10; a
+  R3 fillet resized from its handle.
 - Drawings: offset (stepped) section views, from a cutting line of several
   segments (cut, step, cut...), each cut at its own depth, with hatching on
   every cut face and the stepped line and arrows on the parent; auxiliary
