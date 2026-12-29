@@ -1,7 +1,8 @@
 # ForgeCAD handoff (for a fresh working session)
 
-State on 2026-12-28, late: `main` at the broken-out sections commit, pushed to
-github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches for Windows. Release 0.11.0 is out (version in
+State on 2026-12-28, night: `main` at the mate-limits commit, pushed to
+github.com/wojtekweaponry/WojCad. 497 tests; CI green on Windows and Linux for the commit before it
+(check the CI branches for the last one). Release 0.11.0 is out (version in
 `forgecad/__init__.py`); everything after it is under "Unreleased" in CHANGELOG.md.
 
 ## Start here
