@@ -41,6 +41,17 @@ def outlines(text: str, height: float, font: str = "", bold: bool = False, align
     qfont.setPointSizeF(100.0)                       # work large, then scale: smooth curves
     qfont.setBold(bool(bold))
     cap = QFontMetricsF(qfont).capHeight() or QFontMetricsF(qfont).ascent() * 0.7
+    # with no usable font Qt draws every letter as the same empty box: refuse rather than
+    # engrave boxes (seen with Qt's headless mode on Windows, which has no font database)
+    probes = []
+    for ch in ("I", "O"):
+        pp = QPainterPath()
+        pp.addText(0.0, 0.0, qfont, ch)
+        r = pp.boundingRect()
+        probes.append((round(r.width(), 3), round(r.height(), 3), pp.elementCount()))
+    if probes[0] == probes[1]:
+        raise ForgeCadError("No usable font was found for the text (letters all come out the same). "
+                            "Install a font or choose another one by name.")
     k = height / cap
     path = QPainterPath()
     path.addText(0.0, 0.0, qfont, text)
