@@ -310,9 +310,11 @@ class GeometryKernel(ABC):
 
     @abstractmethod
     def helical_sweep(self, plane: Plane, regions: Sequence[Region], axis_point: tuple, axis_dir: tuple,
-                      pitch: float, turns: float, left: bool = False) -> Shape:
+                      pitch: float, turns: float, left: bool = False, taper: float = 0.0) -> Shape:
         """Wind each region (lying in a plane through the axis) along a helix about the
-        axis: a coil, spring or thread form. Volume checked against Pappus for helices."""
+        axis: a coil, spring or thread form. Volume checked against Pappus for helices.
+        `taper` (degrees, -60..60): a conical helix whose radius grows (or, negative,
+        shrinks) along the axis: conical springs, tapered threads."""
 
     @abstractmethod
     def thread_hole(self, shape: Shape, face: dict, pitch: float, depth: float = 0.0, length: float = 0.0,
@@ -320,6 +322,13 @@ class GeometryKernel(ABC):
         """Cut a modeled thread (helical groove) into the bore of the round hole that the
         one face matched by `face` belongs to. depth 0 = ISO depth for the pitch, length
         0 = the whole bore."""
+
+    @abstractmethod
+    def thread_shaft(self, shape: Shape, face: dict, pitch: float, depth: float = 0.0, length: float = 0.0,
+                     left: bool = False) -> Shape:
+        """Cut a modeled external thread into the round shaft (boss, pin, screw shank) whose
+        outside face is matched by `face`, starting at its free end. depth 0 = ISO external
+        depth for the pitch, length 0 = the whole shaft."""
 
     @abstractmethod
     def related_faces(self, shape: Shape, face: dict) -> list[dict]:

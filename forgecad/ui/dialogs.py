@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from forgecad.ui.widgets import LengthSpinBox
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                               QFormLayout)
+                               QFormLayout, QLabel)
 
 
 class _FormDialog(QDialog):
@@ -157,12 +157,78 @@ class BooleanDialog(_FormDialog):
             self.tools.addItem(item)
         self._form.addRow("Target body", self.target)
         self._form.addRow("Tool bodies", self.tools)
+        self.keep = QCheckBox("Keep the tool bodies (e.g. cut a screw's shape and keep the screw)")
+        self._form.addRow("", self.keep)
         self._finish()
 
     def value(self) -> tuple[str, str, list[str]]:
         target = self.target.currentData()
         tools = [i.data(256) for i in self.tools.selectedItems() if i.data(256) != target]
         return self.operation.currentData(), target, tools
+
+
+class FastenerDialog(_FormDialog):
+    """A screw, bolt or nut from the tables: type, thread, length, modeled thread, place."""
+
+    def __init__(self, units: str = "mm", parent=None):
+        from PySide6.QtWidgets import QComboBox as _C
+        from forgecad.core.fasteners import KINDS
+        super().__init__("Screw, bolt or nut", parent)
+        self.kind = _C()
+        for key, (label, _t) in KINDS.items():
+            self.kind.addItem(label, key)
+        self._form.addRow("Type", self.kind)
+        self.thread = _C()
+        self._form.addRow("Thread", self.thread)
+        self.length = self._spin("Length (under the head; overall for flat heads)", 20.0 if units == "mm" else 25.4,
+                                 0.1)
+        self.modeled = QCheckBox("Model the thread (slower; plain shank otherwise)")
+        self._form.addRow("", self.modeled)
+        self.x, self.y, self.z = self._spin("Place at X", 0.0), self._spin("Y", 0.0), self._spin("Z", 0.0)
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self._form.addRow(self.info)
+        self._units = units
+        self.kind.currentIndexChanged.connect(self._fill)
+        self.thread.currentIndexChanged.connect(self._describe)
+        self._fill()
+        self._finish()
+
+    def _fill(self) -> None:
+        from forgecad.core.fasteners import threads_for
+        names = threads_for(self.kind.currentData())
+        if self._units == "inch":                # inch parts: inch threads first
+            names = [n for n in names if not n.startswith("M")] + [n for n in names if n.startswith("M")]
+        self.thread.blockSignals(True)
+        self.thread.clear()
+        self.thread.addItems(names)
+        self.thread.blockSignals(False)
+        default = "1/4-20 UNC" if self._units == "inch" else "M6"
+        i = self.thread.findText(default)
+        self.thread.setCurrentIndex(i if i >= 0 else 0)
+        self.length.setEnabled(self.kind.currentData() != "hex_nut")
+        self._describe()
+
+    def _describe(self) -> None:
+        from forgecad.core.fasteners import spec
+        try:
+            s = spec(self.kind.currentData(), self.thread.currentText())
+        except KeyError:
+            self.info.setText("")
+            return
+        bits = [f"{s['callout']}: major Ø {s['major']:.3f}, pitch {s['pitch']:.4g} mm"]
+        if "head_d" in s:
+            bits.append(f"head Ø {s['head_d']:.3f}" + (f" x {s['head_h']:.3f}" if "head_h" in s else ""))
+        if "across" in s:
+            bits.append(f"{s['across']:.3f} across flats")
+        if "socket" in s:
+            bits.append(f"{s['socket']:.3f} hex key")
+        self.info.setText(", ".join(bits) + ". Table values: check against your supplier.")
+
+    def values(self) -> dict:
+        return {"kind": self.kind.currentData(), "thread": self.thread.currentText(), "length": self.length.value(),
+                "modeled_thread": self.modeled.isChecked(), "x": self.x.value(), "y": self.y.value(),
+                "z": self.z.value()}
 
 
 class PointDialog(_FormDialog):
@@ -348,8 +414,11 @@ class HoleDialog(_FormDialog):
         self._form.addRow("Type", self.kind)
         self.size = QComboBox()
         self.size.addItem("Custom", "")
+        from forgecad.features.hole_standards import INCH
         for size in METRIC:
             self.size.addItem(size, size)
+        for size in INCH:
+            self.size.addItem(size.replace(" UNC", ""), size)
         self.size.setCurrentIndex(self.size.findData("M6"))
         self._form.addRow("Size", self.size)
         self.purpose = QComboBox()
@@ -387,6 +456,7 @@ class HoleDialog(_FormDialog):
             self.cb_h.setValue(d["counterbore_depth"])
             if d["countersink_diameter"]:
                 self.cs_d.setValue(d["countersink_diameter"])
+            self.cs_a.setValue(d["countersink_angle"])
         self._sync()
 
     def _sync(self) -> None:

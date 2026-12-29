@@ -2079,3 +2079,19 @@ def test_step_parts_keep_names_and_colours_as_separate_bodies(occt_kernel, tmp_p
     assert occt_kernel.signature(riser.result).volume == pytest.approx(30 * 20 * 20)
     one = Session(occt_kernel).execute_dict({"command": "import_file", "path": path})
     assert "feature_ids" not in one                     # without split: one body, as before
+
+
+def test_tapered_helix_conical_spring_on_occt(occt_kernel):
+    s = Session(occt_kernel)
+    sid = _run(s, command="create_sketch", plane="XZ")["feature_id"]
+    _run(s, command="sketch_add_circle", sketch_id=sid, cx=10, cy=0, radius=1)
+    hid = _run(s, command="create_helical_sweep", sketch_id=sid, axis="Y", pitch=4, turns=4, taper=-15.0)["feature_id"]
+    f = s.document.find(hid)
+    assert f.status is FeatureStatus.OK, f.message
+    shrink = 4 * 4 * math.tan(math.radians(15))                    # 4.29 mm smaller radius at the top
+    mean = 10 - shrink / 2
+    assert f.signature.volume == pytest.approx(math.pi * 2 * math.pi * mean * 4, rel=2e-2)
+    bb = f.signature.bbox
+    assert bb[3] == pytest.approx(11.0, abs=0.05)                   # widest turn at the bottom
+    _run(s, command="set_feature_params", feature_id=hid, params={"taper": -50.0})   # shrinks through its axis
+    assert s.document.find(hid).status is FeatureStatus.FAILED

@@ -3,11 +3,12 @@
 """The Milestone 1 command set."""
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from forgecad.commands.base import Command, register_command
+from forgecad.commands.base import Command, command_from_dict, register_command
 from forgecad.core.errors import CommandError, ForgeCadError
 from forgecad.features.base import create_feature
 from forgecad.features.builtin import SketchFeature
@@ -659,6 +660,7 @@ class CreateBoolean(Command):
     operation: str = "union"
     target: str = ""
     tools: list[str] = field(default_factory=list)
+    keep_tools: bool = False       # keep the tool bodies (e.g. subtract a screw and keep the screw)
 
     def validate(self, document) -> None:
         current = {f.id for f in document.bodies()}
@@ -674,7 +676,7 @@ class CreateBoolean(Command):
         base = {"union": "Union", "subtract": "Subtract", "intersect": "Intersect"}[self.operation]
         feature = create_feature("boolean", document.new_feature_id(), document.unique_name(base),
                                  {"operation": self.operation, "target": self.target,
-                                  "tools": list(self.tools)})
+                                  "tools": list(self.tools), "keep_tools": bool(self.keep_tools)})
         document.add_feature(feature)
         return {"feature_id": feature.id}
 
@@ -761,7 +763,8 @@ class EditPattern(Command):
 @dataclass
 class CreateHelicalSweep(Command):
     """Wind a sketch profile along a helix about "X", "Y" (sketch axes) or a line id in the
-    sketch: pitch (mm per turn), turns, left-handed; operation new / add / cut."""
+    sketch: pitch (mm per turn), turns, left-handed, taper (degrees: a conical helix);
+    operation new / add / cut."""
 
     name = "create_helical_sweep"
     label = "Helical sweep"
@@ -770,6 +773,7 @@ class CreateHelicalSweep(Command):
     pitch: float = 5.0
     turns: float = 3.0
     left: bool = False
+    taper: float = 0.0
     operation: str = "new"
     target: str = ""
 
@@ -783,7 +787,8 @@ class CreateHelicalSweep(Command):
         feature = create_feature(
             "helical_sweep", document.new_feature_id(), document.unique_name("Helical sweep"),
             {"sketch": self.sketch_id, "axis": self.axis, "pitch": self.pitch, "turns": self.turns,
-             "left": self.left, "operation": self.operation, "target": self.target if self.operation != "new" else ""})
+             "left": self.left, "operation": self.operation, "target": self.target if self.operation != "new" else "",
+             "taper": self.taper})
         document.add_feature(feature)
         return {"feature_id": feature.id}
 
@@ -811,6 +816,186 @@ class ThreadHole(Command):
     def apply(self, document, kernel) -> dict[str, Any]:
         params = {k: getattr(self, k) for k in ("target", "face", "size", "pitch", "depth", "length", "left")}
         feature = create_feature("thread_hole", document.new_feature_id(), document.unique_name("Thread"), params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class ThreadShaft(ThreadHole):
+    """Cut a modeled external thread into the round shaft picked by its outside face, from
+    its free end: size from the thread tables (M8, M8x1, 1/4-20 UNC, #10-32 UNF...) or
+    "custom" with pitch; depth 0 = ISO depth; length 0 = the whole shaft."""
+
+    name = "thread_shaft"
+    label = "External thread"
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "face", "size", "pitch", "depth", "length", "left")}
+        feature = create_feature("thread_shaft", document.new_feature_id(), document.unique_name("External thread"),
+                                 params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
+class CreateFastener(Command):
+    """Generate a screw, bolt or nut from the fastener tables, as ordinary editable features
+    in one step: kind socket_head / hex_head / button_head / flat_head / hex_nut; thread
+    from the thread tables (M8, M8x1, 1/4-20 UNC, #10-32 UNF...); length (mm, under the
+    head; overall for flat heads); modeled thread or plain; placed with its axis on Z,
+    head up, the underside of the head (top for flat heads, bottom for nuts) at x, y, z."""
+
+    name = "create_fastener"
+    label = "Fastener"
+    kind: str = "socket_head"
+    thread: str = "M6"
+    length: float = 20.0
+    modeled_thread: bool = False
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+    def validate(self, document) -> None:
+        from forgecad.core.fasteners import KINDS, spec
+        if self.kind not in KINDS:
+            raise CommandError("The fastener is one of: " + ", ".join(KINDS) + ".")
+        try:
+            s = spec(self.kind, self.thread, self.length)
+        except KeyError as exc:
+            raise CommandError(str(exc).strip("'\"")) from None
+        if self.kind != "hex_nut":
+            if not isinstance(self.length, (int, float)) or self.length <= 0:
+                raise CommandError("Give the screw's length.")
+            if self.kind == "flat_head":
+                head = (s["head_d"] - s["major"]) / 2 / math.tan(math.radians(s["angle"] / 2))
+                if self.length <= head + s["pitch"]:
+                    raise CommandError(f"A flat head screw this size needs to be longer than {head + s['pitch']:.3g} mm.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        from forgecad.core.fasteners import spec
+        s = spec(self.kind, self.thread, self.length)
+        ox, oy, z0 = float(self.x), float(self.y), float(self.z)
+        r = s["major"] / 2
+
+        from forgecad.features.engine import recompute
+
+        def run(**cmd):                       # each step checked and built before the next uses it
+            c = command_from_dict(cmd)
+            c.validate(document)
+            out = c.apply(document, kernel)
+            recompute(document, kernel)
+            fid = out.get("feature_id") if isinstance(out, dict) else None
+            f = document.find(fid) if fid else None
+            if f is not None and f.produces_body and f.result is None:
+                raise CommandError(f"Building the fastener failed at {f.name}: {f.message}")
+            return out
+
+        def sketch(offset):
+            return run(command="create_sketch", plane="XY", offset=offset)["feature_id"]
+
+        def hexagon(sid, across):
+            run(command="sketch_add_polygon", sketch_id=sid, cx=ox, cy=oy,
+                vx=ox + across / 2 / math.cos(math.radians(30)), vy=oy, sides=6)
+        L = float(self.length)
+        if self.kind == "hex_nut":
+            sid = sketch(z0)
+            hexagon(sid, s["across"])
+            body = run(command="create_extrude", sketch_id=sid, distance=s["thickness"])["feature_id"]
+            from forgecad.core.threads import THREADS
+            hole = sketch(z0 + s["thickness"])
+            run(command="sketch_add_circle", sketch_id=hole, cx=ox, cy=oy, radius=THREADS[self.thread]["tap_drill"] / 2)
+            body = run(command="create_extrude", sketch_id=hole, distance=s["thickness"], reversed=True,
+                       operation="cut", target=body, through_all=True)["feature_id"]
+            if self.modeled_thread:
+                body = run(command="thread_hole", target=body, size=self.thread,
+                           face={"select": "cylinder", "radius": round(THREADS[self.thread]["tap_drill"] / 2, 6)}
+                           )["feature_id"]
+        elif self.kind == "flat_head":
+            prof = run(command="create_sketch", plane="XZ", offset=-oy)["feature_id"]
+            R = s["head_d"] / 2
+            h = (R - r) / math.tan(math.radians(s["angle"] / 2))
+            pts = [(ox, z0), (ox + R, z0), (ox + r, z0 - h), (ox + r, z0 - L), (ox, z0 - L)]
+            for a, b in zip(pts, pts[1:] + pts[:1]):
+                run(command="sketch_add_line", sketch_id=prof, x1=a[0], y1=a[1], x2=b[0], y2=b[1])
+            axis = next(lid for lid, ln in document.find(prof).sketch.lines.items()
+                        if abs(document.find(prof).sketch.points[ln.p1].x - ox) < 1e-9
+                        and abs(document.find(prof).sketch.points[ln.p2].x - ox) < 1e-9)
+            body = run(command="create_revolve", sketch_id=prof, axis=axis)["feature_id"]
+            top = z0
+        else:
+            shank = sketch(z0)
+            run(command="sketch_add_circle", sketch_id=shank, cx=ox, cy=oy, radius=r)
+            body = run(command="create_extrude", sketch_id=shank, distance=L, reversed=True)["feature_id"]
+            head = sketch(z0)
+            if self.kind == "hex_head":
+                hexagon(head, s["across"])
+            else:
+                run(command="sketch_add_circle", sketch_id=head, cx=ox, cy=oy, radius=s["head_d"] / 2)
+            body = run(command="create_extrude", sketch_id=head, distance=s["head_h"], operation="add",
+                       target=body)["feature_id"]
+            top = z0 + s["head_h"]
+            if self.kind == "button_head":
+                body = run(command="create_fillet", target=body,
+                           size=min(0.8 * s["head_h"], 0.45 * s["head_d"]),
+                           edges={"select": "at", "axis": "Z", "value": top})["feature_id"]
+        if self.kind in ("socket_head", "button_head", "flat_head"):
+            sock = sketch(top)
+            hexagon(sock, s["socket"])
+            body = run(command="create_extrude", sketch_id=sock, distance=s["socket_depth"], reversed=True,
+                       operation="cut", target=body)["feature_id"]
+        if self.kind != "hex_nut":
+            body = run(command="create_fillet", target=body, size=round(0.5 * s["pitch"], 4), chamfer=True,
+                       edges={"select": "at", "axis": "Z", "value": z0 - L})["feature_id"]
+            if self.modeled_thread:
+                body = run(command="thread_shaft", target=body, size=self.thread, length=s["thread_length"],
+                           face={"select": "cylinder", "radius": round(r, 6)})["feature_id"]
+        f = document.find(body)
+        f.name = document.unique_name(s["callout"].replace(" ", "") + " ")
+        return {"feature_id": body, "callout": s["callout"], "spec": s}
+
+
+@register_command
+@dataclass
+class InsertPart(Command):
+    """Insert the bodies of another ForgeCAD part (.fcad) into this document as one body,
+    moved by dx, dy, dz after turning `angle` degrees about `axis` (X/Y/Z) through the
+    origin, ready to subtract (keep_tools) or join."""
+
+    name = "insert_part"
+    label = "Insert part"
+    path: str = ""
+    dx: float = 0.0
+    dy: float = 0.0
+    dz: float = 0.0
+    axis: str = "Z"
+    angle: float = 0.0
+
+    def validate(self, document) -> None:
+        if not self.path.lower().endswith(".fcad"):
+            raise CommandError("Insert Part takes a ForgeCAD part (.fcad); use Import for STEP, IGES or STL.")
+        if not os.path.isfile(self.path):
+            raise CommandError(f"File not found: {self.path}")
+        if self.axis not in ("X", "Y", "Z"):
+            raise CommandError("The turning axis is X, Y or Z.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        from forgecad.document.session import Session
+        other = Session.open(self.path, kernel)
+        shapes = [b.result for b in other.document.valid_bodies()]
+        if not shapes:
+            raise CommandError(f"'{os.path.basename(self.path)}' has no valid body to insert.")
+        shape = shapes[0] if len(shapes) == 1 else kernel.compound(shapes)
+        if self.angle:
+            shape = kernel.transform(shape, "rotate", {"axis": self.axis, "angle": float(self.angle)})
+        if self.dx or self.dy or self.dz:
+            shape = kernel.transform(shape, "translate", {"dx": float(self.dx), "dy": float(self.dy),
+                                                          "dz": float(self.dz)})
+        name = os.path.splitext(os.path.basename(self.path))[0]
+        feature = create_feature("imported_body", document.new_feature_id(), document.unique_name(name + " "),
+                                 {"source": os.path.basename(self.path), "brep": kernel.serialize(shape),
+                                  "report": f"Inserted from {os.path.basename(self.path)}."})
         document.add_feature(feature)
         return {"feature_id": feature.id}
 
@@ -1195,12 +1380,12 @@ class CreateHole(Command):
     countersink_angle: float | None = None
 
     def validate(self, document) -> None:
-        from forgecad.features.hole_standards import FITS, METRIC
+        from forgecad.features.hole_standards import FITS, INCH, METRIC
         _sketch(document, self.sketch_id)
         if self.target not in {f.id for f in document.bodies()}:
             raise CommandError(f"'{self.target}' is not a current body in this document.")
-        if self.size and self.size not in METRIC:
-            raise CommandError(f"Unknown size '{self.size}'. Available: {', '.join(METRIC)}.")
+        if self.size and self.size not in METRIC and self.size not in INCH:
+            raise CommandError(f"Unknown size '{self.size}'. Available: {', '.join([*METRIC, *INCH])}.")
         if self.purpose not in ("clearance", "tapped") or self.fit not in FITS:
             raise CommandError("purpose must be clearance or tapped; fit close, normal or loose.")
         if not self.size and self.diameter is None:

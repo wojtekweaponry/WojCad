@@ -315,6 +315,7 @@ class MainWindow(QMainWindow):
         self.act_find_hole_patterns = a("Find &Hole Patterns", self.find_hole_patterns)
         self.act_sel_edit_cut = a("Edit &Pocket / Slot...", self.edit_cut_selection, "Ctrl+K")
         self.act_sel_thread = a("&Thread Hole...", self.thread_hole_selection)
+        self.act_sel_thread_shaft = a("External Thread on Sha&ft...", self.thread_shaft_selection)
         self.act_sel_resize_round = a("Resize &Fillet / Chamfer...", self.resize_round_selection, "Ctrl+R")
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
@@ -345,7 +346,8 @@ class MainWindow(QMainWindow):
         select_menu.addSeparator()
         select_menu.addAction(self.act_sel_related)
         select_menu.addActions([self.act_sel_info, self.act_sel_hole_pattern, self.act_find_hole_patterns,
-                                self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_edit_cut,
+                                self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_thread_shaft,
+                                self.act_sel_edit_cut,
                                 self.act_sel_resize_round,
                                 self.act_sel_remove_feature, self.act_drag_handle])
         select_menu.addSeparator()
@@ -410,6 +412,8 @@ class MainWindow(QMainWindow):
         self.act_rib = a("&Rib...", self.rib)
         self.act_path_pattern = a("Pattern Along &Path...", self.path_pattern)
         self.act_fill_pattern = a("&Fill Pattern (grid inside an outline)...", self.fill_pattern)
+        self.act_fastener = a("Screw / &Bolt / Nut (from tables)...", self.fastener)
+        self.act_insert_part = a("&Insert Part (another .fcad)...", self.insert_part)
         self.act_edit_pattern = a("Edit Patter&n...", self.edit_pattern)
         self.act_plane_cut = a("Cut With &Plane...", self.plane_cut)
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
@@ -430,7 +434,8 @@ class MainWindow(QMainWindow):
         planes_menu.addAction(self.act_sketch_on_plane)
         model_menu.addActions([self.act_thin_wall, self.act_rib])
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_path_pattern,
-                               self.act_fill_pattern, self.act_edit_pattern,
+                               self.act_fill_pattern, self.act_edit_pattern, self.act_fastener,
+                               self.act_insert_part,
                                self.act_move_body,
                                self.act_scale_body, self.act_plane_cut, self.act_merge_faces,
                                self.act_mesh_features, self.act_body_colour])
@@ -681,6 +686,8 @@ class MainWindow(QMainWindow):
         g.small(self.act_mirror, "Mirror", "pattern_mirror")
         g.small(self.act_path_pattern, "Along Path", "pattern_path")
         g.small(self.act_fill_pattern, "Fill", "pattern_fill")
+        g.small(self.act_fastener, "Screw / Nut", "hole")
+        g.small(self.act_insert_part, "Insert Part", "import")
         g = ft.group("Reference Planes")
         g.small(self.act_plane_offset, "Offset", "plane_offset")
         g.small(self.act_plane_angle, "At Angle", "plane_angle")
@@ -724,6 +731,7 @@ class MainWindow(QMainWindow):
         g.small(self.act_sel_hole_pattern, "Hole Pattern", "pattern_circular")
         g.small(self.act_find_hole_patterns, "Find Patterns", "info")
         g.small(self.act_sel_thread, "Thread", "thread")
+        g.small(self.act_sel_thread_shaft, "Ext. Thread", "thread")
         g.small(self.act_sel_edit_cut, "Edit Pocket", "edit_pocket")
         g.small(self.act_sel_resize_round, "Resize Round", "resize_round")
         g.small(self.act_sel_remove_feature, "Remove Feature", "remove_feature")
@@ -1430,10 +1438,9 @@ class MainWindow(QMainWindow):
         from forgecad.features.builtin import THREAD_SIZES
         labels = [label for _v, label in THREAD_SIZES[1:]] + ["Custom pitch"]
         d = feature["info"]["diameter"]
-        # Suggest the size whose ISO tap drill (major - pitch) is closest to this hole.
-        from forgecad.features.builtin import COARSE_PITCH
-        guess = min(range(len(THREAD_SIZES) - 1), key=lambda i: abs(
-            float(THREAD_SIZES[i + 1][0][1:]) - COARSE_PITCH[THREAD_SIZES[i + 1][0]] - d))
+        # Suggest the size whose tap drill is closest to this hole (metric first on a tie).
+        from forgecad.core.threads import THREADS
+        guess = min(range(len(THREAD_SIZES) - 1), key=lambda i: abs(THREADS[THREAD_SIZES[i + 1][0]]["tap_drill"] - d))
         choice, ok = QInputDialog.getItem(self, "Thread hole", f"Thread for this Ø{d:g} mm hole:", labels, guess, False)
         if not ok:
             return
@@ -1447,6 +1454,63 @@ class MainWindow(QMainWindow):
             params["size"] = THREAD_SIZES[labels.index(choice) + 1][0]
         self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
+    def thread_shaft_selection(self) -> None:
+        """An external thread on the picked round shaft face, from its free end."""
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        body_id, rule = picked
+        if rule.get("select") != "cylinder":
+            self._say("Pick the round outside face of a shaft or pin.")
+            return
+        from forgecad.core.threads import THREADS
+        from forgecad.features.builtin import THREAD_SIZES
+        labels = [label for _v, label in THREAD_SIZES[1:]] + ["Custom pitch"]
+        d = 2 * float(rule.get("radius", 0.0))
+        guess = min(range(len(THREAD_SIZES) - 1), key=lambda i: abs(THREADS[THREAD_SIZES[i + 1][0]]["major"] - d))
+        choice, ok = QInputDialog.getItem(self, "External thread", f"Thread for this Ø{d:g} mm shaft:", labels,
+                                          guess, False)
+        if not ok:
+            return
+        length = self._value("External thread", "Thread length from the end (mm, 0 = whole shaft):", 0.0, 0.0)
+        if length is None:
+            return
+        params = {"command": "thread_shaft", "target": body_id, "face": rule, "length": length}
+        if choice == "Custom pitch":
+            pitch = self._value("External thread", "Pitch (mm):", 1.0, 0.001)
+            if pitch is None:
+                return
+            params.update(size="custom", pitch=pitch)
+        else:
+            params["size"] = THREAD_SIZES[labels.index(choice) + 1][0]
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
+
+    def fastener(self) -> None:
+        from forgecad.ui.dialogs import FastenerDialog
+        dialog = FastenerDialog(self.session.document.units, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        params = {"command": "create_fastener", **dialog.values()}
+        result = self._run(lambda: self.session.execute_dict(params))
+        self._after_create(result)
+        if result:
+            self._say(f"Made {result['callout']} ({dialog.kind.currentText().lower()}).")
+
+    def insert_part(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Insert part", "", "ForgeCAD part (*.fcad)")
+        if not path:
+            return
+        values = []
+        for label in ("Move X (mm):", "Move Y (mm):", "Move Z (mm):"):
+            v = self._value("Insert part", label, 0.0, -1e6)
+            if v is None:
+                return
+            values.append(v)
+        self._after_create(self._run(lambda: self.session.execute_dict(
+            {"command": "insert_part", "path": path, "dx": values[0], "dy": values[1], "dz": values[2]})))
+        self._say("Inserted. Model > Boolean > Subtract (tick Keep tool bodies) cuts it out of another body "
+                  "and keeps it.")
+
     def boolean(self) -> None:
         bodies = [(f.id, f.name) for f in self.session.document.bodies()]
         if len(bodies) < 2:
@@ -1456,7 +1520,8 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         op, target, tools = dialog.value()
-        self._after_create(self._run(lambda: self.session.execute(CreateBoolean(op, target, tools))))
+        keep = dialog.keep.isChecked()
+        self._after_create(self._run(lambda: self.session.execute(CreateBoolean(op, target, tools, keep))))
 
     def hole(self) -> None:
         target = self._target_sketch()

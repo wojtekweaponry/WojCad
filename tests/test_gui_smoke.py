@@ -494,7 +494,7 @@ def test_helical_and_thread_actions(app, fake_kernel, monkeypatch):
     win.session.execute(AddRectangle(sid2, 0.0, 0.0, 40.0, 30.0))
     base = win.session.execute(CreateExtrude(sid2, 10.0))["feature_id"]
     monkeypatch.setattr(fake_kernel, "selector_for", lambda sub: ("face", {"select": "cylinder", "radius": 5.0}))
-    monkeypatch.setattr(QInputDialog, "getItem", lambda *a, **k: ("M6 x 1", True))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a, **k: ("M6  (1 mm pitch)", True))
     win._picked = [(base, Shape("wall"))]
     win.thread_hole_selection()
     last = win.session.document.features[-1]

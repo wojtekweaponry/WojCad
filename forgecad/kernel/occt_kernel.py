@@ -1077,8 +1077,10 @@ class OcctKernel(GeometryKernel):
         return mm.body_report(shape.native, density)
 
     def helical_sweep(self, plane: Plane, regions: Sequence[Region], axis_point: tuple, axis_dir: tuple,
-                      pitch: float, turns: float, left: bool = False) -> Shape:
+                      pitch: float, turns: float, left: bool = False, taper: float = 0.0) -> Shape:
         from forgecad.kernel import occt_threads as th
+        if not (math.isfinite(taper) and -60.0 <= taper <= 60.0):
+            raise KernelError("The taper is an angle between -60 and 60 degrees.")
         if not regions:
             raise KernelError("Nothing to sweep: the profile has no closed regions.")
         if not (math.isfinite(pitch) and pitch > 0 and math.isfinite(turns) and 0 < turns <= 500):
@@ -1093,15 +1095,25 @@ class OcctKernel(GeometryKernel):
         result, expected = None, 0.0
         for region in regions:
             face = self._face(plane, region)
-            expected += th.pappus_volume(face, axis, turns)
-            for piece in th.coil(face, axis, pitch, turns, left):
+            if abs(taper) > 1e-9:
+                # Pappus with the centroid's mean radius over the turns (exact for a linear change)
+                _c, _f, _d, radial = th.frame(face, axis)
+                r0 = radial.Magnitude()
+                mean = r0 + 0.5 * pitch * turns * math.tan(math.radians(taper))
+                expected += th.pappus_volume(face, axis, turns) * mean / r0
+                pieces = th.tapered_coil(face, axis, pitch, turns, taper, left)
+            else:
+                expected += th.pappus_volume(face, axis, turns)
+                pieces = th.coil(face, axis, pitch, turns, left)
+            for piece in pieces:
                 result = piece if result is None else th.apply(result, piece, True)
         shape = Shape(result)
         problems = self.check(shape)
         if problems:
             raise KernelError("The coil is not a valid solid: " + "; ".join(problems[:3]))
         got = self.signature(shape).volume
-        if abs(got - expected) > 1e-4 * max(1.0, expected):
+        tol = 2e-2 if abs(taper) > 1e-9 else 1e-4        # a swept profile on a cone tilts slightly
+        if abs(got - expected) > tol * max(1.0, expected):
             raise KernelError(f"The coil's volume ({got:.4f} mm^3) differs from the exact value ({expected:.4f}); "
                               "the turns probably overlap - use a larger pitch.")
         return shape
@@ -1152,6 +1164,62 @@ class OcctKernel(GeometryKernel):
         removed = before - self.signature(out).volume
         if not 0 < removed <= sum(abs(th._volume(p)) for p in pieces) + 1e-6:
             raise KernelError("The thread did not cut the hole as expected; check the pitch and length.")
+        return out
+
+    def thread_shaft(self, shape: Shape, face: dict, pitch: float, depth: float = 0.0, length: float = 0.0,
+                     left: bool = False) -> Shape:
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.TopAbs import TopAbs_OUT
+        from forgecad.core.threads import EXTERNAL_DEPTH
+        from forgecad.kernel import occt_threads as th
+        if not (math.isfinite(pitch) and pitch > 0):
+            raise KernelError("The thread pitch must be greater than zero.")
+        if depth < 0 or length < 0:
+            raise KernelError("Depth and length cannot be negative.")
+        chosen = self._select_faces(shape, face)
+        if len(chosen) != 1:
+            raise KernelError(f"Pick one round face of the shaft (the rule matches {len(chosen)} faces).")
+        wall = chosen[0][0]
+        surf = BRepAdaptor_Surface(wall)
+        if surf.GetType() != GeomAbs_Cylinder:
+            raise KernelError("Pick the round outside face of a shaft.")
+        cyl = surf.Cylinder()
+        r, axis = cyl.Radius(), cyl.Axis()
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(wall)
+        if u1 - u0 < th.FULL_TURN:
+            raise KernelError("Pick the whole round face of the shaft (this face is only part of it).")
+        d = axis.Direction()
+        base = axis.Location()
+
+        def outside(v: float) -> bool:      # is the solid open beyond this end of the face?
+            p = base.Translated(gp_Vec(d).Multiplied(v)).Translated(
+                gp_Vec(d.Crossed(gp_Dir(1, 0, 0)) if abs(d.X()) < 0.9 else d.Crossed(gp_Dir(0, 1, 0))).Multiplied(0.99 * r))
+            c = BRepClass3d_SolidClassifier(shape.native, p, 1e-7)
+            return c.State() == TopAbs_OUT
+        span = v1 - v0
+        # probe just past each end, near the wall: a chamfered tip still counts as a free end
+        step = min(0.05 * r, 0.25 * span)
+        open_low, open_high = outside(v0 - step), outside(v1 + step)
+        if not (open_low or open_high):
+            raise KernelError("That round face has no free end: an external thread starts at the end of a shaft.")
+        # inside? a hole wall faces in: refuse (Thread Hole is for holes)
+        probe = base.Translated(gp_Vec(d).Multiplied((v0 + v1) / 2))
+        if BRepClass3d_SolidClassifier(shape.native, probe, 1e-7).State() == TopAbs_OUT:
+            raise KernelError("That is a hole wall: use Thread Hole for internal threads.")
+        pieces = th.thread_groove(wall, pitch, depth if depth > 1e-9 else EXTERNAL_DEPTH * pitch, length, left,
+                                  open_low and not open_high or open_low, open_high, external=True,
+                                  from_high=open_high and not open_low)
+        before = self.signature(shape).volume
+        result = shape.native
+        for piece in pieces:
+            result = th.apply(result, piece, False)
+        out = Shape(result)
+        problems = self.check(out)
+        if problems:
+            raise KernelError("The threaded solid is not valid: " + "; ".join(problems[:3]))
+        removed = before - self.signature(out).volume
+        if not 0 < removed <= sum(abs(th._volume(p)) for p in pieces) + 1e-6:
+            raise KernelError("The thread did not cut the shaft as expected; check the pitch and length.")
         return out
 
     def _rules_for(self, topology, ids) -> dict:

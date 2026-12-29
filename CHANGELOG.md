@@ -7,6 +7,36 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
+## Unreleased
+
+### Added
+- Thread tables (core/threads.py): ISO metric coarse (M1.6 to M36) and fine
+  (M8x1 to M36x3), UNC (#2-56 to 1-8) and UNF (#2-64 to 1-12) with major
+  diameters, pitches and usual tap drills. Thread Hole takes every size.
+- External threads (Selection > External Thread on Shaft): a modeled thread
+  cut into a round shaft, pin or screw shank from its free end (a chamfered
+  tip still counts), for a set length or the whole shaft.
+- Screws, bolts and nuts from tables (Model > Screw / Bolt / Nut): socket
+  head (ISO 4762 / ASME B18.3), hex head (ISO 4017 / ASME B18.2.1), button
+  head (ISO 7380), flat countersunk head (ISO 10642 90° / ASME 82°) and hex
+  nuts (ISO 4032 / ASME B18.2.2) in metric and inch. Pick the type and thread
+  and type the length; the head, socket, tip chamfer and optionally a modeled
+  thread (ISO / inch thread length) are built as ordinary editable features
+  in one undoable step, named by callout ("M6x20"). The dialog shows the
+  table values used.
+- Inch sizes in the Hole tool (#4 to 3/4): ASME clearance holes (close,
+  normal, loose), tap drills, counterbores, 82° countersinks.
+- Insert Part (Model menu): put another ForgeCAD part into this one, moved
+  into place, and Boolean > Subtract with "Keep the tool bodies" cuts its
+  shape out and keeps it (a screw and its hole, a pin and its bore).
+- Tapered helix: Helical Sweep takes a taper angle for conical springs and
+  tapered thread forms.
+- Tested (real kernel): every fastener type in metric and inch, sizes and
+  bounding boxes; an M6x20 cap screw's volume; a modeled thread on an M5
+  screw and in an M8 nut; an M6 screw inserted into a plate and subtracted
+  with the screw kept (hole volume exact); a 1/4-20 clearance hole at
+  0.266 in; a conical spring's volume; the dialogs in the window.
+
 ## 0.11.0 - 2026-12-28
 
 Assembly workspace and motion, machining annotation, offset and auxiliary

@@ -63,6 +63,44 @@ def helix_wire(foot, direction, start, radius, pitch, turns, left=False):
     return BRepBuilderAPI_MakeWire(edge).Wire()
 
 
+def conical_helix_wire(foot, direction, start, radius, pitch, turns, taper_deg, left=False):
+    """A helix on a cone: the radius changes by pitch x tan(taper) per turn."""
+    from OCP.Geom import Geom_ConicalSurface
+    a = math.radians(taper_deg)
+    surface = Geom_ConicalSurface(gp_Ax3(foot, direction, gp_Dir(start)), a, radius)
+    rise = pitch / math.cos(a)                      # along the cone's slant per turn
+    line = Geom2d_Line(gp_Pnt2d(0, 0), gp_Dir2d(2 * math.pi * (-1 if left else 1), rise))
+    edge = BRepBuilderAPI_MakeEdge(line, surface, 0, turns * math.hypot(2 * math.pi, rise)).Edge()
+    BRepLib.BuildCurves3d_s(edge)
+    return BRepBuilderAPI_MakeWire(edge).Wire()
+
+
+def tapered_coil(face, axis: gp_Ax1, pitch: float, turns: float, taper_deg: float, left: bool = False) -> list:
+    """A conical coil in one piece (turns differ in size, so they cannot be copies)."""
+    _c, foot, direction, radial = frame(face, axis)
+    radius = radial.Magnitude()
+    if radius < 1e-6:
+        raise KernelError("The profile's middle lies on the axis; move the profile away from the axis.")
+    if _crosses_axis(face, foot, direction, radial):
+        raise KernelError("The profile crosses the axis; keep it on one side of the axis.")
+    end_radius = radius + pitch * turns * math.tan(math.radians(taper_deg))
+    if end_radius <= 0:
+        raise KernelError("The taper would shrink the coil through its axis before the last turn.")
+    spine = conical_helix_wire(foot, direction, radial, radius, pitch, turns, taper_deg, left)
+    shell = BRepOffsetAPI_MakePipeShell(spine)
+    shell.SetMode(direction)
+    shell.Add(TopoDS.Wire_s(TopExp_Explorer(face, TopAbs_WIRE).Current()))
+    try:
+        shell.Build()
+        if shell.IsDone():
+            shell.MakeSolid()
+    except Exception:
+        raise KernelError("The profile cannot be wound along that tapered helix.") from None
+    if not shell.IsDone() or shell.Shape().IsNull() or abs(_volume(shell.Shape())) < 1e-9:
+        raise KernelError("The profile cannot be wound along that tapered helix.")
+    return [shell.Shape()]
+
+
 def _crosses_axis(face, foot, direction, radial) -> bool:
     side = radial.Normalized()
     axis = gp_Vec(direction)
@@ -160,11 +198,15 @@ def pappus_volume(face, axis: gp_Ax1, turns: float) -> float:
     return props.Mass() * 2 * math.pi * radial.Magnitude() * turns
 
 
-def thread_groove(wall, pitch: float, depth: float, length: float, left: bool, open_low: bool, open_high: bool):
-    """The coil pieces that cut a thread into a round hole wall (Pliable's Thread hole)."""
+def thread_groove(wall, pitch: float, depth: float, length: float, left: bool, open_low: bool, open_high: bool,
+                  external: bool = False, from_high: bool = False):
+    """The coil pieces that cut a thread into a round hole wall (Pliable's Thread hole), or,
+    `external`, into the outside of a round shaft (wide at the crest, narrow at the root).
+    A `length` shorter than the wall is measured from the low end, or from the high end
+    with `from_high` (a screw's thread starts at its tip)."""
     surface = BRepAdaptor_Surface(wall)
     if surface.GetType() != GeomAbs_Cylinder:
-        raise KernelError("Pick the round wall of a hole.")
+        raise KernelError("Pick a whole round face (a hole wall or a shaft).")
     cylinder = surface.Cylinder()
     radius, axis = cylinder.Radius(), cylinder.Axis()
     u0, u1, v0, v1 = BRepTools.UVBounds_s(wall)
@@ -172,9 +214,14 @@ def thread_groove(wall, pitch: float, depth: float, length: float, left: bool, o
         raise KernelError("Pick the whole round wall of the hole (this face is only part of it).")
     room = (v1 - v0) if length <= 1e-9 else min(length, v1 - v0)
     if room < 1.5 * pitch:
-        raise KernelError("The hole wall is too short for even one turn of this pitch.")
-    start = (0.5 - (1 if open_low else 0)) * pitch
-    stop = room - 0.5 * pitch + (pitch if open_high and room >= v1 - v0 - 1e-9 else 0)
+        raise KernelError("The round face is too short for even one turn of this pitch.")
+    full = room >= v1 - v0 - 1e-9
+    if from_high and not full:                       # the thread runs from the high end down
+        start = (v1 - v0) - room + 0.5 * pitch
+        stop = (v1 - v0) - 0.5 * pitch + (pitch if open_high else 0)
+    else:
+        start = (0.5 - (1 if open_low else 0)) * pitch
+        stop = room - 0.5 * pitch + (pitch if open_high and full else 0)
     turns = (stop - start) / pitch
     direction = axis.Direction()
     across = direction.Crossed(gp_Dir(1, 0, 0)) if abs(direction.X()) < 0.9 else \
@@ -184,9 +231,15 @@ def thread_groove(wall, pitch: float, depth: float, length: float, left: bool, o
         return axis.Location().Translated(gp_Vec(direction).Multiplied(v0 + along)).Translated(
             gp_Vec(across).Multiplied(out))
     inside = 0.1 * depth
-    polygon = BRepBuilderAPI_MakePolygon(at(start - 0.375 * pitch, radius - inside),
-                                         at(start + 0.375 * pitch, radius - inside),
-                                         at(start + 0.0625 * pitch, radius + depth),
-                                         at(start - 0.0625 * pitch, radius + depth), True)
+    if external:                                     # from just outside the shaft in to the root
+        polygon = BRepBuilderAPI_MakePolygon(at(start - 0.4375 * pitch, radius + inside),
+                                             at(start + 0.4375 * pitch, radius + inside),
+                                             at(start + 0.125 * pitch, radius - depth),
+                                             at(start - 0.125 * pitch, radius - depth), True)
+    else:
+        polygon = BRepBuilderAPI_MakePolygon(at(start - 0.375 * pitch, radius - inside),
+                                             at(start + 0.375 * pitch, radius - inside),
+                                             at(start + 0.0625 * pitch, radius + depth),
+                                             at(start - 0.0625 * pitch, radius + depth), True)
     profile = BRepBuilderAPI_MakeFace(polygon.Wire()).Face()
     return coil(profile, gp_Ax1(axis.Location(), direction), pitch, turns, left)

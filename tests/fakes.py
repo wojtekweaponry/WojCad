@@ -192,7 +192,7 @@ class FakeKernel(GeometryKernel):
             rows.append({"label": "Mass", "value": shape.native["volume"] * density * 1e-6, "unit": "g"})
         return {"kind": "body", "title": "Body", "rows": rows}
 
-    def helical_sweep(self, plane, regions, axis_point, axis_dir, pitch, turns, left=False):
+    def helical_sweep(self, plane, regions, axis_point, axis_dir, pitch, turns, left=False, taper=0.0):
         """Stand-in: a box of the coil's volume (area x 2 pi x 10 x turns), 20 wide."""
         if not regions:
             raise KernelError("Nothing to sweep: the profile has no closed regions.")
@@ -410,6 +410,13 @@ class FakeKernel(GeometryKernel):
 
     def subshapes(self, shape, kind):
         return []
+
+    def thread_shaft(self, shape, face, pitch, depth=0.0, length=0.0, left=False):
+        if not pitch > 0:
+            raise KernelError("The thread pitch must be greater than zero.")
+        n = dict(shape.native)
+        n["faces"] = n.get("faces", 0) + 1
+        return Shape(n)
 
     def solids(self, shape):
         return [shape]

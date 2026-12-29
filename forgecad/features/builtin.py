@@ -541,12 +541,13 @@ class BooleanFeature(Feature):
         self.operation = "union"
         self.target = ""
         self.tools: list[str] = []
+        self.keep_tools = False         # subtract/intersect: the tool bodies stay as bodies too
 
     def dependencies(self) -> list[str]:
         return [self.target, *self.tools]
 
     def consumes(self) -> list[str]:
-        return [self.target, *self.tools]
+        return [self.target] if self.keep_tools else [self.target, *self.tools]
 
     def set_params(self, params: dict[str, Any]) -> None:
         merged = {**self.params_to_dict(), **params}
@@ -561,9 +562,11 @@ class BooleanFeature(Feature):
         if target in tools or len(set(tools)) != len(tools):
             raise FeatureError("Each body can be used only once in a Boolean.")
         self.operation, self.target, self.tools = operation, target, list(tools)
+        self.keep_tools = bool(merged.get("keep_tools", False))
 
     def params_to_dict(self) -> dict[str, Any]:
-        return {"operation": self.operation, "target": self.target, "tools": list(self.tools)}
+        return {"operation": self.operation, "target": self.target, "tools": list(self.tools),
+                "keep_tools": self.keep_tools}
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         bodies = [ctx.feature(i) for i in (self.target, *self.tools)]
@@ -1241,11 +1244,17 @@ class MergeFacesFeature(Feature):
         return shape
 
 
-THREAD_SIZES = (("custom", "Custom pitch"), ("M3", "M3 x 0.5"), ("M4", "M4 x 0.7"), ("M5", "M5 x 0.8"),
-                ("M6", "M6 x 1"), ("M8", "M8 x 1.25"), ("M10", "M10 x 1.5"), ("M12", "M12 x 1.75"),
-                ("M14", "M14 x 2"), ("M16", "M16 x 2"), ("M20", "M20 x 2.5"))
-COARSE_PITCH = {"M3": 0.5, "M4": 0.7, "M5": 0.8, "M6": 1.0, "M8": 1.25, "M10": 1.5, "M12": 1.75, "M14": 2.0,
-                "M16": 2.0, "M20": 2.5}
+def _thread_sizes():
+    from forgecad.core.threads import THREADS
+    out = [("custom", "Custom pitch")]
+    for name, t in THREADS.items():
+        out.append((name, f"{t['callout']}  ({t['pitch']:.4g} mm pitch)" if t["series"].startswith("metric")
+                    else f"{t['callout']}  ({t['tpi']} TPI)"))
+    return tuple(out)
+
+
+THREAD_SIZES = _thread_sizes()       # ISO metric coarse and fine, UNC, UNF (core/threads.py)
+COARSE_PITCH = {n: t["pitch"] for n, t in __import__("forgecad.core.threads", fromlist=["THREADS"]).THREADS.items()}
 
 
 @register_feature
@@ -1261,6 +1270,7 @@ class HelicalSweepFeature(Feature):
         super().__init__(feature_id, name)
         self.sketch_id, self.axis = "", "Y"
         self.pitch, self.turns, self.left = 5.0, 3.0, False
+        self.taper = 0.0
         self.operation, self.target = "new", ""
 
     def dependencies(self) -> list[str]:
@@ -1272,6 +1282,7 @@ class HelicalSweepFeature(Feature):
     def param_specs(self) -> list[ParamSpec]:
         return [ParamSpec("pitch", "Pitch (mm per turn)", "length", 1e-3),
                 ParamSpec("turns", "Turns", "length", 1e-3, 500.0),
+                ParamSpec("taper", "Taper (degrees, + grows along the axis)", "angle", -60.0, 60.0),
                 ParamSpec("left", "Left-handed", "bool")]
 
     def set_params(self, params: dict[str, Any]) -> None:
@@ -1287,10 +1298,13 @@ class HelicalSweepFeature(Feature):
         operation, target = _check_operation(merged)
         self.sketch_id, self.axis, self.pitch, self.turns = sketch_id, axis, pitch, turns
         self.left, self.operation, self.target = require_bool(merged, "left"), operation, target
+        self.taper = require_number({"taper": 0.0, **merged}, "taper")
+        if not -60.0 <= self.taper <= 60.0:
+            raise FeatureError("The taper is an angle between -60 and 60 degrees.")
 
     def params_to_dict(self) -> dict[str, Any]:
         return {"sketch": self.sketch_id, "axis": self.axis, "pitch": self.pitch, "turns": self.turns,
-                "left": self.left, "operation": self.operation, "target": self.target}
+                "left": self.left, "operation": self.operation, "target": self.target, "taper": self.taper}
 
     def compute(self, ctx: ComputeContext) -> Shape | None:
         source = _sketch_source(ctx, self.sketch_id, "swept")
@@ -1308,14 +1322,15 @@ class HelicalSweepFeature(Feature):
         p3 = tuple(o[i] + point[0] * x[i] + point[1] * y[i] for i in range(3))
         d3 = tuple(direction[0] * x[i] + direction[1] * y[i] for i in range(3))
         regions = [r for r in extract_regions(sk)]
-        tool = ctx.kernel.helical_sweep(plane, regions, p3, d3, self.pitch, self.turns, self.left)
+        tool = ctx.kernel.helical_sweep(plane, regions, p3, d3, self.pitch, self.turns, self.left, self.taper)
         return _apply_operation(ctx, self, tool)
 
 
 @register_feature
 class ThreadHoleFeature(Feature):
     """Direct edit: a modeled thread (helical groove) cut into the bore of an existing round
-    hole, found from any of its faces; standard metric coarse sizes or a custom pitch."""
+    hole, found from any of its faces; ISO metric coarse or fine, UNC or UNF sizes, or a
+    custom pitch."""
 
     type_name = "thread_hole"
     display_type = "Thread"
@@ -1362,6 +1377,27 @@ class ThreadHoleFeature(Feature):
         pitch = COARSE_PITCH.get(self.size, self.pitch)
         return ctx.kernel.thread_hole(_body(ctx, self.target).result, self.face, pitch, self.depth, self.length,
                                       self.left)
+
+
+@register_feature
+class ThreadShaftFeature(ThreadHoleFeature):
+    """Direct edit: a modeled external thread cut into a round shaft (boss, pin, screw
+    shank) from its free end; same sizes as Thread hole."""
+
+    type_name = "thread_shaft"
+    display_type = "External thread"
+
+    def param_specs(self) -> list[ParamSpec]:
+        specs = super().param_specs()
+        return [s if s.name != "depth" and s.name != "length" else
+                ParamSpec(s.name, {"depth": "Thread depth (mm, 0 = ISO)",
+                                   "length": "Thread length from the end (mm, 0 = whole shaft)"}[s.name], "length", 0.0)
+                for s in specs]
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        pitch = COARSE_PITCH.get(self.size, self.pitch)
+        return ctx.kernel.thread_shaft(_body(ctx, self.target).result, self.face, pitch, self.depth, self.length,
+                                       self.left)
 
 
 @register_feature
