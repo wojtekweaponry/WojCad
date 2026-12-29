@@ -121,6 +121,15 @@ command lists. Both use `Session.execute_dict`, so scripted and AI edits get
 the same validation, logging and undo as the GUI. The `forgecad.ai` package
 can be deleted without affecting anything else.
 
+The Claude assistant (`ai/assistant.py`, `ai/client.py`, `ui/claude_panel.py`)
+gives Claude three tools: describe the document, run one command, undo its
+last command. Claude sees the command catalogue in its instructions and never
+touches geometry; every change it asks for runs through `Session.execute_dict`
+on the main thread (the network call runs in a QThread), so it is validated,
+recorded in the tree and undoable. The client uses the standard library only
+(no SDK dependency); the API key lives in `claude.json` in the user data folder
+(mode 600) or `ANTHROPIC_API_KEY`. Tests replace the client with a script.
+
 ## Adding a feature type
 
 1. Subclass `Feature` in `features/`, set `type_name`, implement

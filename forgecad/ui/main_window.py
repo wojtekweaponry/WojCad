@@ -3,6 +3,7 @@
 """Main window. A thin client of Session: every edit goes through a command."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 from typing import Callable
@@ -50,7 +51,7 @@ _EXPORT_EXT = {"step": ".step", "iges": ".igs", "stl": ".stl", "3mf": ".3mf", "3
 
 class MainWindow(QMainWindow):
     def __init__(self, kernel: GeometryKernel, use_3d_viewport: bool = True, recovery_store=None,
-                 autosave_seconds: int = 60, shortcuts_path: str | None = None):
+                 autosave_seconds: int = 60, shortcuts_path: str | None = None, claude_settings: str | None = None):
         super().__init__()
         self.kernel = kernel
         self.recovery_store = recovery_store
@@ -142,6 +143,13 @@ class MainWindow(QMainWindow):
         self.assembly_panel.visibilityChanged.connect(self._asm_visibility)
         self.assembly_panel.actionRequested.connect(self._asm_panel_action)
         self._return_to_assembly = ""
+        from forgecad.ui.claude_panel import ClaudePanel
+        self._claude_settings = claude_settings
+        self.claude = ClaudePanel(lambda: self.session, self._selection_text, claude_settings)
+        self._claude_dock = self._dock("Claude", self.claude, Qt.DockWidgetArea.RightDockWidgetArea)
+        from forgecad.ai import settings as ai_settings
+        if not ai_settings.load(claude_settings).get("enabled", True):
+            self._claude_dock.hide()
         messages_dock = self._dock("Messages", self.messages, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.resizeDocks([model_dock], [290], Qt.Orientation.Horizontal)
         self.resizeDocks([messages_dock], [90], Qt.Orientation.Vertical)
@@ -550,7 +558,13 @@ class MainWindow(QMainWindow):
             view_menu.addAction(toggle)
 
         tools_menu = mb.addMenu("&Tools")
+        self.act_claude = self._claude_dock.toggleViewAction()
+        self.act_claude.setText("&Claude Assistant")
+        self.act_claude.setShortcut(QKeySequence("Ctrl+Shift+Space"))
+        self.act_claude_settings = a("Claude &Settings (API key, model)...", self.claude_settings)
         self.act_shortcuts = a("&Keyboard Shortcuts...", self.edit_shortcuts, "Ctrl+Alt+K")
+        tools_menu.addActions([self.act_claude, self.act_claude_settings])
+        tools_menu.addSeparator()
         tools_menu.addAction(self.act_shortcuts)
 
         help_menu = mb.addMenu("&Help")
@@ -861,6 +875,35 @@ class MainWindow(QMainWindow):
         vb.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both, self.act_measure,
                        self.act_clear_sel])
 
+    # ---- Claude ---------------------------------------------------------------------------
+    def _selection_text(self) -> str:
+        """What the user has picked, for Claude: body ids and face/edge rules."""
+        parts = []
+        for fid, sub in getattr(self, "_picked", []):
+            try:
+                kind, rule = self.kernel.selector_for(sub)
+            except ForgeCadError:
+                continue
+            body = self.session.document.find(fid)
+            parts.append(f"{kind} on body {fid} ({body.name if body else '?'}): {json.dumps(rule)}")
+        return "; ".join(parts)
+
+    def claude_settings(self) -> None:
+        from forgecad.ai import settings as ai_settings
+        from forgecad.ui.claude_panel import ClaudeSettingsDialog
+        dlg = ClaudeSettingsDialog(ai_settings.load(self._claude_settings), self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dlg.values()
+        try:
+            ai_settings.save(values, self._claude_settings)
+        except OSError as exc:
+            self._say(f"Could not save the Claude settings: {exc}")
+            return
+        self._claude_dock.setVisible(values["enabled"])
+        self._say("Claude settings saved." + ("" if values["api_key"] or values.get("key_from_env")
+                                              else " Add an API key to use the assistant."))
+
     # ---- keyboard shortcuts ---------------------------------------------------------------
     def _setup_shortcuts(self, path: str | None) -> None:
         from forgecad.ui.shortcuts import ShortcutError, ShortcutManager
@@ -968,6 +1011,8 @@ class MainWindow(QMainWindow):
 
     def _set_session(self, session: Session) -> None:
         self._assembly = None            # an assembly view is replaced by whatever opens next
+        if hasattr(self, "claude"):
+            self.claude.session_changed()
         if hasattr(self, "_assembly_dock"):
             self._assembly_dock.hide()
         if self._slot is not None:

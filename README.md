@@ -81,6 +81,18 @@ python -m forgecad                 # start with an empty document
 python -m forgecad part.fcad       # open a document
 ```
 
+### The Claude assistant (optional)
+
+Tools > Claude Settings: paste an Anthropic API key (make one at
+console.anthropic.com; requests are billed to that account, a few cents each)
+and choose a model. Then type in the Claude panel (Tools > Claude Assistant,
+Ctrl+Shift+Space): "make the holes 8 mm", "a 60 x 40 x 6 bracket with two M5
+holes 40 mm apart". Claude makes ordinary features in the tree that you edit,
+undo or delete yourself; Undo Claude's Changes takes back a whole request.
+Pick a face first to say "this face". Your request and a description of the
+open part (features, sizes, parameters) are sent to Anthropic; files are not.
+Untick "Show the Claude panel" in its settings to hide it.
+
 ## Verifying
 
 ```bash
@@ -136,6 +148,10 @@ python -m forgecad                         # 3. the application itself
      0.5 mm steps (Shift: 0.01 mm); release and the plate is that much thicker.
      Drag the orange arrow (the face slides), a ring (the face tilts). Orbiting
      still works when you drag off the handle.
+   - With an API key set: in the Claude panel ask for "a 50 x 30 x 8 mm block
+     with a 10 mm hole through the middle". Expect a sketch, an extrude and a
+     hole in the tree; change the hole size yourself; Undo Claude's Changes
+     removes what Claude added.
    - **Tools > Keyboard Shortcuts**: find Fill Pattern, click the keys box,
      press Ctrl+Shift+F, Set. Close, press Ctrl+Shift+F: the Fill Pattern
      dialog opens. Restart ForgeCAD: the key still works.

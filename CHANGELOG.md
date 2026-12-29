@@ -10,6 +10,21 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Claude, built in (Tools > Claude Assistant, Ctrl+Shift+Space; Tools >
+  Claude Settings for your API key and model): ask for an edit ("make the
+  holes 8 mm") or a simple part ("a 60 x 40 x 6 bracket with two M5 holes")
+  and Claude does it with ForgeCAD's own commands, reading each result and
+  fixing failures. What it makes is ordinary features in the tree, undoable
+  one by one or all at once (Undo Claude's Changes). The picked faces are
+  passed along, so "this face" works. Models: Sonnet 5.6 (default), Opus 5.6,
+  Haiku 5.5, Fable 5.2, or a typed model name. No new dependency (standard
+  library HTTP); the key is stored readable by you only, or taken from
+  ANTHROPIC_API_KEY. Tested: a scripted Claude builds a 60 x 40 x 6 plate on
+  the real kernel, edits it, undoes it; refusals and failures go back to
+  Claude; the panel in the window; the request format and error messages
+  against a local stand-in server.
+  Not yet run against the real API (this build machine has no internet
+  access to it): check by hand (README, Verifying).
 - Keyboard shortcuts you set (Tools > Keyboard Shortcuts, Ctrl+Alt+K): every
   menu command (215 of them, ribbon buttons included, since they are the
   same commands) in a searchable list with its keys. Pick one, press the keys,
