@@ -104,7 +104,9 @@ cylinder, midway, three points) that sketches and cuts follow; kept
 relationships between faces (keep coplanar, coaxial, offset) stored in the
 tree and re-applied on every recompute.
 Mesh imports (STL) get holes, counterbores, countersinks, bosses and rounds
-rebuilt as real geometry; spheres and tori are next there.
+rebuilt as real geometry, as are domes, spherical pockets, ball-nosed holes
+and ring grooves; rounds along circular edges are next there (one revolved
+profile for a boss or hole with its rounds).
 
 ## M6 - Interchange and production use
 - STEP with names, colours and units through XDE (AP242) (M)
@@ -160,7 +162,7 @@ Status after 0.11.0:
 - Interchange: export sets (several formats at once, verified, backed up);
   spline-only IGES/STEP rebuilt as true geometry on import; STEP parts
   imported as separate named, coloured bodies. Next: the remaining spline
-  faces (blends, some hole walls) and tori/spheres in STL.
+  faces (blends, some hole walls) and rounds on circular edges in STL.
 - CAM: kerf compensation (0.7.0), sheet-metal flat patterns (0.6.0), 3-axis
   raster finishing (0.7.0). Next: roughing (step-downs / waterline), rest
   machining, router mode with tool-radius offset for 2D profiles.

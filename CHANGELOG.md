@@ -10,6 +10,23 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- STL import (and Model > Rebuild Holes and Rounds from Mesh): spheres and
+  rings are rebuilt as true geometry. A dome or spherical pocket (part of a
+  sphere ending on one flat circle), a whole ball, a hole drilled with a
+  ball-nosed cutter (cylinder and half sphere, rebuilt as one) and a ring
+  groove or bead (a torus all the way round its axis) lose their facets for
+  one true face each. Fits are tight (0.001 mm at the default tolerance), so
+  a small piece of some other smooth surface is not taken for a sphere.
+  Recognised but left as facets, and named in the import report: a round
+  along the circular edge of a boss or hole, together with that boss or hole
+  (OCCT cannot put the true cylinder in beside the faceted round, nor the
+  reverse; before this change such a boss or hole was passed over silently).
+  Mesh analysis also no longer scans every bend for every facet, which took
+  most of its time on fine meshes.
+  Tested (real kernel): a dome, a spherical pocket, a ball-nosed hole and a
+  ring groove from coarse STL come back with the face count and the volume of
+  the CAD original (to 0.0001 mm³); a boss with a rounded top edge is left
+  untouched and reported. Whole balls and ring beads are written, not tested.
 - Assemblies: couplings between mates (Assembly > Couple Two Mates; Assembly
   tab > Motion). A gear pair ties one angle to another by tooth counts
   (20:40; add + when both turn the same way) or a ratio; a rack and pinion or

@@ -32,6 +32,12 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
 - Assembly couplings (`Assembly.couple` / `apply_couplings`, `couplings` in the .fcasm:
   gear, rack, screw, cam) and the signed `turn` mate (`face_b2` is the axis on b).
 
+- STL spheres and rings (`occt_meshfeat.py`: `_curved`, `_fit_sphere`, `_fit_torus`, `_via_shell`,
+  ball-nosed holes as `Stack` with `nose`). Rounds on circular edges of bosses/holes are found
+  but `blocked` (left as facets, reported): exact booleans against facets are degenerate and
+  the shell method gave invalid solids for tori. The way forward is one revolved profile
+  (cylinder + arcs) per boss/hole, cut or fused through the oversize route.
+
 ## Waiting on the user (do not guess)
 
 - Hand checks on a real screen: 3D viewport, picking, drag handles, drawing-editor clicks,
@@ -40,9 +46,8 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
 
 ## Next, in order
 
-1. STL import: rebuild spheres and tori as true geometry.
-2. Roughing: ramped / helical entry instead of straight plunges; rest machining.
-3. Keep ROADMAP.md (and the project copy) in step with the above.
+1. Roughing: ramped / helical entry instead of straight plunges; rest machining.
+2. Keep ROADMAP.md (and the project copy) in step with the above.
 
 ## Rules and gotchas learned
 

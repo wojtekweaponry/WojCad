@@ -23,7 +23,23 @@ A hole, boss or fillet arrives as a strip of narrow flat facets. Here:
    faceting error); otherwise that group is left as facets and reported.
 
 The whole analysis runs again after every rebuild (face identities change), at
-most `max_features` times. Cones, spheres and tori are not recognised yet.
+most `max_features` times.
+
+Doubly curved patches (fans of triangles that fit no cylinder or cone) are fitted
+as a sphere or a torus:
+   - part of a sphere ending on one flat circle (a dome, a ball-nosed pocket or
+     hole bottom), or a whole ball: the facets are removed and the true spherical
+     segment is fused or cut;
+   - a torus all the way round its axis (the round or fillet along a circular
+     edge, a ring groove): the facets are removed, which leaves the sharp circular
+     edge, and that edge is filleted with the fitted radius; where that cannot be
+     done, the sliver between facets and true surface is fused or cut directly.
+A hole ending in a half sphere (drilled with a ball-nosed cutter) is rebuilt as one.
+Left as facets, and reported: a round along the circular edge of a boss or hole whose
+side is itself still facets (the true cylinder cannot be put in beside the faceted
+round, nor the round beside the faceted cylinder; both are named in the report).
+Not recognised: spheres cut off by anything but one flat circle, tori that go only
+part of the way round, and free-form surfaces.
 """
 from __future__ import annotations
 
@@ -76,10 +92,26 @@ class Group:
     caps: list = field(default_factory=list)
     area: float = 0.0
     kind: str = "cylinder"        # or "cone": centre is the apex, radius r0 at t0 and r1 at t1
-    r0: float = 0.0
-    r1: float = 0.0
+    r0: float = 0.0               # "sphere": centre, radius; axis points to the pole of the cap and t0 is
+    r1: float = 0.0               #   the height of its flat edge above the centre (full: a whole ball)
+    #                               "torus": centre on the axis, radius of the tube, r0 the ring radius;
+    #                               t0, t1 the angles round the tube that the facets cover (full: all)
+    closed_at: list = field(default_factory=list)   # a hole's ends (along its axis) that a sphere closes
+    nose: object = None           # that sphere (a ball-nosed hole is rebuilt as one)
+    part_of_hole: bool = False    # a sphere that is some hole's nose
+    blocked: bool = False         # a cylinder running into a ring round: recognised, left as facets
 
     def describe(self) -> str:
+        if self.kind == "sphere":
+            if self.full:
+                return f"{'spherical hollow' if self.hollow else 'ball'} R{self.radius:.4g}"
+            return f"{'spherical pocket' if self.hollow else 'dome'} R{self.radius:.4g}"
+        if self.kind == "torus":
+            if self.full:
+                return f"{'ring hollow' if self.hollow else 'ring'} R{self.radius:.4g} on Ø{2 * self.r0:.4g}"
+            if self.t1 - self.t0 > math.radians(135):
+                return f"{'ring groove' if self.hollow else 'ring bead'} R{self.radius:.4g} on Ø{2 * self.r0:.4g}"
+            return f"{'inside round' if self.hollow else 'round'} R{self.radius:.4g} on a Ø{2 * self.r0:.4g} ring"
         if self.kind == "cone":
             angle = 2 * math.degrees(math.atan2(abs(self.r1 - self.r0), self.t1 - self.t0))
             what = "countersink" if self.hollow else "cone"
@@ -177,6 +209,7 @@ def find_groups(shape, tol: float = 0.01) -> list[Group]:
         return i
 
     bends: dict[tuple, np.ndarray] = {}
+    soft: list[tuple] = []                           # every gentle edge, the nearly flat ones too
     for e in range(1, edge_faces.Extent() + 1):
         owners = edge_faces.FindFromIndex(e)
         if owners.Size() != 2:
@@ -187,40 +220,496 @@ def find_groups(shape, tol: float = 0.01) -> list[Group]:
             continue
         cos = float(np.clip(a.normal @ b.normal, -1.0, 1.0))
         angle = math.acos(cos)
-        if not 1e-4 < angle < MAX_BEND:
+        if angle >= MAX_BEND:
             continue
         curve = BRepAdaptor_Curve(TopoDS.Edge_s(edge_faces.FindKey(e)))
         if curve.GetType() != GeomAbs_Line:
+            continue
+        soft.append((a.index, b.index))
+        if angle <= 1e-4:
             continue
         d = curve.Line().Direction()
         bends[(a.index, b.index)] = np.array([d.X(), d.Y(), d.Z()])
         parent[root(a.index)] = root(b.index)
 
     members: dict[int, list[Facet]] = {}
+    bent = {i for k in bends for i in k}
     for f in facets:
-        if f is not None and any(f.index in k for k in bends):
+        if f is not None and f.index in bent:
             members.setdefault(root(f.index), []).append(f)
+    chain_bends: dict[int, dict] = {}
+    for k, d in bends.items():
+        chain_bends.setdefault(root(k[0]), {})[k] = d
     groups = []
-    for chain in members.values():
-        dirs = [d for k, d in bends.items() if k[0] in {f.index for f in chain}]
+    for top, chain in members.items():
+        dirs = list(chain_bends[top].values())
         axis = dirs[0]
         if any(abs(d @ axis) < PARALLEL for d in dirs):
             cone = _fit_cone(chain, tol)            # bends in different directions: a cone?
             if cone is not None:
                 cone.caps = _caps(shape, faces, facets, cone, edge_faces)
                 groups.append(cone)
+            else:                                   # cylinders mixed with spheres or tori
+                for group in _mixed(chain, chain_bends[top], tol):
+                    group.caps = _caps(shape, faces, facets, group, edge_faces)
+                    group.blocked = True            # unless a sphere turns out to close it (below)
+                    groups.append(group)
             continue
         a, u, v = _frame(axis)
         if any(abs(f.normal @ a) > 1e-6 for f in chain):
             continue
-        for part in _narrow_parts(chain, bends, u, v):
+        for part in _narrow_parts(chain, chain_bends[top], u, v):
             if len(part) < 2:
                 continue
             group = _fit(part, a, u, v, tol)
             if group is not None:
                 group.caps = _caps(shape, faces, facets, group, edge_faces)
                 groups.append(group)
+    return groups + _curved(facets, groups, soft, tol, faces, edge_faces)
+
+
+def _curved(facets, groups, soft, tol, faces, edge_faces) -> list[Group]:
+    """Spheres and tori among the triangles and small quads no cylinder or cone claimed
+    (flat faces beside a curved one have many corners and stay out)."""
+    claimed = {f.index for g in groups for f in g.facets}
+    small = {f.index: f for f in facets if f is not None and f.index not in claimed and len(f.points) <= 4}
+    axes = [g.axis for g in groups]
+    found = []
+    for patch in _components(small, soft):
+        if len(patch) < 12:
+            continue
+        typical = float(np.median([f.area for f in patch]))
+        patch = [f for f in patch if f.area <= 25.0 * typical]       # a flat face caught at the edge
+        group = _fit_sphere(patch, tol, faces, edge_faces) or _fit_torus(patch, tol, axes)
+        if group is not None:
+            found.append(group)
+    by_index = {f.index: f for f in facets if f is not None}
+    near: dict[int, set] = {}
+    for i, j in soft:
+        near.setdefault(i, set()).add(j)
+        near.setdefault(j, set()).add(i)
+
+    def refit(kind, patch):
+        return _fit_sphere(patch, tol, faces, edge_faces) if kind == "sphere" else _fit_torus(patch, tol, axes)
+    # a row of facets level with the axis comes in as one flat ring (or a flat polygon at a
+    # pole): it has many corners, all on the surface, and belongs to the patch
+    for n, g in enumerate(found):
+        ids = {f.index for f in g.facets}
+        beside = {j for i in ids for j in near.get(i, ()) if j not in ids and j not in claimed}
+        extra = [by_index[j] for j in beside if len(by_index[j].points) > 4
+                 and _on_surface(g, by_index[j], 3.0 * g.deviation + _curved_limit(tol, 1.0))]
+        if extra:
+            wider = refit(g.kind, g.facets + extra)
+            if wider is not None:
+                found[n] = wider
+    # one surface may come in several patches: put them together when the whole still fits
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(found)):
+            for j in range(i + 1, len(found)):
+                g, h = found[i], found[j]
+                if (g.kind == h.kind and abs(g.radius - h.radius) < 1e-3 and abs(g.r0 - h.r0) < 1e-3
+                        and np.linalg.norm(g.centre - h.centre) < 1e-3):
+                    both = refit(g.kind, list({f.index: f for f in g.facets + h.facets}.values()))
+                    if both is not None:
+                        found[i] = both
+                        del found[j]
+                        merged = True
+                        break
+            if merged:
+                break
+    # a ball-nosed hole: the cylinder ends on the sphere, not in the open
+    for ball in found:
+        if ball.kind != "sphere" or ball.full or not ball.hollow or abs(ball.t0) > 1e-3:
+            continue
+        for g in groups:
+            if g.kind == "cylinder" and g.full and g.hollow and abs(g.radius - ball.radius) < 1e-3:
+                a, p0, _p1, _r0, _r1 = _world_span(g)
+                off = ball.centre - p0
+                if abs(abs(a @ ball.axis) - 1) < 1e-6 and np.linalg.norm(off - (off @ a) * a) < 1e-3:
+                    g.closed_at.append(float(ball.centre @ a))
+                    g.nose, ball.part_of_hole, g.blocked = ball, True, False
+    return found
+
+
+def _surface_distance(group, points) -> np.ndarray:
+    w = np.atleast_2d(points) - group.centre
+    if group.kind == "sphere":
+        return np.abs(np.linalg.norm(w, axis=1) - group.radius)
+    t = w @ group.axis
+    rho = np.linalg.norm(w - np.outer(t, group.axis), axis=1)
+    return np.abs(np.hypot(rho - group.r0, t) - group.radius)
+
+
+def _inner_samples(facet) -> np.ndarray:
+    """Points inside a flat face away from its corners: its middle (one outline), or halfway
+    between each corner of one outline and the nearest corner of another (a ring)."""
+    from OCP.TopAbs import TopAbs_WIRE
+    from OCP.TopExp import TopExp_Explorer
+    wires = []
+    ex = TopExp_Explorer(facet.face, TopAbs_WIRE)
+    while ex.More():
+        verts = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(ex.Current(), TopAbs_VERTEX, verts)
+        pts = [BRep_Tool.Pnt_s(TopoDS.Vertex_s(verts.FindKey(j))) for j in range(1, verts.Extent() + 1)]
+        wires.append(np.array([(q.X(), q.Y(), q.Z()) for q in pts]))
+        ex.Next()
+    if len(wires) < 2:
+        return np.array([facet.centroid])
+    out = []
+    for k, wire in enumerate(wires):
+        others = np.concatenate([w for j, w in enumerate(wires) if j != k])
+        for q in wire:
+            out.append((q + others[np.argmin(np.linalg.norm(others - q, axis=1))]) / 2)
+    return np.array(out)
+
+
+def _on_surface(group, facet, sag: float) -> bool:
+    """A flat face that is one of the surface's facets: every corner on the surface and
+    its inside no further from it than the other facets' (a flat cut across is further)."""
+    if _surface_distance(group, facet.points).max() > 10 * group.residual + 1e-5:
+        return False
+    return bool(_surface_distance(group, _inner_samples(facet)).max() <= sag)
+
+
+def _components(items: dict, links) -> list[list]:
+    """Connected sets of `items` ({index: facet}) under the index pairs `links`."""
+    near: dict[int, set] = {i: set() for i in items}
+    for a, b in links:
+        if a in near and b in near:
+            near[a].add(b)
+            near[b].add(a)
+    out, seen = [], set()
+    for start in items:
+        if start in seen:
+            continue
+        todo, part = [start], []
+        seen.add(start)
+        while todo:
+            i = todo.pop()
+            part.append(items[i])
+            for j in near[i] - seen:
+                seen.add(j)
+                todo.append(j)
+        out.append(part)
+    return out
+
+
+def _mixed(chain, bends, tol) -> list[Group]:
+    """A chain whose bend lines run several ways (a cylinder running into a sphere or a
+    ring round): the cylinders in it, as strips joined by parallel bend lines."""
+    groups, claimed = [], set()
+    index = {f.index: f for f in chain}
+    mine = {k: d for k, d in bends.items() if k[0] in index and k[1] in index}
+    axes: list = []
+    for d in mine.values():
+        for entry in axes:
+            if abs(entry[0] @ d) >= PARALLEL:
+                entry[1] += 1
+                break
+        else:
+            axes.append([d, 1])
+    for axis, count in sorted(axes, key=lambda e: -e[1]):
+        if count < 2:
+            break
+        a, u, v = _frame(axis)
+        along = {k: d for k, d in mine.items() if abs(d @ a) >= PARALLEL}
+        strips = {i: f for i, f in index.items() if i not in claimed and abs(f.normal @ a) <= 1e-6
+                  and any(i in k for k in along)}
+        for run in _components(strips, along):
+            if len(run) < 2:
+                continue
+            for part in _narrow_parts(run, along, u, v):
+                group = _fit(part, a, u, v, tol) if len(part) >= 2 else None
+                if group is not None:
+                    groups.append(group)
+                    claimed.update(f.index for f in part)
     return groups
+
+
+def _rim_points(patch, faces, edge_faces):
+    """Vertices on the patch's outer edges (edges shared with a face outside the patch)."""
+    ids = {f.index for f in patch}
+    pts = []
+    for f in patch:
+        edges = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(f.face, TopAbs_EDGE, edges)
+        for j in range(1, edges.Extent() + 1):
+            owners = [faces.FindIndex(o) for o in _iterate(edge_faces.FindFromKey(edges.FindKey(j)))]
+            if any(o not in ids for o in owners):
+                curve = BRepAdaptor_Curve(TopoDS.Edge_s(edges.FindKey(j)))
+                for t in (curve.FirstParameter(), curve.LastParameter()):
+                    q = curve.Value(t)
+                    pts.append((q.X(), q.Y(), q.Z()))
+    return np.array(pts)
+
+
+def _curved_limit(tol: float, extent: float) -> float:
+    return 0.1 * tol + 1e-5 * extent
+
+
+def _snapped(value: float) -> float:
+    return _snap(float(value), 1e-4, 2e-5)
+
+
+def _fit_sphere(patch, tol, faces, edge_faces) -> Group | None:
+    pts = np.unique(np.concatenate([f.points for f in patch]), axis=0)
+    if len(pts) < 8:
+        return None
+    A = np.column_stack([2 * pts, np.ones(len(pts))])
+    sol, *_ = np.linalg.lstsq(A, (pts * pts).sum(axis=1), rcond=None)
+    centre = sol[:3]
+    r2 = sol[3] + centre @ centre
+    if not r2 > 0:
+        return None
+    centre = np.array([_snapped(c) for c in centre])
+    radius = _snapped(float(np.linalg.norm(pts - centre, axis=1).mean()))
+    residual = float(np.abs(np.linalg.norm(pts - centre, axis=1) - radius).max())
+    extent = float(np.ptp(pts, axis=0).max())
+    # tight: a small piece of any smooth surface is nearly a sphere, and vertices of a CAD
+    # mesh lie on the true surface to the file's precision
+    if residual > _curved_limit(tol, extent) or extent < 0.3 * radius:
+        return None
+    votes, deviation = 0, 0.0
+    for f in patch:
+        votes += 1 if f.normal @ (f.centroid - centre) < 0 else -1
+        deviation = max(deviation, abs(radius - abs(f.normal @ (f.points[0] - centre))))
+    rim = _rim_points(patch, faces, edge_faces)
+    area = float(sum(f.area for f in patch))
+    if len(rim) == 0:
+        return Group(list(patch), np.array([0.0, 0.0, 1.0]), centre, radius, residual, deviation + residual,
+                     votes > 0, True, -radius, radius, [], area, "sphere")
+    mid = rim.mean(axis=0)
+    _u, _s, vt = np.linalg.svd(rim - mid)
+    n = _snap_axis(vt[2] / np.linalg.norm(vt[2]))
+    if np.abs((rim - mid) @ n).max() > _curved_limit(tol, extent):
+        return None                                    # not cut off by one flat circle
+    inside = np.array([f.centroid for f in patch]) - mid
+    if (inside @ n).mean() < 0:
+        n = -n
+    if (inside @ n).min() < -_curved_limit(tol, extent):
+        return None                                    # facets on both sides of the edge's plane
+    height = _snapped(float((mid - centre) @ n))
+    if not -radius * 0.999 < height < radius * 0.999:
+        return None
+    return Group(list(patch), n, centre, radius, residual, deviation + residual, votes > 0, False,
+                 height, radius, [], area, "sphere")
+
+
+def _torus_residuals(params, pts):
+    """Distance of each point from the torus (centre, axis angles, ring radius, tube radius)."""
+    ox, oy, oz, th, ph, ring, tube = params
+    axis = np.array([math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th)])
+    w = pts - np.array([ox, oy, oz])
+    t = w @ axis
+    rho = np.linalg.norm(w - np.outer(t, axis), axis=1)
+    return np.hypot(rho - ring, t) - tube
+
+
+def _refine_torus(params, pts, steps: int = 40):
+    params = np.array(params, float)
+    for _ in range(steps):
+        r = _torus_residuals(params, pts)
+        J = np.empty((len(pts), 7))
+        for j in range(7):
+            h = 1e-7 * max(1.0, abs(params[j]))
+            q = params.copy()
+            q[j] += h
+            J[:, j] = (_torus_residuals(q, pts) - r) / h
+        step, *_ = np.linalg.lstsq(J, -r, rcond=None)
+        if not np.all(np.isfinite(step)):
+            break
+        params += step
+        if np.abs(step).max() < 1e-12:
+            break
+    return params, float(np.abs(_torus_residuals(params, pts)).max())
+
+
+def _fit_torus(patch, tol, more_axes=()) -> Group | None:
+    """A torus that goes all the way round its axis. The axis is tried along X, Y, Z, the
+    axes of cylinders found beside the patch and the direction the patch is thinnest in."""
+    pts = np.unique(np.concatenate([f.points for f in patch]), axis=0)
+    if len(pts) < 12:
+        return None
+    extent = float(np.ptp(pts, axis=0).max())
+    limit = _curved_limit(tol, extent)
+    _u, _s, vt = np.linalg.svd(pts - pts.mean(axis=0))
+    best = None
+    for cand in [np.eye(3)[0], np.eye(3)[1], np.eye(3)[2], *more_axes, vt[2]]:
+        a, u, v = _frame(np.asarray(cand, float))
+        xy = np.column_stack([pts @ u, pts @ v])
+        cx, cy, _r, _res = _fit_circle(xy)
+        rho, t = np.hypot(xy[:, 0] - cx, xy[:, 1] - cy), pts @ a
+        if float(np.ptp(rho)) < 1e-9 and float(np.ptp(t)) < 1e-9:
+            continue
+        ring, z0, tube, _res = _fit_circle(np.column_stack([rho, t]))
+        if not (math.isfinite(ring) and math.isfinite(tube) and tube > 0):
+            continue
+        origin = cx * u + cy * v + z0 * a
+        th, ph = math.acos(max(-1.0, min(1.0, a[2]))), math.atan2(a[1], a[0])
+        try:
+            params, residual = _refine_torus([*origin, th, ph, ring, tube], pts)
+        except np.linalg.LinAlgError:
+            continue
+        if np.all(np.isfinite(params)) and residual <= limit and (best is None or residual < best[1]):
+            best = (params, residual)
+            if residual < 1e-6:
+                break
+    if best is None:
+        return None
+    params, residual = best
+    a = _snap_axis(np.array([math.sin(params[3]) * math.cos(params[4]), math.sin(params[3]) * math.sin(params[4]),
+                             math.cos(params[3])]))
+    centre = np.array([_snapped(c) for c in params[:3]])
+    ring, tube = _snapped(abs(params[5])), _snapped(abs(params[6]))
+    if params[5] < 0 or not tube > 1e-6 or not ring > 1e-6:
+        return None
+    a, u, v = _frame(a)
+
+    def tube_frame(points):
+        w = points - centre
+        t = w @ a
+        return np.linalg.norm(w - np.outer(t, a), axis=1), t, w
+    rho, t, w = tube_frame(pts)
+    residual = float(np.abs(np.hypot(rho - ring, t) - tube).max())
+    if residual > limit:
+        return None
+    around = np.sort(np.arctan2(w @ v, w @ u))
+    if np.diff(np.concatenate([around, around[:1] + 2 * math.pi])).max() > math.radians(60):
+        return None                                    # only part of the way round the axis
+    phi = np.sort(np.arctan2(t, rho - ring))
+    gaps = np.diff(np.concatenate([phi, phi[:1] + 2 * math.pi]))
+    k = int(np.argmax(gaps))
+    full = bool(gaps[k] < math.radians(45))
+    phi0 = float(phi[(k + 1) % len(phi)])
+    sweep = 2 * math.pi - float(gaps[k])
+    votes, deviation = 0, 0.0
+    for f in patch:
+        inside = _inner_samples(f) if len(f.points) > 4 else np.vstack(
+            [f.centroid, (f.points + np.roll(f.points, 1, axis=0)) / 2])
+        fr, ft, _w = tube_frame(np.vstack([inside, f.points]))
+        deviation = max(deviation, float(np.abs(np.hypot(fr - ring, ft) - tube).max()))
+        if len(f.points) > 4:
+            continue                                   # a ring's middle is on the axis: no vote
+        radial = f.centroid - centre - ((f.centroid - centre) @ a) * a
+        radial = radial / max(np.linalg.norm(radial), 1e-12)
+        votes += 1 if f.normal @ (f.centroid - (centre + ring * radial)) < 0 else -1
+    if not full and ring + tube * min(math.cos(phi0), math.cos(phi0 + sweep), math.cos(phi0 + sweep / 2)) <= 1e-6:
+        return None                                    # the tube reaches the axis: not a plain ring
+    return Group(list(patch), a, centre, tube, residual, deviation + residual, votes > 0, full,
+                 phi0, phi0 + sweep, [], float(sum(f.area for f in patch)), "torus", ring)
+
+
+def _curved_tool(group, grow: float = 0.0):
+    """The true solid to fuse (or cut, when hollow) in place of a sphere's or torus's facets:
+    a spherical segment down to the flat edge, or the band of the tube the facets lie in
+    (from a little inside their chords out to the true surface), turned round the axis.
+    `grow` makes the surface's radius that much larger."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol, BRepPrimAPI_MakeSphere, BRepPrimAPI_MakeTorus
+    from OCP.GC import GC_MakeArcOfCircle
+    from OCP.gp import gp_Ax1
+    a, u, _v = _frame(group.axis)
+    c = group.centre
+    ax = gp_Ax2(gp_Pnt(*map(float, c)), gp_Dir(*map(float, a)))
+    if group.kind == "sphere":
+        radius = group.radius + grow
+        if group.full:
+            return BRepPrimAPI_MakeSphere(ax, radius).Shape()
+        return BRepPrimAPI_MakeSphere(ax, radius, math.asin(group.t0 / radius), math.pi / 2).Shape()
+    if group.full:
+        return BRepPrimAPI_MakeTorus(ax, group.r0, group.radius + grow).Shape()
+    outer = group.radius + grow
+    inner = max(group.radius - 3.0 * group.deviation - 0.05 * group.radius, 0.2 * group.radius)
+
+    def P(radius, phi):
+        q = c + (group.r0 + radius * math.cos(phi)) * u + radius * math.sin(phi) * a
+        return gp_Pnt(float(q[0]), float(q[1]), float(q[2]))
+    t0, t1 = group.t0, group.t1
+    tm = (t0 + t1) / 2
+    wire = BRepBuilderAPI_MakeWire()
+    wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(P(outer, t0), P(outer, tm), P(outer, t1)).Value()).Edge())
+    wire.Add(BRepBuilderAPI_MakeEdge(P(outer, t1), P(inner, t1)).Edge())
+    wire.Add(BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(P(inner, t1), P(inner, tm), P(inner, t0)).Value()).Edge())
+    wire.Add(BRepBuilderAPI_MakeEdge(P(inner, t0), P(outer, t0)).Edge())
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True).Face()
+    return BRepPrimAPI_MakeRevol(face, gp_Ax1(gp_Pnt(*map(float, c)), gp_Dir(*map(float, a))), 2 * math.pi).Shape()
+
+
+def _grown_tool(group, grow: float = 0.0):
+    if group.kind in ("sphere", "torus"):
+        return _curved_tool(group, grow)
+    if group.kind == "cylinder":
+        ax = gp_Ax2(gp_Pnt(*(group.centre + group.t0 * group.axis)), gp_Dir(*group.axis))
+        return BRepPrimAPI_MakeCylinder(ax, group.radius + grow, group.t1 - group.t0).Shape()
+    return None
+
+
+def _via_shell(shape, group):
+    """Facet edges lie exactly on the true surface, so fusing or cutting the exact tool
+    into them is degenerate. Instead: use a tool GROW oversize (clear of every facet),
+    then take back (or put back) the thin shell between the oversize and the true surface."""
+    big, exact = _grown_tool(group, GROW), _grown_tool(group)
+    if big is None or exact is None:
+        return None
+    shell = BRepAlgoAPI_Cut(big, exact)
+    rough = BRepAlgoAPI_Cut(shape, big) if group.hollow else BRepAlgoAPI_Fuse(shape, big)
+    if not shell.IsDone() or not rough.IsDone() or not BRepCheck_Analyzer(rough.Shape()).IsValid():
+        return None
+    op = BRepAlgoAPI_Fuse(rough.Shape(), shell.Shape()) if group.hollow else BRepAlgoAPI_Cut(rough.Shape(), shell.Shape())
+    return _unified(op.Shape()) if op.IsDone() else None
+
+
+def _ring_edge(shape, group):
+    """The sharp circular edge about the axis that a removed ring round leaves behind."""
+    from OCP.GeomAbs import GeomAbs_Circle
+    a = group.axis
+    edges = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, TopAbs_EDGE, edges)
+    best, best_d = None, None
+    for i in range(1, edges.Extent() + 1):
+        edge = TopoDS.Edge_s(edges.FindKey(i))
+        curve = BRepAdaptor_Curve(edge)
+        if curve.GetType() != GeomAbs_Circle:
+            continue
+        circle = curve.Circle()
+        d, o = circle.Axis().Direction(), circle.Location()
+        off = np.array([o.X(), o.Y(), o.Z()]) - group.centre
+        if abs(np.array([d.X(), d.Y(), d.Z()]) @ a) < PARALLEL or np.linalg.norm(off - (off @ a) * a) > 1e-4:
+            continue
+        away = math.hypot(circle.Radius() - group.r0, off @ a)     # from the tube's centre line
+        if not group.radius * 0.99 < away < group.radius * 3.0:
+            continue
+        mid = (group.t0 + group.t1) / 2                            # the corner lies out along the arc's middle
+        along = (circle.Radius() - group.r0) * math.cos(mid) + (off @ a) * math.sin(mid)
+        if along <= 0:
+            continue
+        if best is None or away < best_d:
+            best, best_d = edge, away
+    return best
+
+
+def _rebuild_curved(shape, group):
+    removed = _defeature(shape, [f.face for f in group.facets])
+    if removed is None or removed.IsNull() or not BRepCheck_Analyzer(removed).IsValid():
+        return None
+    if group.kind == "torus" and not group.full:
+        edge = _ring_edge(removed, group)
+        if edge is not None:
+            maker = BRepFilletAPI_MakeFillet(removed)
+            maker.Add(group.radius, edge)
+            maker.Build()
+            return _unified(maker.Shape()) if maker.IsDone() else None
+        # no sharp edge came back (a groove filled level): the whole tube, the rest of it
+        # lying in air (or in the solid); the volume check refuses it otherwise
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeTorus
+        tool = BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(*map(float, group.centre)), gp_Dir(*map(float, group.axis))),
+                                     group.r0, group.radius).Shape()
+    else:
+        tool = _curved_tool(group)
+    op = BRepAlgoAPI_Cut(removed, tool) if group.hollow else BRepAlgoAPI_Fuse(removed, tool)
+    return _unified(op.Shape()) if op.IsDone() else None
 
 
 def _fit_cone(chain, tol) -> Group | None:
@@ -469,7 +958,7 @@ def _world_span(g):
 
 def stacks(groups, tol=0.01) -> list[list]:
     """Full hollow groups on one axis that meet end to end, in order along the axis."""
-    hollow = [g for g in groups if g.full and g.hollow]
+    hollow = [g for g in groups if g.full and g.hollow and g.kind in ("cylinder", "cone") and not g.blocked]
     used, out = set(), []
     for g in hollow:
         if id(g) in used:
@@ -511,8 +1000,7 @@ def _cap_ends(members, a) -> set:
     prof = _profile(members, a)
     ends = set()
     for g in members:
-        for cap in g.caps:
-            s = cap.points[0] @ a
+        for s in [cap.points[0] @ a for cap in g.caps] + list(g.closed_at):
             if abs(s - prof[0][0]) < 1e-3:
                 ends.add("lo")
             if abs(s - prof[-1][0]) < 1e-3:
@@ -565,8 +1053,12 @@ class Stack:
     members: list
 
     @property
+    def noses(self):
+        return [g.nose for g in self.members if g.nose is not None]
+
+    @property
     def facets(self):
-        return [f for g in self.members for f in g.facets]
+        return [f for g in self.members + self.noses for f in g.facets]
 
     @property
     def caps(self):
@@ -574,11 +1066,11 @@ class Stack:
 
     @property
     def area(self):
-        return sum(g.area for g in self.members)
+        return sum(g.area for g in self.members + self.noses)
 
     @property
     def deviation(self):
-        return max(g.deviation for g in self.members)
+        return max(g.deviation for g in self.members + self.noses)
 
     def describe(self) -> str:
         return " + ".join(self.parts())
@@ -597,7 +1089,7 @@ class Stack:
                 continue
             run = g
             out.append(g.describe())
-        return out
+        return out + [f"ball nose R{n.radius:.4g}" for n in self.noses]
 
 
 GROW = 1e-3   # mm: the first cut is this much oversize, clear of the facet edges
@@ -607,6 +1099,8 @@ def _cut_stack(shape, stack):
     """Facet edges lie exactly on the true surface, so cutting the exact tool into
     them is degenerate. Instead: cut a tool GROW oversize (clean), remove the clean
     oversize faces (the hole fills in), and cut the exact tool."""
+    if stack.noses:
+        return _cut_nosed(shape, stack)
     for method in (_cut_via_oversize, _cut_via_defeature):
         try:
             result = method(shape, stack)
@@ -615,6 +1109,16 @@ def _cut_stack(shape, stack):
         if result is not None and BRepCheck_Analyzer(result).IsValid():
             return result
     return None
+
+
+def _cut_nosed(shape, stack):
+    """A ball-nosed hole: the sphere, then each part of the hole, each by an oversize cut
+    with its thin shell put back (nothing can be filled in first: the hole would run on)."""
+    for group in stack.noses + stack.members:
+        shape = _via_shell(shape, group)
+        if shape is None or shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
+            return None
+    return shape
 
 
 def _unified(shape):
@@ -800,8 +1304,12 @@ def recognise(shape, tol: float = 0.01, max_features: int = 200, time_limit: flo
             break
         found = find_groups(shape, tol)
         # holes (with their countersinks and counterbores) are cut as one revolved tool
-        work = [Stack(chain) for chain in stacks(found, tol)]
-        work += [g for g in found if not (g.full and g.hollow)]
+        # spheres first (a ball-nosed hole is then cut down to a true sphere), tori last (the
+        # round along a circular edge is filleted once the faces beside it are true)
+        work = [g for g in found if g.kind == "sphere" and not g.part_of_hole]
+        work += [Stack(chain) for chain in stacks(found, tol)]
+        work += [g for g in found if g.kind in ("cylinder", "cone") and (g.blocked or not (g.full and g.hollow))]
+        work += [g for g in found if g.kind == "torus"]
         work = [w for w in work if _key(w) not in tried]
         if not work:
             break
@@ -817,6 +1325,12 @@ def recognise(shape, tol: float = 0.01, max_features: int = 200, time_limit: flo
                 if len(item.members) == 1:          # a lone hole: the older routes as fallback
                     lone = item.members[0]
                     methods += (lambda sh, _st, g=lone: _rebuild(sh, g), lambda sh, _st, g=lone: _direct(sh, g))
+            elif item.blocked:
+                methods = ()                        # see _mixed: its neighbours cannot be rebuilt yet
+            elif item.kind == "sphere":
+                methods = (_rebuild_curved, _via_shell)
+            elif item.kind == "torus":
+                methods = (_rebuild_curved,)
             elif item.full:
                 methods = (_rebuild, _direct)
             else:
@@ -867,7 +1381,7 @@ def _acceptable(before, after, group, solids) -> bool:
         return False
     # the facets (and caps) become one face (plus a cap): anything else means the
     # neighbouring faces were reshaped, e.g. a countersink's cone pulled down
-    pieces = len(group.members) if isinstance(group, Stack) else 1
+    pieces = len(group.members) + len(group.noses) if isinstance(group, Stack) else 1
     if _count(after, TopAbs_FACE) > _count(before, TopAbs_FACE) - len(group.facets) + pieces + 1:
         return False
     # the volume between facets and true surface: area x deviation (plus a little for caps)

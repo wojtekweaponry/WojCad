@@ -1512,6 +1512,89 @@ def test_mesh_to_features_countersink_and_counterbore_on_occt(occt_kernel, tmp_p
         assert occt_kernel._volume(shape.native) == pytest.approx(occt_kernel._volume(part.native), abs=1e-4)
 
 
+def _curved_part(kind):
+    """A 40 x 30 x 10 plate with one doubly curved feature, built straight on OCCT."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import (BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere,
+                                 BRepPrimAPI_MakeTorus)
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def tidy(shape):
+        unify = ShapeUpgrade_UnifySameDomain(shape, True, True, True)
+        unify.Build()
+        return unify.Shape()
+    box = BRepPrimAPI_MakeBox(40.0, 30.0, 10.0).Shape()
+    up = gp_Dir(0, 0, 1)
+    if kind == "dome":                               # part of a ball standing 4 mm proud of the top
+        return tidy(BRepAlgoAPI_Fuse(box, BRepPrimAPI_MakeSphere(gp_Pnt(20, 15, 8), 6.0).Shape()).Shape())
+    if kind == "pocket":
+        return tidy(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeSphere(gp_Pnt(20, 15, 13), 6.0).Shape()).Shape())
+    if kind == "ball-nosed hole":
+        hole = BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20, 15, 5), up), 3.0, 10.0).Shape()).Shape()
+        return tidy(BRepAlgoAPI_Cut(hole, BRepPrimAPI_MakeSphere(gp_Pnt(20, 15, 5), 3.0).Shape()).Shape())
+    if kind == "groove":
+        return tidy(BRepAlgoAPI_Cut(box, BRepPrimAPI_MakeTorus(gp_Ax2(gp_Pnt(20, 15, 10), up), 8.0, 2.0).Shape()).Shape())
+    boss = tidy(BRepAlgoAPI_Fuse(box, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20, 15, 10), up), 8.0, 6.0).Shape()).Shape())
+    maker = BRepFilletAPI_MakeFillet(boss)           # a boss with its top edge rounded
+    ex = TopExp_Explorer(boss, TopAbs_EDGE)
+    while ex.More():
+        curve = BRepAdaptor_Curve(TopoDS.Edge_s(ex.Current()))
+        if curve.GetType() == GeomAbs_Circle and abs(curve.Circle().Location().Z() - 16.0) < 1e-6:
+            maker.Add(2.0, TopoDS.Edge_s(ex.Current()))
+            break
+        ex.Next()
+    maker.Build()
+    return maker.Shape()
+
+
+@pytest.mark.parametrize("kind, expect", [("dome", ["dome R6"]), ("pocket", ["spherical pocket R6"]),
+                                          ("ball-nosed hole", ["hole R3", "ball nose R3"]),
+                                          ("groove", ["ring groove R2 on Ø16"])])
+def test_mesh_to_features_spheres_and_rings_on_occt(occt_kernel, tmp_path, kind, expect):
+    from OCP.TopAbs import TopAbs_FACE
+    from forgecad.exchange.stl import export_stl
+    from forgecad.kernel.types import Shape
+    part = _curved_part(kind)
+    export_stl(occt_kernel, [Shape(part)], str(tmp_path / "c.stl"), "coarse")    # faceted on purpose
+    mesh = occt_kernel.import_stl(str(tmp_path / "c.stl"))
+    assert occt_kernel._count(mesh.native, TopAbs_FACE) > 100
+    assert abs(occt_kernel._volume(mesh.native) - occt_kernel._volume(part)) > 1.0      # the facets' error
+    shape, done, skipped = occt_kernel.mesh_to_features(mesh)
+    assert done == expect and skipped == []
+    assert occt_kernel._count(shape.native, TopAbs_FACE) == occt_kernel._count(part, TopAbs_FACE)
+    assert occt_kernel._volume(shape.native) == pytest.approx(occt_kernel._volume(part), abs=1e-4)
+
+
+def test_mesh_to_features_names_what_it_leaves_on_occt(occt_kernel, tmp_path):
+    """A round along a boss's top edge: neither it nor the boss can be rebuilt beside the
+    other's facets yet, so both stay as they came and the report says so."""
+    from OCP.TopAbs import TopAbs_FACE
+    from forgecad.commands.modeling import ImportFile
+    from forgecad.exchange.stl import export_stl
+    from forgecad.kernel.types import Shape
+    export_stl(occt_kernel, [Shape(_curved_part("rounded boss"))], str(tmp_path / "b.stl"), "coarse")
+    mesh = occt_kernel.import_stl(str(tmp_path / "b.stl"))
+    shape, done, skipped = occt_kernel.mesh_to_features(mesh)
+    assert done == [] and skipped == ["boss R8", "round R2 on a Ø12 ring"]
+    assert occt_kernel._count(shape.native, TopAbs_FACE) == occt_kernel._count(mesh.native, TopAbs_FACE)
+    assert occt_kernel._volume(shape.native) == pytest.approx(occt_kernel._volume(mesh.native), abs=1e-9)
+    # through File > Import the report tells both
+    export_stl(occt_kernel, [Shape(_curved_part("pocket"))], str(tmp_path / "p.stl"), "coarse")
+    t = Session(occt_kernel)
+    out = t.execute(ImportFile(str(tmp_path / "p.stl")))
+    assert "spherical pocket R6" in out["report"]
+    assert occt_kernel._count(t.document.find(out["feature_id"]).result.native, TopAbs_FACE) == 7
+    out = t.execute(ImportFile(str(tmp_path / "b.stl")))
+    assert "round R2 on a Ø12 ring" in out["report"]
+
+
 # --- driving dimensions ------------------------------------------------------------------------
 def _z(v):
     return {"select": "plane", "normal": "Z", "value": v}

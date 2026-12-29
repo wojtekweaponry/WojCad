@@ -241,8 +241,11 @@ Linux). This is the least-proven part of the release - see Known limitations.
   dimensions (face distance, hole / boss radius, angle). Not yet: a tangent
   live rule, several locked dimensions solved together, angle dimensions
   about slanted hinge lines.
-- STL holes, counterbores, countersinks, bosses and rounds are rebuilt as
-  true geometry; spheres and tori stay as facets.
+- STL facets are rebuilt as true geometry for holes, bosses, straight
+  rounds, countersinks, counterbores, domes, spherical pockets, ball-nosed
+  holes and ring grooves. A round along the
+  circular edge of a boss or hole stays as facets, with that boss or hole
+  (the report names them); so do tori that go part of the way round.
 - No installer yet: an unsigned Windows executable is blocked by Smart App
   Control, so setup stays the script in scripts/ until a signing
   certificate is chosen.
