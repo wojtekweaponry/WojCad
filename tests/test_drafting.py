@@ -169,7 +169,7 @@ def test_drawing_editor_in_the_window_on_occt(occt_kernel, tmp_path, monkeypatch
     canvas.set_tool("datum")
     canvas.click(*to_paper(v, INCH, 0.0))
     canvas.click(*to_paper(v, INCH, -8))
-    canvas.ask_fcf = lambda: {"symbol": "parallelism", "tolerance": ".002", "datums": ["A"], "leader": True}
+    canvas.ask_fcf = lambda current=None: {"symbol": "parallelism", "tolerance": ".002", "datums": ["A"], "leader": True}
     canvas.set_tool("fcf")
     canvas.click(*to_paper(v, 0.5 * INCH, H))
     canvas.click(*to_paper(v, 0.5 * INCH, H + 8))
@@ -192,6 +192,16 @@ def test_drawing_editor_in_the_window_on_occt(occt_kernel, tmp_path, monkeypatch
     canvas.drag(to_paper(v, 0.0, 0.0), (0.0, to_paper(v, 0.0, -20)[1]))
     assert win.draft.find(kinds["ordinate"]["id"])[1]["level"] == pytest.approx(to_paper(v, 0.0, -20)[1])
     canvas.grab()                                    # paints with every symbol on the sheet
+    # an offset section by clicks: corners, a double-click on the last, then where it goes
+    canvas.set_tool("offset_section")
+    for x, y in ((-0.2 * INCH, 0.1 * INCH), (INCH, 0.1 * INCH), (INCH, 0.3 * INCH)):
+        canvas.click(*to_paper(v, x, y))
+    last = to_paper(v, 2.2 * INCH, 0.3 * INCH)
+    canvas.click(*last)
+    canvas.click(*last, double=True)
+    canvas.click(*to_paper(v, INCH, -1.5 * INCH))
+    assert any(w.kind == "section" and w.ref.get("path") for w in canvas.sheet.views)
+    win.drawing_undo()
     # a hole callout with a thread, on the top view's sheet
     ed.show_sheet(1)
     top = canvas.sheet
