@@ -140,14 +140,21 @@ Status after 0.10.0:
 - Drawings: a drafting workspace (.fcdrw files) with all views at once,
   snapped dimensions, hole callouts read from the 3D part, notes, balloons,
   section and detail views, angle dimensions, parts lists for assemblies,
-  PDF and DXF. Next: ordinate dimensions, GD&T feature control frames and
-  datums, surface-finish symbols, offset and broken-out sections, auxiliary
-  views, a sheet template editor.
+  PDF and DXF. Since 0.10.0: ordinate dimensions, GD&T feature control frames,
+  datum symbols, surface-finish marks, centre lines, bolt circles named in
+  hole callouts. Next: offset and broken-out sections, auxiliary views, a
+  sheet template editor, editing a GD&T frame in place.
 - Assemblies: parts placed by mate, align, axial, insert, connect, parallel,
   angle, tangent, center, lock and ground; interference; STEP export;
-  drawings with parts lists. Next: an assembly tree with show/hide, opening
-  a part from the assembly to edit it, motion (gear, cam, path, limits),
-  exploded views.
+  drawings with parts lists. Since 0.10.0: an assembly panel with show/hide
+  and isolate, Edit Part / Back to Assembly, exploded views (auto and by
+  step, drawn exploded). Next: motion (gear, cam, path, limits), editing a
+  part in place without leaving the assembly, explode lines in drawings.
+- Modeling since 0.10.0: fill patterns (grid inside an outline, margin,
+  stagger), patterns cut from a body, editing patterns; hole patterns found
+  in any solid (bolt circles, rows, grids) and respaced as one; a drag handle
+  on picked faces (needs checking on a real screen). Next: drag handles for
+  fillets and holes, typing a value mid-drag.
 - Interchange: export sets (several formats at once, verified, backed up);
   spline-only IGES/STEP rebuilt as true geometry on import. Next: the
   remaining spline faces (blends, some hole walls) and tori/spheres in STL.
