@@ -10,6 +10,18 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Drag handle (Selection > Drag Handle on Picked Faces, H; Direct Edit tab):
+  arrows and rings on the picked flat face. The blue arrow along the normal
+  pushes/pulls, the orange and green arrows slide the face (stretch), the
+  purple rings tilt it about the face's own axes where those are model axes.
+  Drags snap to 0.5 mm / 5° (.025 in for inch parts), Shift for 0.01 mm /
+  0.5°; the live value shows in the status bar and release makes one
+  undoable command. Tested: the handle geometry, hits and drag maths; a drag
+  in the window on the still-picture viewport (top face pushed 5 mm, real
+  kernel); slide and tilt commands on the real kernel.
+  Written, not yet executed: drawing the handle and turning the mouse into a
+  ray in the interactive 3D viewport (`ui/viewport.py`): check by hand (see
+  README, Verifying).
 - Fill pattern (Features > Fill, Model menu): copies of a body on a grid
   (square or staggered, turned to any angle) wherever the whole copy plus a
   margin fits inside a closed sketch outline, the grid running through the

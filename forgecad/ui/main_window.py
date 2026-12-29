@@ -75,6 +75,10 @@ class MainWindow(QMainWindow):
             self.viewport = NullViewport("3D view is off: showing a still picture of the model.", kernel=kernel)
         self.viewport.initFailed.connect(self._on_viewport_failed)
         self.viewport.selectionChanged.connect(self._on_pick)
+        if hasattr(self.viewport, "handleDragged"):
+            self.viewport.handleDragging.connect(self._handle_dragging)
+            self.viewport.handleDragged.connect(self._handle_dragged)
+        self._handle_target = None
         self._picked: list = []
         self._related: tuple | None = None      # (body id, face rule, label) from Select Related Faces
         self.canvas = SketchCanvas()
@@ -304,6 +308,7 @@ class MainWindow(QMainWindow):
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
         self.act_sel_stretch = a("&Stretch Selected Faces...", self.stretch_selection, "Ctrl+T")
+        self.act_drag_handle = a("Drag &Handle on Picked Faces", self._update_handle, "H", True)
         self.act_sel_related = a("Select Re&lated Faces...", self.select_related, "Ctrl+L")
         self.act_sel_symmetric = a("S&ymmetric Push/Pull...", self.symmetric_pushpull_selection)
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
@@ -677,6 +682,7 @@ class MainWindow(QMainWindow):
         g.small(self.act_sel_upto, "Up to Face", "pushpull_upto")
         g.small(self.act_sel_symmetric, "Symmetric", "symmetric")
         g.small(self.act_sel_stretch, "Stretch", "stretch")
+        g.small(self.act_drag_handle, "Drag Handle", "move")
         g.small(self.act_sel_remove, "Remove Faces", "remove_faces")
         g = de.group("Live Rules")
         g.small(self.act_rule_coplanar, "Coplanar", "rule_coplanar")
@@ -1407,6 +1413,58 @@ class MainWindow(QMainWindow):
         self._picked = list(picked)
         self._related = None
         self._describe_pick()
+        self._update_handle()
+
+    # ---- drag handle -----------------------------------------------------------------------
+    def _update_handle(self) -> None:
+        """Show the drag handle on the first picked flat face while Drag Handle is on."""
+        from forgecad.ui.handle import DragHandle
+        self._handle_target = None
+        hide = getattr(self.viewport, "hide_handle", None)
+        if not self.act_drag_handle.isChecked() or not self._picked or hide is None:
+            if hide:
+                hide()
+            return
+        faces = [(fid, sub) for fid, sub in self._picked if self.kernel.selector_for(sub)[0] == "face"]
+        picked = self._picked_rules("face") if faces else None
+        if picked is None:
+            hide()
+            return
+        body_id, rule = picked
+        body = self.session.document.find(body_id)
+        first = self.kernel.selector_for(faces[0][1])[1]
+        try:
+            frame = self.kernel.face_frame(body.result, first)
+        except ForgeCadError:
+            self._say("The drag handle goes on a flat face: pick one.")
+            hide()
+            return
+        bb = self.kernel.signature(body.result).bbox
+        size = max(2.0, 0.3 * max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]))
+        self._handle_target = (body_id, rule, DragHandle(frame.origin, frame.normal, frame.x_dir, size))
+        self.viewport.show_handle(self._handle_target[2])
+        self._say("Drag an arrow to push/pull (blue) or slide (orange, green) the face, a ring to tilt it; "
+                  "Shift for fine steps.")
+
+    def _snapped(self, part: str, value: float, fine: bool) -> float:
+        from forgecad.ui.handle import DragHandle
+        return DragHandle.snap(part, value, fine, self.session.document.units == "inch")
+
+    def _handle_dragging(self, part: str, value: float, fine: bool) -> None:
+        from forgecad.ui.handle import DragHandle
+        self.statusBar().showMessage(DragHandle.describe(part, self._snapped(part, value, fine)))
+
+    def _handle_dragged(self, part: str, value: float, fine: bool) -> None:
+        if self._handle_target is None:
+            return
+        body_id, rule, handle = self._handle_target
+        value = self._snapped(part, value, fine)
+        if not value:
+            self._say("No change (drag further, or hold Shift for small steps).")
+            return
+        params = handle.command(part, value, body_id, rule)
+        self._say(handle.describe(part, value))
+        self._after_create(self._run(lambda: self.session.execute_dict(params)))
 
     def _picked_rules(self, want: str):
         """(body id, combined rule) for the picked faces or edges, or None with a message.

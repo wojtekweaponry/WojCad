@@ -35,6 +35,8 @@ class NullViewport(QLabel):
 
     initFailed = Signal(str)
     selectionChanged = Signal(list)   # [(feature_id, Shape)]
+    handleDragging = Signal(str, float, bool)    # part, raw value, fine (Shift held)
+    handleDragged = Signal(str, float, bool)
     VIEWS = {"iso": (45.0, 35.264), "front": (0.0, 0.0), "back": (180.0, 0.0), "right": (90.0, 0.0),
              "left": (-90.0, 0.0), "top": (0.0, 90.0), "bottom": (0.0, -90.0)}
 
@@ -46,6 +48,9 @@ class NullViewport(QLabel):
         self._document = None
         self._triangles = None          # (n, 3, 3) array, or None when not built yet
         self._view = "iso"
+        self._handle = None
+        self._handle_drag = None        # (part, start ray)
+        self._cam = None                # (right, up, towards, scale, cx, cy) of the last picture
 
     def show_document(self, document) -> None:
         self._document = document
@@ -59,6 +64,51 @@ class NullViewport(QLabel):
         if name in self.VIEWS:
             self._view = name
             self.update()
+
+    # ---- drag handle (the still picture is an orthographic view, so rays are exact) ----
+    def show_handle(self, handle) -> None:
+        self._handle = handle
+        self.update()
+
+    def hide_handle(self) -> None:
+        self._handle, self._handle_drag = None, None
+        self.update()
+
+    def ray_at(self, x: float, y: float):
+        """(origin, direction into the screen) in model mm under widget pixel (x, y)."""
+        if self._cam is None:
+            return None
+        right, up, towards, scale, cx, cy = self._cam
+        a = cx + (x - self.width() / 2) / scale
+        b = cy - (y - self.height() / 2) / scale
+        o = right * a + up * b + towards * 1e5
+        return tuple(float(c) for c in o), tuple(float(-c) for c in towards)
+
+    def mm_per_pixel(self) -> float:
+        return 1.0 / self._cam[3] if self._cam is not None else 1.0
+
+    def mousePressEvent(self, event) -> None:
+        if self._handle is None or event.button() != Qt.MouseButton.LeftButton:
+            return
+        ray = self.ray_at(event.position().x(), event.position().y())
+        part = self._handle.hit(ray, 6 * self.mm_per_pixel()) if ray else None
+        if part:
+            self._handle_drag = (part, ray)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._handle_drag is None:
+            return
+        part, start = self._handle_drag
+        value = self._handle.drag(part, start, self.ray_at(event.position().x(), event.position().y()))
+        self.handleDragging.emit(part, value, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._handle_drag is None:
+            return
+        part, start = self._handle_drag
+        self._handle_drag = None
+        value = self._handle.drag(part, start, self.ray_at(event.position().x(), event.position().y()))
+        self.handleDragged.emit(part, value, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
 
     def _mesh(self):
         import os
@@ -121,6 +171,7 @@ class NullViewport(QLabel):
         span = max(np.ptp(u), np.ptp(v), 1e-9)
         scale = 0.8 * min(self.width(), self.height()) / span
         cx, cy = (u.max() + u.min()) / 2, (v.max() + v.min()) / 2
+        self._cam = (right, up, towards, scale, cx, cy)
         sx = (self.width() / 2 + (u - cx) * scale).reshape(-1, 3)
         sy = (self.height() / 2 - (v - cy) * scale).reshape(-1, 3)
         d = depth.reshape(-1, 3).mean(axis=1)
@@ -141,6 +192,13 @@ class NullViewport(QLabel):
             p.setPen(QPen(c, 0.8))
             p.setBrush(c)
             p.drawPolygon(QPolygonF([QPointF(sx[i, k], sy[i, k]) for k in range(3)]))
+        if self._handle is not None:
+            colours = {"n": "#2e86de", "u": "#e67e22", "v": "#27ae60", "ru": "#8e44ad", "rv": "#8e44ad"}
+            for part, pts in self._handle.lines():
+                p.setPen(QPen(QColor(colours[part]), 2.5))
+                q = [QPointF(self.width() / 2 + (np.dot(pt, right) - cx) * scale,
+                             self.height() / 2 - (np.dot(pt, up) - cy) * scale) for pt in pts]
+                p.drawPolyline(QPolygonF(q))
         p.end()
 
     def set_orthographic(self, enabled: bool) -> None: ...
@@ -162,6 +220,8 @@ class OcctViewport(QWidget):
 
     initFailed = Signal(str)
     selectionChanged = Signal(list)   # [(feature_id, Shape)]
+    handleDragging = Signal(str, float, bool)    # part, raw value, fine (Shift held)
+    handleDragged = Signal(str, float, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -180,6 +240,9 @@ class OcctViewport(QWidget):
         self._orthographic = True
         self._grid = True
         self._drag_button = None
+        self._handle = None
+        self._handle_ais: list = []
+        self._handle_drag = None        # (part, start ray)
         self._last = (0, 0)
         self._press = (0, 0)
         self._owner: dict = {}            # presentation -> feature id
@@ -310,6 +373,9 @@ class OcctViewport(QWidget):
             self._view.FitAll(0.1, False)
             self._view.ZFitAll()
         self._had_content = has_content
+        self._handle_ais = []                     # RemoveAll took them away
+        if self._handle is not None:
+            self.show_handle(self._handle)
         self._view.Redraw()
 
     def _activate_modes(self, presentation) -> None:
@@ -429,6 +495,70 @@ class OcctViewport(QWidget):
         except Exception:  # the grid is cosmetic; never let it break the viewport
             log.exception("Could not change the viewport grid")
 
+    # --- drag handle (NOT YET CHECKED ON A REAL SCREEN) ---------------------
+    def show_handle(self, handle) -> None:
+        self.hide_handle()
+        self._handle = handle
+        if not self._ready:
+            return
+        try:
+            from OCP.AIS import AIS_Shape
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakePolygon
+            from OCP.gp import gp_Pnt
+            from OCP.Quantity import Quantity_Color, Quantity_TypeOfColor
+            colours = {"n": (0.18, 0.53, 0.87), "u": (0.90, 0.49, 0.13), "v": (0.15, 0.68, 0.38),
+                       "ru": (0.56, 0.27, 0.68), "rv": (0.56, 0.27, 0.68)}
+            for part, pts in handle.lines():
+                if len(pts) == 2:
+                    shape = BRepBuilderAPI_MakeEdge(gp_Pnt(*pts[0]), gp_Pnt(*pts[1])).Edge()
+                else:
+                    poly = BRepBuilderAPI_MakePolygon()
+                    for q in pts:
+                        poly.Add(gp_Pnt(*q))
+                    shape = poly.Wire()
+                ais = AIS_Shape(shape)
+                ais.SetColor(Quantity_Color(*colours[part], Quantity_TypeOfColor.Quantity_TOC_RGB))
+                ais.SetWidth(3.0)
+                self._context.Display(ais, False)
+                self._context.Deactivate(ais)            # drawn only; hits come from DragHandle.hit
+                self._handle_ais.append(ais)
+            self._view.Redraw()
+        except Exception:
+            log.exception("Could not draw the drag handle")
+
+    def hide_handle(self) -> None:
+        if self._ready:
+            for ais in self._handle_ais:
+                self._context.Remove(ais, False)
+            if self._handle_ais:
+                self._view.Redraw()
+        self._handle_ais, self._handle, self._handle_drag = [], None, None
+
+    def ray_at(self, x: int, y: int):
+        """(origin, unit direction into the screen) in model mm under device pixel (x, y)."""
+        try:
+            out = self._view.ConvertWithProj(int(x), int(y), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            px, py, pz, vx, vy, vz = out[-6:]
+        except Exception:
+            log.exception("Could not turn the mouse position into a ray")
+            return None
+        n = (vx * vx + vy * vy + vz * vz) ** 0.5 or 1.0
+        d = (vx / n, vy / n, vz / n)
+        # OCCT's direction points out of the screen towards the viewer in some versions:
+        # make it point away from the eye, and start the ray well in front of the model
+        eye = self._view.Camera().Eye()
+        centre = self._view.Camera().Center()
+        look = (centre.X() - eye.X(), centre.Y() - eye.Y(), centre.Z() - eye.Z())
+        if d[0] * look[0] + d[1] * look[1] + d[2] * look[2] < 0:
+            d = (-d[0], -d[1], -d[2])
+        return (px - d[0] * 1e5, py - d[1] * 1e5, pz - d[2] * 1e5), d
+
+    def mm_per_pixel(self) -> float:
+        a, b = self.ray_at(0, 0), self.ray_at(10, 0)
+        if a is None or b is None:
+            return 1.0
+        return max(1e-6, sum((p - q) ** 2 for p, q in zip(a[0], b[0])) ** 0.5 / 10)
+
     # --- navigation -------------------------------------------------------
     def _pixel(self, event) -> tuple[int, int]:
         ratio = self.devicePixelRatioF()
@@ -438,6 +568,12 @@ class OcctViewport(QWidget):
     def mousePressEvent(self, event) -> None:
         if not self._ready:
             return
+        if self._handle is not None and event.button() == Qt.MouseButton.LeftButton:
+            ray = self.ray_at(*self._pixel(event))
+            part = self._handle.hit(ray, 6 * self.mm_per_pixel()) if ray else None
+            if part:
+                self._handle_drag = (part, ray)
+                return
         self._drag_button = event.button()
         self._last = self._pixel(event)
         self._press = self._last
@@ -446,6 +582,13 @@ class OcctViewport(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         if not self._ready:
+            return
+        if self._handle_drag is not None:
+            part, start = self._handle_drag
+            ray = self.ray_at(*self._pixel(event))
+            if ray:
+                self.handleDragging.emit(part, self._handle.drag(part, start, ray),
+                                         bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             return
         if self._drag_button is None:          # hover highlight
             x, y = self._pixel(event)
@@ -459,6 +602,14 @@ class OcctViewport(QWidget):
         self._last = (x, y)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._handle_drag is not None:
+            part, start = self._handle_drag
+            self._handle_drag = None
+            ray = self.ray_at(*self._pixel(event))
+            if ray:
+                self.handleDragged.emit(part, self._handle.drag(part, start, ray),
+                                        bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            return
         button, self._drag_button = self._drag_button, None
         if not self._ready or button != Qt.MouseButton.LeftButton:
             return

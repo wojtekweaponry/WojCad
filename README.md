@@ -130,6 +130,12 @@ python -m forgecad                         # 3. the application itself
      lead-ins in the scrap. Do not cut until the simulator run looks right.
    - In a sketch: **Sketch > Import DXF into Sketch** with a DXF from another
      program, then **Export Sketch as DXF** and open it in that program again.
+   - Drag handle: **Selection > Drag Handle on Picked Faces** (H), click the
+     plate's top face. Arrows (blue up, orange and green along the face) and
+     purple rings appear on it. Drag the blue arrow up: the status bar counts in
+     0.5 mm steps (Shift: 0.01 mm); release and the plate is that much thicker.
+     Drag the orange arrow (the face slides), a ring (the face tilts). Orbiting
+     still works when you drag off the handle.
    - Make an unsaved change, wait a minute, end the process from Task Manager,
      start again: the recovery prompt appears.
 
