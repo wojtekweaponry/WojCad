@@ -958,6 +958,42 @@ class CreateFastener(Command):
 
 @register_command
 @dataclass
+class CreateText(Command):
+    """Engrave (operation "cut") or raise ("add") text on the flat face `face` of body
+    `target`: text, font (system font name, blank = default), height (capital letters, mm),
+    depth (mm), u / v (mm from the face's centre along its X / Y), angle, align, bold."""
+
+    name = "create_text"
+    label = "Text"
+    target: str = ""
+    face: dict = field(default_factory=lambda: {"select": "plane", "normal": "Z"})
+    text: str = "TEXT"
+    font: str = ""
+    height: float = 5.0
+    depth: float = 0.5
+    u: float = 0.0
+    v: float = 0.0
+    angle: float = 0.0
+    operation: str = "cut"
+    align: str = "center"
+    bold: bool = False
+
+    def validate(self, document) -> None:
+        if self.target not in {f.id for f in document.bodies()}:
+            raise CommandError(f"'{self.target}' is not a current body in this document.")
+
+    def apply(self, document, kernel) -> dict[str, Any]:
+        params = {k: getattr(self, k) for k in ("target", "face", "text", "font", "height", "depth", "u", "v",
+                                                "angle", "operation", "align", "bold")}
+        feature = create_feature("text", document.new_feature_id(),
+                                 document.unique_name("Engraving" if self.operation == "cut" else "Raised text"),
+                                 params)
+        document.add_feature(feature)
+        return {"feature_id": feature.id}
+
+
+@register_command
+@dataclass
 class InsertPart(Command):
     """Insert the bodies of another ForgeCAD part (.fcad) into this document as one body,
     moved by dx, dy, dz after turning `angle` degrees about `axis` (X/Y/Z) through the

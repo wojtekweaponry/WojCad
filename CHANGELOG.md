@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Text (Model > Engrave / Raise Text on Picked Face): any system font, letter
+  height, depth, engraved or raised, placed from the face's centre, turned
+  and aligned; letters keep their holes (A, O, 8). The text, font and sizes
+  are editable in Properties afterwards. Tested (real kernel): "FORGE 8"
+  engraved 0.6 mm removes exactly the letters' area x depth; "1/4-20" raised
+  0.4 mm on the bottom face, turned 90°; text changed afterwards; from the
+  window on a screw head.
 - Thread tables (core/threads.py): ISO metric coarse (M1.6 to M36) and fine
   (M8x1 to M36x3), UNC (#2-56 to 1-8) and UNF (#2-64 to 1-12) with major
   diameters, pitches and usual tap drills. Thread Hole takes every size.

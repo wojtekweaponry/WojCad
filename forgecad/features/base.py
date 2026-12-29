@@ -38,7 +38,7 @@ class ParamSpec:
 
     name: str
     label: str
-    kind: str                 # "length" | "angle" | "bool" | "choice"
+    kind: str                 # "length" | "angle" | "bool" | "choice" | "text"
     minimum: float | None = None
     maximum: float | None = None
     options: tuple[tuple[str, str], ...] = ()   # (value, label) for "choice"

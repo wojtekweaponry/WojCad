@@ -414,6 +414,7 @@ class MainWindow(QMainWindow):
         self.act_fill_pattern = a("&Fill Pattern (grid inside an outline)...", self.fill_pattern)
         self.act_fastener = a("Screw / &Bolt / Nut (from tables)...", self.fastener)
         self.act_insert_part = a("&Insert Part (another .fcad)...", self.insert_part)
+        self.act_text = a("Engrave / Raise &Text on Picked Face...", self.text_on_face)
         self.act_edit_pattern = a("Edit Patter&n...", self.edit_pattern)
         self.act_plane_cut = a("Cut With &Plane...", self.plane_cut)
         self.act_merge_faces.setStatusTip("Join faces that lie on one surface but are split (imported STEP, fused parts)")
@@ -435,7 +436,7 @@ class MainWindow(QMainWindow):
         model_menu.addActions([self.act_thin_wall, self.act_rib])
         model_menu.addActions([self.act_linear, self.act_circular, self.act_mirror, self.act_path_pattern,
                                self.act_fill_pattern, self.act_edit_pattern, self.act_fastener,
-                               self.act_insert_part,
+                               self.act_insert_part, self.act_text,
                                self.act_move_body,
                                self.act_scale_body, self.act_plane_cut, self.act_merge_faces,
                                self.act_mesh_features, self.act_body_colour])
@@ -688,6 +689,7 @@ class MainWindow(QMainWindow):
         g.small(self.act_fill_pattern, "Fill", "pattern_fill")
         g.small(self.act_fastener, "Screw / Nut", "hole")
         g.small(self.act_insert_part, "Insert Part", "import")
+        g.small(self.act_text, "Text", "note")
         g = ft.group("Reference Planes")
         g.small(self.act_plane_offset, "Offset", "plane_offset")
         g.small(self.act_plane_angle, "At Angle", "plane_angle")
@@ -1495,6 +1497,33 @@ class MainWindow(QMainWindow):
         self._after_create(result)
         if result:
             self._say(f"Made {result['callout']} ({dialog.kind.currentText().lower()}).")
+
+    def text_on_face(self) -> None:
+        """Engrave or raise text on the picked flat face."""
+        picked = self._picked_rules("face")
+        if picked is None:
+            return
+        body_id, rule = picked
+        if rule.get("select") != "plane":
+            self._say("Pick one flat face for the text.")
+            return
+        text, ok = QInputDialog.getText(self, "Text", "Text:", text="")
+        if not ok or not text.strip():
+            return
+        height = self._value("Text", "Letter height (mm):", 5.0, 0.01)
+        if height is None:
+            return
+        depth = self._value("Text", "Depth (mm):", 0.5, 0.001)
+        if depth is None:
+            return
+        how, ok = QInputDialog.getItem(self, "Text", "Engrave or raise:", ["Engrave (cut in)", "Raise (emboss)"], 0,
+                                       False)
+        if not ok:
+            return
+        self._after_create(self._run(lambda: self.session.execute_dict(
+            {"command": "create_text", "target": body_id, "face": rule, "text": text, "height": height,
+             "depth": depth, "operation": "cut" if how.startswith("Engrave") else "add"})))
+        self._say("Text placed at the face's centre: move, turn, change the font or size in Properties.")
 
     def insert_part(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Insert part", "", "ForgeCAD part (*.fcad)")

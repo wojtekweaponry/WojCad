@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from forgecad.core.errors import FeatureError
+from forgecad.core.errors import FeatureError, ForgeCadError
 from forgecad.features.base import (ComputeContext, Feature, ParamSpec, register_feature,
                                     require_bool, require_number)
 from forgecad.kernel.types import STANDARD_PLANES, Plane, Shape
@@ -1741,6 +1741,83 @@ class EditHolePatternFeature(Feature):
         result, found = ctx.kernel.edit_hole_pattern(shape, face, changes)
         self.found = describe(found)
         return result
+
+
+@register_feature
+class TextFeature(Feature):
+    """Text engraved into (cut) or raised from (add) a flat face of a body: a system font,
+    capital-letter height, depth, position (u, v from the face's centre along the face's
+    X and Y), angle and alignment."""
+
+    type_name = "text"
+    display_type = "Text"
+    produces_body = True
+
+    def __init__(self, feature_id: str, name: str):
+        super().__init__(feature_id, name)
+        self.target, self.face, self.text, self.font = "", {}, "TEXT", ""
+        self.height, self.depth, self.u, self.v, self.angle = 5.0, 0.5, 0.0, 0.0, 0.0
+        self.operation, self.bold, self.align = "cut", False, "center"
+
+    def dependencies(self) -> list[str]:
+        return [self.target]
+
+    def consumes(self) -> list[str]:
+        return [self.target]
+
+    def param_specs(self) -> list[ParamSpec]:
+        return [ParamSpec("text", "Text", "text"), ParamSpec("font", "Font (blank = default)", "text"),
+                ParamSpec("height", "Letter height (mm)", "length", 0.01),
+                ParamSpec("depth", "Depth / height of the letters (mm)", "length", 0.001),
+                ParamSpec("operation", "Engrave or raise", "choice", options=(("cut", "Engrave (cut)"),
+                                                                             ("add", "Raise (emboss)"))),
+                ParamSpec("u", "Along the face (mm from centre)", "length"),
+                ParamSpec("v", "Across the face (mm from centre)", "length"),
+                ParamSpec("angle", "Angle (degrees)", "angle", -360.0, 360.0),
+                ParamSpec("align", "Align", "choice", options=(("center", "Centre"), ("left", "Left"),
+                                                               ("right", "Right"))),
+                ParamSpec("bold", "Bold", "bool")]
+
+    def set_params(self, params: dict[str, Any]) -> None:
+        merged = {**self.params_to_dict(), **params}
+        if not isinstance(merged.get("target"), str) or not merged["target"]:
+            raise FeatureError("Choose the body to put the text on.")
+        face = _check_faces(merged.get("face"))
+        text = merged.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise FeatureError("Type the text.")
+        if merged.get("operation") not in ("cut", "add") or merged.get("align") not in ("center", "left", "right"):
+            raise FeatureError("Text is engraved (cut) or raised (add), aligned left, center or right.")
+        values = {k: require_number(merged, k) for k in ("height", "depth", "u", "v", "angle")}
+        if values["height"] <= 0 or values["depth"] <= 0:
+            raise FeatureError("The letter height and depth must be more than zero.")
+        self.target, self.face, self.text = merged["target"], face, text
+        self.font = str(merged.get("font") or "")
+        self.operation, self.align, self.bold = merged["operation"], merged["align"], require_bool(merged, "bold")
+        for k, v in values.items():
+            setattr(self, k, v)
+
+    def params_to_dict(self) -> dict[str, Any]:
+        return {"target": self.target, "face": dict(self.face), "text": self.text, "font": self.font,
+                "height": self.height, "depth": self.depth, "u": self.u, "v": self.v, "angle": self.angle,
+                "operation": self.operation, "align": self.align, "bold": self.bold}
+
+    def compute(self, ctx: ComputeContext) -> Shape | None:
+        from forgecad.core.text_outline import outlines
+        from forgecad.kernel.types import PolyLoop, Region
+        body = _body(ctx, self.target).result
+        face = _attached(ctx, self, body, self.face, "face")
+        plane = ctx.kernel.face_frame(body, face)
+        try:
+            shapes = outlines(self.text, self.height, self.font, self.bold, self.align, self.angle, self.u, self.v)
+        except ForgeCadError as exc:
+            raise FeatureError(str(exc)) from None
+        regions = [Region(PolyLoop(tuple(o)), tuple(PolyLoop(tuple(h)) for h in hs)) for o, hs in shapes]
+        if self.operation == "cut":
+            tool = ctx.kernel.extrude(plane, regions, -self.depth, self.depth + 0.01)
+            return ctx.kernel.boolean("subtract", body, [tool])
+        tool = ctx.kernel.extrude(plane, regions, -0.01, self.depth + 0.01)
+        return ctx.kernel.boolean("union", body, [tool])
 
 
 HOLE_KINDS = ("simple", "counterbore", "countersink")

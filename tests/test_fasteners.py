@@ -127,6 +127,20 @@ def test_fastener_dialog_and_actions_in_the_window(occt_kernel, tmp_path, monkey
     t = win.session.document.features[-1]
     assert t.type_name == "external" or t.type_name == "thread_shaft"
     assert t.size == "M8" and t.status == FeatureStatus.OK, t.message
+    # text on the head's flat top, from the selection
+    def rule(f):
+        try:
+            return occt_kernel.selector_for(f)[1]
+        except Exception:                  # thread flanks are free-form: not pickable as rules
+            return {}
+    head_top = next(f for f in occt_kernel.subshapes(t.result, "face")
+                    if rule(f).get("normal") == "Z" and rule(f).get("value") == pytest.approx(5.3))
+    win._picked = [(t.id, head_top)]
+    monkeypatch.setattr("forgecad.ui.main_window.QInputDialog.getText", lambda *a, **k: ("8.8", True))
+    monkeypatch.setattr(win, "_value", lambda *a, **k: 2.0 if "height" in a[1] else 0.2)
+    win.text_on_face()
+    e = win.session.document.features[-1]
+    assert e.type_name == "text" and e.text == "8.8" and e.status == FeatureStatus.OK, e.message
     win.session.document.dirty = False
     win.close()
 
@@ -144,3 +158,29 @@ def test_inch_hole_sizes_on_occt(occt_kernel):
     s.execute_dict({"command": "sketch_add_circle", "sketch_id": top, "cx": 20.0, "cy": 15.0, "radius": 1.0})
     h = s.execute_dict({"command": "create_hole", "sketch_id": top, "target": body, "size": "1/4-20 UNC"})["feature_id"]
     assert [round(x["diameter"], 3) for x in occt_kernel.holes(s.document.find(h).result)] == [6.756]
+
+
+def test_engraved_and_raised_text_on_occt(occt_kernel):
+    from forgecad.core.text_outline import area, outlines
+    shapes = outlines("A8", 10.0)
+    assert [len(h) for _o, h in shapes] == [1, 2]              # the holes of "A" and "8" are kept
+    s = Session(occt_kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 80.0, "y2": 30.0})
+    body = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10.0})["feature_id"]
+    top = {"select": "plane", "normal": "Z", "value": 10.0}
+    cut = s.execute_dict({"command": "create_text", "target": body, "face": top, "text": "FORGE 8",
+                          "height": 8.0, "depth": 0.6})["feature_id"]
+    f = s.document.find(cut)
+    assert f.status == FeatureStatus.OK, f.message
+    letters = area(outlines("FORGE 8", 8.0))
+    removed = 80 * 30 * 10 - occt_kernel.signature(f.result).volume
+    assert removed == pytest.approx(letters * 0.6, rel=1e-3)   # every letter cut 0.6 deep, holes kept
+    raised = s.execute_dict({"command": "create_text", "target": cut, "face": {"select": "plane", "normal": "Z",
+                             "value": 0.0}, "text": "1/4-20", "height": 5.0, "depth": 0.4,
+                             "operation": "add", "angle": 90.0})["feature_id"]
+    g = s.document.find(raised)
+    assert g.status == FeatureStatus.OK, g.message
+    assert occt_kernel.signature(g.result).bbox[2] == pytest.approx(-0.4)     # standing out of the bottom
+    s.execute_dict({"command": "set_feature_params", "feature_id": cut, "params": {"text": "ABC"}})
+    assert s.document.find(cut).status == FeatureStatus.OK

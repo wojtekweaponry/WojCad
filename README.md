@@ -152,6 +152,8 @@ python -m forgecad                         # 3. the application itself
      with a 10 mm hole through the middle". Expect a sketch, an extrude and a
      hole in the tree; change the hole size yourself; Undo Claude's Changes
      removes what Claude added.
+   - **Model > Screw / Bolt / Nut**: make a 1/4-20 x 1 socket head cap screw
+     with a modeled thread; check it against a real one with calipers.
    - **Tools > Keyboard Shortcuts**: find Fill Pattern, click the keys box,
      press Ctrl+Shift+F, Set. Close, press Ctrl+Shift+F: the Fill Pattern
      dialog opens. Restart ForgeCAD: the key still works.
