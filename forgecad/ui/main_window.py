@@ -3422,13 +3422,30 @@ class MainWindow(QMainWindow):
             if v is None:
                 return
             values.append(v)
+        ways = {"Ramp along each cut": "ramp", "Helix where there is room, else ramp": "helix",
+                "Straight plunge (centre-cutting mill only)": "plunge"}
+        way, ok = QInputDialog.getItem(self, "3D roughing", "Into the stock by:", list(ways), 0, False)
+        if not ok:
+            return
+        before = self._value("3D roughing", "Rest machining: diameter of the larger cutter that roughed first "
+                                            "(mm; 0 if this is the first pass):", 0.0, 0.0)
+        if before is None:
+            return
+        after = None
+        if before > 0:
+            its_step = self._value("3D roughing", "That cutter's step-down (mm):", 0.25 * before, 0.0)
+            if its_step is None:
+                return
+            after = (Tool("flat", before), RoughSettings(stepdown=its_step, stepover=0.5 * before,
+                                                         allowance=values[2]))
         base = os.path.splitext(self.session.document.path or self.session.document.name)[0]
-        path, _ = QFileDialog.getSaveFileName(self, "Save 3D roughing G-code", base + "_rough.nc",
+        path, _ = QFileDialog.getSaveFileName(self, "Save 3D roughing G-code",
+                                              base + ("_rest.nc" if after else "_rough.nc"),
                                               "G-code (*.nc *.ngc *.tap *.gcode)")
         if not path:
             return
-        settings = RoughSettings(stepdown=values[0], stepover=values[1], allowance=values[2])
-        report = self._run(lambda: self.session.export_rough_gcode(path, Tool("flat", d), settings))
+        settings = RoughSettings(stepdown=values[0], stepover=values[1], allowance=values[2], entry=ways[way])
+        report = self._run(lambda: self.session.export_rough_gcode(path, Tool("flat", d), settings, after=after))
         if report:
             self._say(report["summary"])
 

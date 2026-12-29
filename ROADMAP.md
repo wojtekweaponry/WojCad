@@ -164,8 +164,9 @@ Status after 0.11.0:
   imported as separate named, coloured bodies. Next: the remaining spline
   faces (blends, some hole walls) and rounds on circular edges in STL.
 - CAM: kerf compensation (0.7.0), sheet-metal flat patterns (0.6.0), 3-axis
-  raster finishing (0.7.0). Next: roughing (step-downs / waterline), rest
-  machining, router mode with tool-radius offset for 2D profiles.
+  raster finishing (0.7.0); 3D roughing in step-downs with ramp or helix
+  entry and rest machining after a larger cutter. Next: waterline (contour)
+  passes, router mode with tool-radius offset for 2D profiles.
 
 ## Quick versus substantial
 | Quick (OCCT does the work) | Substantial (design work, not API calls) |

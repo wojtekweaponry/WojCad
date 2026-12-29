@@ -25,7 +25,8 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
   with "No usable font" when Qt has no fonts (headless Windows CI).
 - McMaster-Carr by part number (`exchange/mcmaster.py`; tested only against a local
   stand-in of their documented API; the user needs approved API access).
-- 3D roughing (`cam/roughing.py`, File > Export 3D Roughing G-code).
+- 3D roughing (`cam/roughing.py`, File > Export 3D Roughing G-code): ramp / helix entry, runs
+  linked at a level, rest machining (`rough(..., after=(tool, settings))`, `Stock`).
 - Broken-out sections in drawings (`breakout_view` kernel op; `DraftSession.add_breakout` /
   `remove_breakouts`; stored on the view as `ref["breakouts"]`; Drawing tab > Broken-out).
 
@@ -46,8 +47,11 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
 
 ## Next, in order
 
-1. Roughing: ramped / helical entry instead of straight plunges; rest machining.
-2. Keep ROADMAP.md (and the project copy) in step with the above.
+1. STL: rounds on circular edges (revolved profile per boss/hole, see above).
+2. Drawings: revolved sections; auxiliary views turned to their edge.
+3. Assemblies: mate limits, path couplings.
+4. CAM: waterline passes; router mode for 2D profiles.
+5. Keep ROADMAP.md (and the project copy) in step with the above.
 
 ## Rules and gotchas learned
 

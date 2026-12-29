@@ -10,6 +10,28 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- 3D roughing enters the stock by a ramp or a helix instead of plunging
+  (File > Export 3D Roughing G-code asks which). Ramp: each cut goes down the
+  step-down along its own line, to and fro, at 3 degrees (`ramp_angle`).
+  Helix: where the tool can go all round at the cut's level, a helix beside
+  the cut's start (0.75 x the cutter across), else the ramp. Straight plunges
+  remain a choice, and are used and counted where a cut is too short to ramp.
+  Runs a stepover apart at one level are now joined by cutting across where
+  the tool can go, so there are far fewer entries. The tool comes down fast
+  to 1 mm above the stock, then at the plunge feed to the level, then the
+  cutting feed; the time estimate counts both.
+- Rest roughing: the same export asks for the larger cutter that roughed
+  first (and its step-down); the pass then cuts only where that cutter left
+  stock this one can take (pocket corners, slots it could not enter, the
+  steps it left on floors), worked out from the earlier pass's own levels and
+  footprint. The finishing allowance on walls is not counted as stock left.
+  Tested (real kernel): for plunge, ramp and helix every move is re-checked
+  against the part grown by the allowance, ramps and helices never exceed
+  the angle and start at the stock left by the level above, and the stock
+  under each entry is at most a step-down; a 3 mm cutter after an 8 mm one in
+  a pocket with a 5 mm slot goes down the slot and round the corners and
+  takes the last layer of floor, with under half the moves of a full pass.
+  Not run on a machine.
 - STL import (and Model > Rebuild Holes and Rounds from Mesh): spheres and
   rings are rebuilt as true geometry. A dome or spherical pocket (part of a
   sphere ending on one flat circle), a whole ball, a hole drilled with a

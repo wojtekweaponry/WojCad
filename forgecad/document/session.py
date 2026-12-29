@@ -203,10 +203,11 @@ class Session:
             raise ExchangeError(f"Unknown G-code source '{source}'.")
         return write_gcode(entities, path, settings, title=self.document.name, offsetter=self.kernel.offset_contour)
 
-    def export_rough_gcode(self, path: str, tool=None, settings=None, quality: str = "fine") -> dict:
+    def export_rough_gcode(self, path: str, tool=None, settings=None, quality: str = "fine", after=None) -> dict:
         """3D roughing G-code (step-down levels clearing the stock box down to the part, an
-        allowance left for finishing; see cam/roughing.py). Checked for gouges and for the
-        stock left, and read back."""
+        allowance left for finishing; see cam/roughing.py). `after` (cutter, settings) of an
+        earlier roughing pass makes it a rest-machining pass. Checked for gouges, for the
+        stock left and for how much stock any cut goes down through, and read back."""
         import os
         import tempfile
         from forgecad.cam.roughing import RoughSettings, check, rough, write_gcode
@@ -223,19 +224,26 @@ class Session:
             if not stl.ok:
                 raise ExchangeError("The part could not be meshed for machining: " + " ".join(stl.problems))
             triangles = read_stl(stl_path)
-        levels = rough(triangles, tool, settings)
+        levels = rough(triangles, tool, settings, after)
         if not levels:
-            raise ExchangeError("Nothing to rough: the stock top is at the part.")
-        verdict = check(triangles, tool, levels, settings)
+            raise ExchangeError("Nothing to rough: the earlier cutter left nothing this one can reach." if after
+                                else "Nothing to rough: the stock top is at the part.")
+        verdict = check(triangles, tool, levels, settings, after)
         if verdict["gouge"] > 1e-6:
             raise ExchangeError(f"The roughing would cut {verdict['gouge']:.4f} mm into the finishing allowance; "
                                 "not written.")
+        if verdict["deepest_entry"] > settings.stepdown + settings.rest_min + 1e-6:
+            raise ExchangeError(f"A cut would go down through {verdict['deepest_entry']:.3f} mm of stock at once, "
+                                "more than the step-down; not written.")
         report = write_gcode(levels, path, tool, settings, title=self.document.name)
         report.update(verdict)
-        report["summary"] = (f"3D roughing G-code: {report['levels']} levels, {report['cuts']} cuts, "
+        report["notes"] = list(settings.notes)
+        report["summary"] = (f"3D {'rest ' if after else ''}roughing G-code: {report['levels']} levels, "
+                             f"{report['cuts']} cuts, "
                              f"{report['length']:.0f} mm of cutting (about {report['minutes']:.1f} min at "
                              f"{settings.feed:g} mm/min); {settings.allowance:g} mm left for finishing, at most "
-                             f"{verdict['left']:.2f} mm on sloped walls; read back and checked: {path}")
+                             f"{verdict['left']:.2f} mm on sloped walls. " + " ".join(settings.notes)
+                             + f" Read back and checked: {path}")
         return report
 
     def export_raster_gcode(self, path: str, tool=None, settings=None, quality: str = "fine") -> dict:
