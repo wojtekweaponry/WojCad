@@ -228,9 +228,10 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Ribbon window with ForgeCAD's own icons, model tree over properties,
   view cube.
 
-## Known limitations (0.10.0)
+## Known limitations (0.11.0)
 
-- Interactive viewport and 3D picking not yet verified on a real screen.
+- Interactive viewport, 3D picking and the drag handle not yet verified on a
+  real screen; the Claude panel not yet run against the real API.
 - Direct editing has push/pull, stretch, hole / pocket / fillet edits,
   live rules (coplanar, equal holes, concentric, symmetric) and driving
   dimensions (face distance, hole / boss radius, angle). Not yet: a tangent
@@ -252,11 +253,12 @@ Linux). This is the least-proven part of the release - see Known limitations.
   K-factor is one value per part.
 - 2D profile G-code has no router (Z / tool-radius) mode; 3D milling is
   finishing passes only (no roughing step-downs yet).
-- Drawings: no ordinate dimensions, GD&T frames or surface-finish symbols
-  yet; section views are full sections from a straight line (no offset or
-  broken-out sections).
-- Assemblies: no motion (gear, cam, path, limits); mates are solved part by
-  part in the order parts were placed.
+- Drawings: no broken-out or revolved sections; offset sections show a line
+  where the cut steps; auxiliary views are drawn level, not turned to line up
+  with the edge they look at.
+- Assemblies: motion studies drive one mate at a time (no gear, cam or path
+  couplings yet); mates are solved part by part in the order parts were
+  placed.
 - Spline-only imports: faces that do not validate after conversion stay
   splines (blends, some hole walls), so a hole there reads as a plain
   diameter.

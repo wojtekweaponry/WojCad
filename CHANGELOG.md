@@ -7,7 +7,12 @@ Linux with the real OCCT kernel and Qt (offscreen), plus the end-to-end
 Milestone 1 check. Not covered by CI: the interactive 3D viewport on a real
 screen (rendering, mouse navigation), which must be checked by hand.
 
-## Unreleased
+## 0.11.0 - 2026-12-28
+
+Assembly workspace and motion, machining annotation, offset and auxiliary
+views, fill and hole patterns, drag handles, your own keyboard shortcuts, and
+Claude built in. Everything below passed on CI (Windows and Linux) except
+what is marked as not yet run on a real screen or against the real Claude API.
 
 ### Added
 - Assembly motion study (Assembly > Motion Study): drive one mate's offset or

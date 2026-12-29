@@ -136,28 +136,30 @@ docs/THIRD_PARTY.md.
 ## Later, as separate modules
 Assemblies, 2D drawings, sheet metal, surfacing, CAM.
 
-Status after 0.10.0:
+Status after 0.11.0:
 - Drawings: a drafting workspace (.fcdrw files) with all views at once,
-  snapped dimensions, hole callouts read from the 3D part, notes, balloons,
-  section and detail views, angle dimensions, parts lists for assemblies,
-  PDF and DXF. Since 0.10.0: ordinate dimensions, GD&T feature control frames,
-  datum symbols, surface-finish marks, centre lines, bolt circles named in
-  hole callouts. Next: offset and broken-out sections, auxiliary views, a
-  sheet template editor, editing a GD&T frame in place.
+  snapped dimensions, hole callouts read from the 3D part (bolt circles
+  named), notes, balloons, section, offset-section, detail and auxiliary
+  views, angle and ordinate dimensions, GD&T frames, datums, surface finish,
+  centre lines, parts lists for assemblies, PDF and DXF. Next: broken-out and
+  revolved sections, auxiliary views turned to their edge, a sheet template
+  editor.
 - Assemblies: parts placed by mate, align, axial, insert, connect, parallel,
   angle, tangent, center, lock and ground; interference; STEP export;
-  drawings with parts lists. Since 0.10.0: an assembly panel with show/hide
-  and isolate, Edit Part / Back to Assembly, exploded views (auto and by
-  step, drawn exploded). Next: motion (gear, cam, path, limits), editing a
-  part in place without leaving the assembly, explode lines in drawings.
-- Modeling since 0.10.0: fill patterns (grid inside an outline, margin,
-  stagger), patterns cut from a body, editing patterns; hole patterns found
-  in any solid (bolt circles, rows, grids) and respaced as one; a drag handle
-  on picked faces (needs checking on a real screen). Next: drag handles for
-  fillets and holes, typing a value mid-drag.
+  drawings with parts lists; an assembly panel (show/hide, isolate, Edit Part
+  and back); exploded views; motion studies driving one mate with collision
+  ranges. Next: couplings (gear, cam, path), limits, editing a part in place
+  without leaving the assembly, explode lines in drawings.
+- Modeling: fill patterns, patterns cut from a body and editable; hole
+  patterns found in any solid and respaced as one; drag handles on flat
+  faces, holes and fillets, with typed values. Next: a tangent live rule,
+  several locked dimensions solved together.
+- Program: your own keyboard shortcuts; Claude built in (edits and simple
+  parts through commands). Next: check both on a real screen and the real API.
 - Interchange: export sets (several formats at once, verified, backed up);
-  spline-only IGES/STEP rebuilt as true geometry on import. Next: the
-  remaining spline faces (blends, some hole walls) and tori/spheres in STL.
+  spline-only IGES/STEP rebuilt as true geometry on import; STEP parts
+  imported as separate named, coloured bodies. Next: the remaining spline
+  faces (blends, some hole walls) and tori/spheres in STL.
 - CAM: kerf compensation (0.7.0), sheet-metal flat patterns (0.6.0), 3-axis
   raster finishing (0.7.0). Next: roughing (step-downs / waterline), rest
   machining, router mode with tool-radius offset for 2D profiles.
