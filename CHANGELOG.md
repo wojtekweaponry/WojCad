@@ -10,6 +10,16 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- McMaster-Carr parts by number (File > McMaster-Carr Part by Number; Tools >
+  McMaster-Carr Settings): with the API access McMaster-Carr gives approved
+  customers (client certificate plus account), ForgeCAD subscribes to the
+  part, downloads its 3-D STEP model (kept in a cache), imports it named
+  "McMaster <number>" and lists its description and specifications. PEM or
+  .pfx certificates; passwords remembered only if asked (stored readable by
+  you only). New dependency: cryptography (Apache-2.0 / BSD), recorded in
+  THIRD_PARTY.md. Tested against a local stand-in for McMaster-Carr's API
+  (log-in, subscribe, product, CAD download, errors) and a generated .pfx.
+  Not yet run against McMaster-Carr itself (needs your approved access).
 - Text (Model > Engrave / Raise Text on Picked Face): any system font, letter
   height, depth, engraved or raised, placed from the face's centre, turned
   and aligned; letters keep their holes (A, O, 8). The text, font and sizes

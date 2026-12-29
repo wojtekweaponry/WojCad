@@ -31,6 +31,7 @@ replaces the closed-source decision of 2026-11-29.
 | PySide6 / Qt 6 | LGPL-3.0 | Ship Qt as separate shared libraries; include licence texts; provide or offer the Qt/PySide source for the version shipped; allow users to replace them (a PyInstaller "one-folder" build satisfies this, a static or locked build does not). |
 | NumPy | BSD-3-Clause | Include licence. |
 | ezdxf (DXF read/write; pulls in pyparsing MIT, typing_extensions PSF, fonttools MIT) | MIT | Include licence texts. Checked 2026-12-27. |
+| cryptography (opening McMaster-Carr .pfx client certificates; pulls in cffi MIT, pycparser BSD-3) | Apache-2.0 OR BSD-3-Clause | Include licence text. Checked 2026-12-28. |
 | rhino3dm (McNeel's openNURBS bindings; Rhino .3dm read/write; no further dependencies) | MIT | Include licence text. Checked 2026-12-27 (wheel metadata: MIT). |
 | Python | PSF | Include licence. |
 | py-slvs (SolveSpace's constraint solver; optional) | GPL-3.0 | Compatible with ForgeCAD's AGPL-3.0. Used only when ForgeCAD's own solver fails, and only if installed; its results are checked against ForgeCAD's equations. Ship its licence text with builds that include it. Checked 2026-12-27. |

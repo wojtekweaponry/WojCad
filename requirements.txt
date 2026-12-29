@@ -12,5 +12,7 @@ rhino3dm>=8.17,<10
 # Optional second sketch solver: SolveSpace's, through py-slvs (GPL-3.0). Used only
 # when ForgeCAD's own solver fails; wheels exist for x86-64 Windows and Linux.
 py-slvs>=1.0.6,<2; platform_machine == "x86_64" or platform_machine == "AMD64"
+# McMaster-Carr API client certificates in PKCS#12 (.pfx) form (Apache-2.0 OR BSD-3-Clause).
+cryptography>=42
 # Tests.
 pytest>=8

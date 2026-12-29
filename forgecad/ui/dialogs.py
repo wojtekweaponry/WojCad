@@ -697,3 +697,43 @@ class ExportSetDialog(_FormDialog):
                 "folder": self.folder.text().strip(), "on_save": self.on_save.isChecked(),
                 "backup": self.backup.isChecked(), "keep": self.keep.value(),
                 "quality": self.quality.currentData(), "unit": self.unit.currentData()}
+
+
+class McMasterDialog(_FormDialog):
+    """McMaster-Carr API access: account, client certificate, whether to remember passwords."""
+
+    def __init__(self, values: dict, parent=None):
+        from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QWidget
+        super().__init__("McMaster-Carr", parent)
+        note = QLabel("McMaster-Carr's product API is for approved customers: ask eprocurement@mcmaster.com "
+                      "for access. They send a client certificate and its password; you log in with your "
+                      "mcmaster.com account.")
+        note.setWordWrap(True)
+        self._form.addRow(note)
+        self.username = QLineEdit(values.get("username", ""))
+        self._form.addRow("User name", self.username)
+        self.password = QLineEdit(values.get("password", ""))
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self._form.addRow("Password", self.password)
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.cert = QLineEdit(values.get("cert_path", ""))
+        browse = QPushButton("Browse...")
+        browse.clicked.connect(lambda: self.cert.setText(QFileDialog.getOpenFileName(
+            self, "Client certificate", "", "Certificates (*.pfx *.p12 *.pem)")[0] or self.cert.text()))
+        lay.addWidget(self.cert, 1)
+        lay.addWidget(browse)
+        self._form.addRow("Client certificate", row)
+        self.cert_password = QLineEdit(values.get("cert_password", ""))
+        self.cert_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self._form.addRow("Certificate password", self.cert_password)
+        self.remember = QCheckBox("Remember the passwords on this computer (stored readable by you only)")
+        self.remember.setChecked(bool(values.get("remember")))
+        self._form.addRow("", self.remember)
+        self._finish()
+
+    def values(self) -> dict:
+        return {"username": self.username.text().strip(), "password": self.password.text(),
+                "cert_path": self.cert.text().strip(), "cert_password": self.cert_password.text(),
+                "remember": self.remember.isChecked()}

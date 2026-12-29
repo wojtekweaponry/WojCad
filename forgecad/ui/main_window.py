@@ -218,6 +218,7 @@ class MainWindow(QMainWindow):
         self.act_save_as = a("Save &As...", self.save_document_as, "Ctrl+Shift+S")
         self.act_import = a("&Import...", self.import_file, "Ctrl+I")
         self.act_import_separate = a("Import as Separate &Bodies (names, colours)...", self.import_separate)
+        self.act_mcmaster = a("McMaster-Carr &Part by Number...", self.mcmaster_part)
         self.act_export = a("&Export STEP...", lambda: self.export_file("step"), "Ctrl+E")
         self.act_export_iges = a("Export &IGES...", lambda: self.export_file("iges"))
         self.act_export_stl = a("Export ST&L...", lambda: self.export_file("stl"))
@@ -232,7 +233,7 @@ class MainWindow(QMainWindow):
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl, self.act_export_3mf, self.act_export_3dm]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
-        file_menu.addActions([self.act_import, self.act_import_separate])
+        file_menu.addActions([self.act_import, self.act_import_separate, self.act_mcmaster])
         file_menu.addActions(self._export_actions)
         file_menu.addActions([self.act_export_set, self.act_export_set_again])
         file_menu.addAction(self.act_export_section)
@@ -573,7 +574,8 @@ class MainWindow(QMainWindow):
         self.act_claude.setShortcut(QKeySequence("Ctrl+Shift+Space"))
         self.act_claude_settings = a("Claude &Settings (API key, model)...", self.claude_settings)
         self.act_shortcuts = a("&Keyboard Shortcuts...", self.edit_shortcuts, "Ctrl+Alt+K")
-        tools_menu.addActions([self.act_claude, self.act_claude_settings])
+        self.act_mcmaster_settings = a("&McMaster-Carr Settings (API certificate)...", self.mcmaster_settings)
+        tools_menu.addActions([self.act_claude, self.act_claude_settings, self.act_mcmaster_settings])
         tools_menu.addSeparator()
         tools_menu.addAction(self.act_shortcuts)
 
@@ -3366,6 +3368,61 @@ class MainWindow(QMainWindow):
 
     def import_step(self) -> None:
         self.import_file()
+
+    # ---- McMaster-Carr ----------------------------------------------------------------------
+    mcmaster_settings_file = None          # tests point this elsewhere
+    mcmaster_client_factory = None
+
+    def mcmaster_settings(self) -> None:
+        from forgecad.exchange import mcmaster as mc
+        from forgecad.ui.dialogs import McMasterDialog
+        dlg = McMasterDialog(mc.load_settings(self.mcmaster_settings_file), self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dlg.values()
+        try:
+            mc.save_settings(values, self.mcmaster_settings_file)
+        except OSError as exc:
+            self._say(f"Could not save the McMaster-Carr settings: {exc}")
+            return
+        self._mcmaster_session = dict(values)         # passwords kept for this session even if not saved
+        self._say("McMaster-Carr settings saved." + ("" if values["remember"] else
+                                                     " Passwords are kept only until ForgeCAD closes."))
+
+    def mcmaster_part(self, part: str | None = None) -> str | None:
+        """Download a McMaster-Carr part's STEP model by part number and import it."""
+        from forgecad.app_info import user_data_dir
+        from forgecad.exchange import mcmaster as mc
+        if part is None:
+            part, ok = QInputDialog.getText(self, "McMaster-Carr part", "Part number (e.g. 91251A540):")
+            if not ok or not part.strip():
+                return None
+        values = {**mc.load_settings(self.mcmaster_settings_file), **getattr(self, "_mcmaster_session", {})}
+        if not values.get("username") or not values.get("password"):
+            self._say("Set up McMaster-Carr first (Tools > McMaster-Carr Settings): it needs the API "
+                      "certificate McMaster-Carr issues to approved customers. Or download the STEP file "
+                      "from mcmaster.com and use File > Import.")
+            return None
+
+        def fetch():
+            factory = self.mcmaster_client_factory or (lambda v: mc.McMasterClient(
+                v["username"], v["password"], v["cert_path"], v["cert_password"]))
+            client = factory(values)
+            return client.download_step(part, str(user_data_dir() / "mcmaster"))
+        got = self._run(fetch)
+        if got is None:
+            return None
+        path, info = got
+        result = self._run(lambda: self.session.execute(ImportFile(path)))
+        if not result:
+            return None
+        feature = self.session.document.find(result["feature_id"])
+        feature.name = self.session.document.unique_name(f"McMaster {info.get('PartNumber', part)} ")
+        self._after_create(result)
+        self._say(f"Imported {mc.describe(info)}.")
+        for spec in info.get("Specifications", [])[:12]:
+            self._say(f"  {spec.get('Attribute')}: {', '.join(map(str, spec.get('Values', [])))}")
+        return feature.id
 
     def import_separate(self) -> None:
         """Import a STEP file with one body per solid, names and colours as in the file."""
