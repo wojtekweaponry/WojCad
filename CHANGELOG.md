@@ -10,7 +10,19 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
-- Drag handle (Selection > Drag Handle on Picked Faces, H; Direct Edit tab):
+- Keyboard shortcuts you set (Tools > Keyboard Shortcuts, Ctrl+Alt+K): every
+  menu command (215 of them, ribbon buttons included, since they are the
+  same commands) in a searchable list with its keys. Pick one, press the keys,
+  Set; keys another command has are moved only after you say so. No Keys,
+  Default and Reset All undo changes. Your keys are saved to shortcuts.json in
+  your user data folder (only what you changed), loaded at every start, and
+  can be exported and imported to carry them to another computer; commands a
+  file names that this version lacks are skipped and named. Help > Shortcut
+  List shows every key in use. The default keys share none. Drag Handle moved
+  to Shift+H (H is the sketch Horizontal constraint) and into the Selection
+  menu. Tested: set, take, save, reload in a new window, export/import, bad
+  files, the dialog driven end to end.
+- Drag handle (Selection > Drag Handle on Picked Faces, Shift+H; Direct Edit tab):
   arrows and rings on the picked flat face. The blue arrow along the normal
   pushes/pulls, the orange and green arrows slide the face (stretch), the
   purple rings tilt it about the face's own axes where those are model axes.

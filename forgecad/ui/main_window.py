@@ -50,7 +50,7 @@ _EXPORT_EXT = {"step": ".step", "iges": ".igs", "stl": ".stl", "3mf": ".3mf", "3
 
 class MainWindow(QMainWindow):
     def __init__(self, kernel: GeometryKernel, use_3d_viewport: bool = True, recovery_store=None,
-                 autosave_seconds: int = 60):
+                 autosave_seconds: int = 60, shortcuts_path: str | None = None):
         super().__init__()
         self.kernel = kernel
         self.recovery_store = recovery_store
@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self._units_label)
 
         self._build_actions()
+        self._setup_shortcuts(shortcuts_path)
         self.tree.featureSelected.connect(self._on_tree_selection)
         self.tree.featureActivated.connect(self._on_tree_activated)
         self.tree.menuRequested.connect(self._on_tree_menu)
@@ -308,7 +309,7 @@ class MainWindow(QMainWindow):
         self.act_sel_remove_feature = a("Remove Whole Hole / &Boss", self.remove_feature_selection, "Shift+Delete")
         self.act_sel_flat = a("Export &Flat Pattern (sheet metal DXF)...", self.export_flat_pattern_selection)
         self.act_sel_stretch = a("&Stretch Selected Faces...", self.stretch_selection, "Ctrl+T")
-        self.act_drag_handle = a("Drag &Handle on Picked Faces", self._update_handle, "H", True)
+        self.act_drag_handle = a("Drag &Handle on Picked Faces", self._update_handle, "Shift+H", True)
         self.act_sel_related = a("Select Re&lated Faces...", self.select_related, "Ctrl+L")
         self.act_sel_symmetric = a("S&ymmetric Push/Pull...", self.symmetric_pushpull_selection)
         self.act_sel_upto = a("Push/Pull &Up to Face (pick the target face last)", self.pushpull_up_to_selection)
@@ -336,7 +337,7 @@ class MainWindow(QMainWindow):
         select_menu.addActions([self.act_sel_info, self.act_sel_hole_pattern, self.act_find_hole_patterns,
                                 self.act_sel_edit_hole, self.act_sel_thread, self.act_sel_edit_cut,
                                 self.act_sel_resize_round,
-                                self.act_sel_remove_feature])
+                                self.act_sel_remove_feature, self.act_drag_handle])
         select_menu.addSeparator()
         select_menu.addAction(self.act_sel_dim)
         relate_menu = select_menu.addMenu("&Relate Faces")
@@ -548,9 +549,14 @@ class MainWindow(QMainWindow):
             toggle.setText(f"Show {label}")
             view_menu.addAction(toggle)
 
+        tools_menu = mb.addMenu("&Tools")
+        self.act_shortcuts = a("&Keyboard Shortcuts...", self.edit_shortcuts, "Ctrl+Alt+K")
+        tools_menu.addAction(self.act_shortcuts)
+
         help_menu = mb.addMenu("&Help")
         self.act_about = a(f"&About {APP_NAME}", self.show_about)
-        help_menu.addAction(self.act_about)
+        self.act_shortcut_list = a("&Shortcut List", self.show_shortcut_list)
+        help_menu.addActions([self.act_shortcut_list, self.act_about])
 
         self._build_ribbon()
 
@@ -854,6 +860,33 @@ class MainWindow(QMainWindow):
         vb.addSeparator()
         vb.addActions([self.act_pick_faces, self.act_pick_edges, self.act_pick_both, self.act_measure,
                        self.act_clear_sel])
+
+    # ---- keyboard shortcuts ---------------------------------------------------------------
+    def _setup_shortcuts(self, path: str | None) -> None:
+        from forgecad.ui.shortcuts import ShortcutError, ShortcutManager
+        if path is None:
+            from forgecad.app_info import user_data_dir
+            path = str(user_data_dir() / "shortcuts.json")
+        self.shortcuts = ShortcutManager(path)
+        self.shortcuts.collect(self, self.menuBar())
+        try:
+            skipped = self.shortcuts.load()
+        except ShortcutError as exc:
+            log.warning("Shortcuts not loaded: %s", exc)
+            self._say(f"Your keyboard shortcuts were not loaded: {exc} The defaults are in use.")
+            return
+        if skipped:
+            self._say("Some saved shortcuts are for commands this version does not have: " + ", ".join(skipped) + ".")
+
+    def edit_shortcuts(self) -> None:
+        from forgecad.ui.shortcuts_dialog import ShortcutsDialog
+        ShortcutsDialog(self.shortcuts, self).exec()
+
+    def show_shortcut_list(self) -> None:
+        rows = sorted((c["menu"], c["name"], self.shortcuts.keys(cid)) for cid, c in self.shortcuts.commands.items()
+                      if self.shortcuts.keys(cid))
+        self._say("Keyboard shortcuts (change them in Tools > Keyboard Shortcuts):\n" +
+                  "\n".join(f"{keys:>14}  {name}  ({menu})" for menu, name, keys in rows))
 
     def show_about(self) -> None:
         from forgecad import __version__
