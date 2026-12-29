@@ -543,6 +543,15 @@ class GeometryKernel(ABC):
         `toward` from origin that applies between lo and hi along xdir (None = no limit)."""
 
     @abstractmethod
+    def breakout_view(self, shapes: list[Shape], toward, xdir, cuts) -> tuple[list, list, list]:
+        """A view (toward the viewer, view x axis) with broken-out sections. cuts:
+        [(boundary, depth)], boundary a closed 2D polygon in the view's coordinates and
+        depth the cutting plane's distance along `toward` from the origin; inside each
+        boundary the material in front of that plane is cut away. Returns (visible,
+        hidden, loops), loops being the cut faces' outlines to hatch. Raises when a
+        cut removes nothing."""
+
+    @abstractmethod
     def face_frame(self, shape: Shape, face: dict) -> Plane:
         """A sketch plane on the one flat face matched by `face` (any slope): origin at
         its centre, normal pointing out of the part, X along its longest straight edge."""

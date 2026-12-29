@@ -1,7 +1,7 @@
 # ForgeCAD handoff (for a fresh working session)
 
-State on 2026-12-28, end of day: `main` at 344a668, pushed to github.com/wojtekweaponry/WojCad.
-CI green on Windows and Linux (484 tests). Release 0.11.0 is out (version in
+State on 2026-12-28, late: `main` at the broken-out sections commit, pushed to
+github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches for Windows. Release 0.11.0 is out (version in
 `forgecad/__init__.py`); everything after it is under "Unreleased" in CHANGELOG.md.
 
 ## Start here
@@ -26,6 +26,8 @@ CI green on Windows and Linux (484 tests). Release 0.11.0 is out (version in
 - McMaster-Carr by part number (`exchange/mcmaster.py`; tested only against a local
   stand-in of their documented API; the user needs approved API access).
 - 3D roughing (`cam/roughing.py`, File > Export 3D Roughing G-code).
+- Broken-out sections in drawings (`breakout_view` kernel op; `DraftSession.add_breakout` /
+  `remove_breakouts`; stored on the view as `ref["breakouts"]`; Drawing tab > Broken-out).
 
 ## Waiting on the user (do not guess)
 
@@ -35,12 +37,11 @@ CI green on Windows and Linux (484 tests). Release 0.11.0 is out (version in
 
 ## Next, in order
 
-1. Broken-out sections in drawings.
-2. Assembly couplings: gear and cam links (motion study drives one mate today:
+1. Assembly couplings: gear and cam links (motion study drives one mate today:
    `assembly/motion.py`).
-3. STL import: rebuild spheres and tori as true geometry.
-4. Roughing: ramped / helical entry instead of straight plunges; rest machining.
-5. Keep ROADMAP.md (and the project copy) in step with the above.
+2. STL import: rebuild spheres and tori as true geometry.
+3. Roughing: ramped / helical entry instead of straight plunges; rest machining.
+4. Keep ROADMAP.md (and the project copy) in step with the above.
 
 ## Rules and gotchas learned
 
@@ -52,4 +53,6 @@ CI green on Windows and Linux (484 tests). Release 0.11.0 is out (version in
   prompt hangs offscreen; patch QMessageBox warning/critical to fail.
 - Face rules: axis normals are unsigned (`"normal": "Z"`); thread flank faces have no
   rule (selector_for raises).
+- `DraftSession.change` puts back copies of the sheets when a change is refused, and undo does
+  the same: fetch sheets and views again from `ds.drawing` afterwards (old objects are stale).
 - Fonts differ by platform: test text geometry by area ratios, not by subpath counts.

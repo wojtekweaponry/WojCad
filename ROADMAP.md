@@ -139,9 +139,9 @@ Assemblies, 2D drawings, sheet metal, surfacing, CAM.
 Status after 0.11.0:
 - Drawings: a drafting workspace (.fcdrw files) with all views at once,
   snapped dimensions, hole callouts read from the 3D part (bolt circles
-  named), notes, balloons, section, offset-section, detail and auxiliary
-  views, angle and ordinate dimensions, GD&T frames, datums, surface finish,
-  centre lines, parts lists for assemblies, PDF and DXF. Next: broken-out and
+  named), notes, balloons, section, offset-section, broken-out section, detail
+  and auxiliary views, angle and ordinate dimensions, GD&T frames, datums,
+  surface finish, centre lines, parts lists for assemblies, PDF and DXF. Next:
   revolved sections, auxiliary views turned to their edge, a sheet template
   editor.
 - Assemblies: parts placed by mate, align, axial, insert, connect, parallel,

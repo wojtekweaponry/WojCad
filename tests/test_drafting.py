@@ -202,6 +202,30 @@ def test_drawing_editor_in_the_window_on_occt(occt_kernel, tmp_path, monkeypatch
     canvas.click(*to_paper(v, INCH, -1.5 * INCH))
     assert any(w.kind == "section" and w.ref.get("path") for w in canvas.sheet.views)
     win.drawing_undo()
+    # a broken-out section by clicks: corners round the first hole, a double-click on the last,
+    # then a click on empty paper and the depth typed (half the plate: through the hole's middle)
+    canvas.set_tool("breakout")
+    fv = canvas.sheet.views[0]
+    hx = 0.4 * INCH
+    for x, y in ((hx - 5, -2.0), (hx + 5, -2.0), (hx + 5, H + 2)):
+        canvas.click(*to_paper(fv, x, y))
+    last = to_paper(fv, hx - 5, H + 2)
+    canvas.click(*last)
+    canvas.click(*last, double=True)
+    empty = (to_paper(fv, INCH, 0)[0], to_paper(fv, INCH, 0)[1] - 60.0)
+    assert win.draft.view_at(canvas.sheet, *empty) is None
+    canvas.ask_text = lambda title, current="": ".5"
+    canvas.grab()                                    # paints the outline being drawn
+    canvas.click(*empty)
+    canvas.ask_text = lambda title, current="": current
+    assert len(win.draft.geoms[fv.id].hatch) == 2 and canvas.selected_view == fv.id
+    canvas.grab()
+    win.drawing_remove_breakouts()
+    assert not win.draft.geoms[fv.id].hatch
+    win.drawing_undo()
+    assert len(win.draft.geoms[fv.id].hatch) == 2
+    win.drawing_undo()
+    assert not win.draft.geoms[fv.id].hatch and not canvas.sheet.views[0].ref.get("breakouts")
     # a hole callout with a thread, on the top view's sheet
     ed.show_sheet(1)
     top = canvas.sheet
@@ -480,3 +504,124 @@ def test_offset_section_auxiliary_view_and_frame_edit_on_occt(occt_kernel, tmp_p
     save_drawing(ds.drawing, str(tmp_path / "p.fcdrw"))
     again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "p.fcdrw")))
     assert len(again.geoms[sec.id].hatch) == 4 and again.geoms[aux.id].bounds == pytest.approx(ag.bounds)
+
+
+def _area(loop):
+    return abs(0.5 * sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(loop, loop[1:] + loop[:1])))
+
+
+def test_breakout_rules_undo_and_reload(fake_kernel, tmp_path):
+    _plate(fake_kernel, tmp_path / "p.fcad", holes=False)
+    ds = drawing_for_part(fake_kernel, str(tmp_path / "p.fcad"), str(tmp_path / "p.fcdrw"),
+                          orients=("front", "top"), layout="single", size="C", units="mm")
+    sheet = ds.drawing.sheets[0]
+    fv, tv = sheet.views
+    F = lambda x, y: to_paper(fv, x, y)                                       # noqa: E731
+    box = [F(5, -2), F(15, -2), F(15, 20), F(5, 20)]
+    with pytest.raises(DrawingError, match="three corners"):
+        ds.add_breakout(sheet, box[:2], depth=5.0)
+    with pytest.raises(DrawingError, match="one depth"):
+        ds.add_breakout(sheet, box)
+    with pytest.raises(DrawingError, match="one depth"):
+        ds.add_breakout(sheet, box, depth=5.0, depth_at=to_paper(tv, 10, 10))
+    with pytest.raises(DrawingError, match="greater than zero"):
+        ds.add_breakout(sheet, box, depth=0.0)
+    with pytest.raises(DrawingError, match="another view"):
+        ds.add_breakout(sheet, box, depth_at=F(10, 5))
+    with pytest.raises(DrawingError, match="on a view"):
+        ds.add_breakout(sheet, [(900.0, 900.0), (910.0, 900.0), (910.0, 910.0)], depth=5.0)
+    assert ds.part_front("front") == pytest.approx(0.0) and ds.part_front("top") == pytest.approx(0.5 * INCH)
+    # a depth typed: measured into the part from its face nearest the viewer (y = 0 from the front)
+    assert ds.add_breakout(sheet, box, depth=5.0) is fv
+    assert fv.ref["breakouts"][0]["depth"] == pytest.approx(-5.0)
+    assert fv.ref["breakouts"][0]["boundary"][0] == pytest.approx([5.0, -2.0])
+    (loop,) = ds.geoms[fv.id].hatch                   # the outline, kept to the part (0.5 in tall)
+    assert _area(loop) == pytest.approx(10 * 0.5 * INCH)
+    # a depth picked in the top view: the level of that point along the front view's line of sight
+    ds.add_breakout(sheet, [F(30, -2), F(40, -2), F(40, 20)], depth_at=to_paper(tv, 35.0, 10.0), reach=0.01)
+    assert fv.ref["breakouts"][1]["depth"] == pytest.approx(-10.0) and len(ds.geoms[fv.id].hatch) == 2
+    # too deep: the kernel refuses and the drawing is as it was
+    with pytest.raises(Exception, match="behind the part"):
+        ds.add_breakout(sheet, box, depth=500.0)
+    fv = ds.drawing.sheets[0].views[0]
+    assert len(fv.ref["breakouts"]) == 2
+    save_drawing(ds.drawing, str(tmp_path / "p.fcdrw"))
+    again = DraftSession(fake_kernel, load_drawing(str(tmp_path / "p.fcdrw")))
+    assert len(again.geoms[again.drawing.sheets[0].views[0].id].hatch) == 2
+    assert ds.remove_breakouts(fv.id) == 2 and not ds.geoms[fv.id].hatch
+    with pytest.raises(DrawingError, match="no broken-out"):
+        ds.remove_breakouts(fv.id)
+    assert ds.undo() and len(ds.geoms[ds.drawing.sheets[0].views[0].id].hatch) == 2
+    assert ds.undo() and len(ds.geoms[ds.drawing.sheets[0].views[0].id].hatch) == 1
+
+
+def test_breakout_section_on_occt(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 60.0, "y2": 30.0})
+    body = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10.0})["feature_id"]
+    top = s.execute_dict({"command": "create_sketch", "plane": "XY", "offset": 10.0})["feature_id"]
+    for cx, cy in ((15.0, 10.0), (40.0, 20.0)):
+        s.execute_dict({"command": "sketch_add_circle", "sketch_id": top, "cx": cx, "cy": cy, "radius": 1.0})
+    s.execute_dict({"command": "create_hole", "sketch_id": top, "target": body, "size": "M6"})
+    s.save(str(tmp_path / "p.fcad"))
+    shapes = [b.result for b in s.document.valid_bodies()]
+    # the kernel operation: cut the front of the plate away round the first hole, to its middle
+    square = [(8.0, -2.0), (22.0, -2.0), (22.0, 12.0), (8.0, 12.0)]
+    visible, _hidden, loops = occt_kernel.breakout_view(shapes, (0.0, -1.0, 0.0), (1.0, 0.0, 0.0), [(square, -10.0)])
+    assert sorted(round(_area(q), 6) for q in loops) == [37.0, 37.0]          # (22 - 8 - 6.6) x 10, in two
+    whole, _h = occt_kernel.projected_view(shapes, "front")
+    assert len(visible) > len(whole)                  # the walls of the cut and the hole's sides show
+    from forgecad.core.errors import KernelError
+    for cuts, why in (([(square, 5.0)], "in front of the part"), ([(square, -40.0)], "behind the part"),
+                      ([([(100.0, 0.0), (110.0, 0.0), (110.0, 5.0), (100.0, 5.0)], -10.0)], "cuts nothing away"),
+                      ([([(8.0, 0.0), (8.0, 0.0), (8.0, 0.0)], -10.0)], "enclose some area"), ([], "area and a depth")):
+        with pytest.raises(KernelError, match=why):
+            occt_kernel.breakout_view(shapes, (0.0, -1.0, 0.0), (1.0, 0.0, 0.0), cuts)
+    # a deeper cut beside it takes the nearer cut face where they overlap
+    _v, _h, loops = occt_kernel.breakout_view(shapes, (0.0, -1.0, 0.0), (1.0, 0.0, 0.0),
+                                              [(square, -10.0), ([(15.0, -2.0), (30.0, -2.0), (30.0, 12.0), (15.0, 12.0)], -25.0)])
+    assert sorted(round(_area(q), 6) for q in loops) == [37.0, 150.0]
+    # in a drawing: outline on the front view, depth from the hole's centre in the top view
+    ds = drawing_for_part(occt_kernel, str(tmp_path / "p.fcad"), str(tmp_path / "p.fcdrw"),
+                          orients=("front", "top"), layout="single", size="C", units="mm")
+    sheet = ds.drawing.sheets[0]
+    fv, tv = sheet.views
+    F = lambda x, y: to_paper(fv, x, y)                                       # noqa: E731
+    ds.add_breakout(sheet, [F(*q) for q in square], depth_at=to_paper(tv, 15.3, 10.2))    # snaps to the centre
+    assert fv.ref["breakouts"][0]["depth"] == pytest.approx(-10.0)
+    g = ds.geoms[fv.id]
+    assert sorted(round(_area(q), 6) for q in g.hatch) == [37.0, 37.0]
+    xs = {round(p[0], 3) for p in g.points if p[2] == "end"}
+    assert {8.0, 11.7, 18.3, 22.0} <= xs               # the hole's walls and the break, to dimension from
+    d = ds.add_dimension(sheet, F(11.7, 5.0), F(18.3, 5.0), F(15.0, -8.0), orient="horizontal")
+    assert label(ds.drawing, d) == ["6.60"]
+    # the second hole by a typed depth: 20 mm in from the front face
+    ds.add_breakout(sheet, [F(33, -2), F(47, -2), F(47, 12), F(33, 12)], depth=20.0)
+    assert len(ds.geoms[fv.id].hatch) == 4
+    with pytest.raises(KernelError, match="cuts nothing away"):          # an outline wholly inside a hole
+        ds.add_breakout(sheet, [to_paper(tv, *q) for q in ((14.0, 9.5), (16.0, 9.5), (15.0, 11.0))], depth=5.0)
+    sheet = ds.drawing.sheets[0]                      # a refused change puts the sheets back as they were
+    fv = sheet.views[0]
+    assert len(fv.ref["breakouts"]) == 2 and len(ds.geoms[fv.id].hatch) == 4
+    back = ds.add_view(sheet, "back", at=(60.0, 60.0))
+    with pytest.raises(DrawingError, match="square to it"):
+        ds.add_breakout(sheet, [F(*q) for q in square], depth_at=to_paper(back, -15.0, 5.0), reach=0.01)
+    ds.undo()                                         # the back view
+    fv = ds.drawing.sheets[0].views[0]
+    from forgecad.drafting.export import export_dxf, export_pdf
+    assert export_pdf(ds, str(tmp_path / "p.pdf"))["pages"] == 1
+    export_dxf(ds, str(tmp_path / "p.dxf"))
+    import ezdxf
+    hatches = [e for e in ezdxf.readfile(str(tmp_path / "p.dxf")).modelspace() if e.dxftype() == "HATCH"]
+    assert sum(len(h.paths) for h in hatches) == 4
+    save_drawing(ds.drawing, str(tmp_path / "p.fcdrw"))
+    again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "p.fcdrw")))
+    av = again.drawing.sheets[0].views[0]
+    assert len(again.geoms[av.id].hatch) == 4 and again.detached == 0
+    # a break-out the part no longer reaches: the view is drawn whole and says why
+    av.ref["breakouts"] = [{"boundary": [[70.0, 0.0], [80.0, 0.0], [80.0, 5.0]], "depth": -5.0}]
+    again.refresh()
+    assert not again.geoms[av.id].hatch and "cuts nothing away" in av.ref["problem"]
+    assert len(again.geoms[av.id].visible) == len(view_whole := again.projection("front")[0]) and view_whole
+    assert ds.remove_breakouts(fv.id) == 2 and not ds.geoms[fv.id].hatch

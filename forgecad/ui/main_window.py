@@ -465,6 +465,7 @@ class MainWindow(QMainWindow):
         self.act_dwg_add_view = a("Add &View...", self.drawing_add_view)
         self.act_dwg_scale = a("View S&cale...", self.drawing_view_scale)
         self.act_dwg_hidden = a("Show / Hide &Hidden Lines", self.drawing_toggle_hidden)
+        self.act_dwg_unbreak = a("Remove &Broken-out Sections", self.drawing_remove_breakouts)
         self.act_dwg_sheet_add = a("Add S&heet", self.drawing_add_sheet)
         self.act_dwg_sheet_size = a("Sheet Si&ze...", self.drawing_sheet_size)
         self.act_dwg_sheet_delete = a("Delete Sheet", self.drawing_delete_sheet)
@@ -490,14 +491,15 @@ class MainWindow(QMainWindow):
                            ("fcf", "Geometric Tolerance (GD&&T Frame)"), ("datum", "Datum Feature"),
                            ("finish", "Surface Finish"), ("ordinate_x", "Ordinate Dimensions (Horizontal)"),
                            ("ordinate_y", "Ordinate Dimensions (Vertical)"), ("centerline", "Centre Line"),
-                           ("offset_section", "Offset Section View"), ("auxiliary", "Auxiliary View")):
+                           ("offset_section", "Offset Section View"), ("auxiliary", "Auxiliary View"),
+                           ("breakout", "Broken-out Section")):
             act = a(text, lambda t=tool: self.drawing_editor.canvas.set_tool(t), None, True)
             tool_group.addAction(act)
             self._dwg_tools[tool] = act
         self._dwg_tools["select"].setChecked(True)
         self._drawing_actions = [self.act_dwg_save, self.act_dwg_save_as, self.act_dwg_close, self.act_dwg_generate,
                                  self.act_dwg_add_view, self.act_dwg_scale, self.act_dwg_hidden,
-                                 self.act_dwg_sheet_add, self.act_dwg_sheet_size, self.act_dwg_sheet_delete,
+                                 self.act_dwg_unbreak, self.act_dwg_sheet_add, self.act_dwg_sheet_size, self.act_dwg_sheet_delete,
                                  self.act_dwg_callouts, self.act_dwg_parts_list, self.act_dwg_balloon_parts,
                                  self.act_dwg_undo, self.act_dwg_redo, self.act_dwg_delete,
                                  self.act_dwg_edit, self.act_dwg_refresh, self.act_dwg_title, self.act_dwg_style,
@@ -505,7 +507,8 @@ class MainWindow(QMainWindow):
         dwg_menu.addActions([self.act_dwg_new, self.act_dwg_open, self.act_dwg_save, self.act_dwg_save_as,
                              self.act_dwg_close])
         dwg_menu.addSeparator()
-        dwg_menu.addActions([self.act_dwg_generate, self.act_dwg_add_view, self.act_dwg_scale, self.act_dwg_hidden])
+        dwg_menu.addActions([self.act_dwg_generate, self.act_dwg_add_view, self.act_dwg_scale, self.act_dwg_hidden,
+                             self.act_dwg_unbreak])
         dwg_menu.addSeparator()
         dwg_menu.addActions([self.act_dwg_sheet_add, self.act_dwg_sheet_size, self.act_dwg_sheet_delete])
         dwg_menu.addSeparator()
@@ -818,6 +821,7 @@ class MainWindow(QMainWindow):
         g.small(self._dwg_tools["detail"], "Detail", "detail_view")
         g.small(self._dwg_tools["offset_section"], "Offset Section", "section_view")
         g.small(self._dwg_tools["auxiliary"], "Auxiliary", "view_add")
+        g.small(self._dwg_tools["breakout"], "Broken-out", "breakout_view")
         g = dw.group("Sheets")
         g.small(self.act_dwg_sheet_add, "Add Sheet", "sheet_add")
         g.small(self.act_dwg_sheet_size, "Sheet Size", "sheet_size")
@@ -3656,6 +3660,11 @@ class MainWindow(QMainWindow):
         if vid:
             _s, view = self.draft.drawing.find_view(vid)
             self._draft_change(lambda: self.draft.set_view(vid, hidden=not view.hidden))
+
+    def drawing_remove_breakouts(self) -> None:
+        vid = self._selected_view()
+        if vid:
+            self._draft_change(lambda: self.draft.remove_breakouts(vid), "Broken-out sections removed.")
 
     def drawing_add_sheet(self) -> None:
         if self.draft is None:

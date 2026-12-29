@@ -10,6 +10,24 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Drawings: broken-out sections (Drawing tab > Broken-out; Drawing > Remove
+  Broken-out Sections). Click the corners of an area on a front, top or side
+  view and double-click the last; then click the depth in another view of
+  the part (a hole centre there cuts through the hole's middle) or click
+  empty paper and type how far in from the nearest surface. Inside the
+  outline the part is cut away to that depth in the same view and the cut
+  face is hatched; what lies behind shows, and its edges snap for dimensions.
+  A view takes several, each at its own depth; details of the view show them;
+  PDF and DXF carry the hatching. New kernel operation `breakout_view`: the
+  cut is checked (kept + removed volume equals the part) and refused when it
+  removes nothing or the depth is in front of or behind the part. If the part
+  later changes so a break-out no longer cuts, the view is drawn whole.
+  Tested (real kernel): a break-out round an M6 clearance hole in a plate, to
+  the hole's centre picked in the top view, hatches (22 - 8 - 6.6) x 10 mm in
+  two faces and the hole's walls dimension at 6.60; a second by typed depth;
+  DXF read back with four hatch paths; saved and reopened; by clicks in the
+  window. Not checked by hand on a real screen yet. The break outline is
+  drawn as the straight lines clicked, not as a freehand break line.
 - 3D roughing G-code (File > Export 3D Roughing G-code; Export tab): step-down
   levels clear a block of stock (the part's box plus a margin) down to the
   part, leaving an even allowance for the finishing pass, with flat (or ball)

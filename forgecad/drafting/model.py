@@ -83,6 +83,8 @@ class View:
     label: str = ""                    # caption under the view; "" = name and scale
     kind: str = "standard"             # standard | section | detail
     ref: dict = field(default_factory=dict)
+    # standard: {"breakouts": [{"boundary": [[x, y]...] (view coordinates), "depth" (mm along the line of
+    #            sight from the origin, toward the viewer)}]} broken-out sections cut into the view
     # section: {"parent", "p1", "p2" (cutting line in the parent's view coordinates), "flip", "letter"}
     # detail:  {"parent", "center", "radius" (in the parent's view coordinates), "letter"}
 

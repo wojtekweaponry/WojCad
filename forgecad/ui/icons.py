@@ -562,6 +562,15 @@ def _section_view(p):                                                           
         p.drawLine(QPointF(8 + i, 50), QPointF(42 + i, 16))
     p.restore(); _poly(p, [(26, 16), (38, 16), (38, 50), (26, 50)], QColor("white"), OUTLINE, 2)  # noqa: E702
     text(p, "A", 32, 12, 11, CUT)
+def _breakout_view(p):                                                                          # noqa: E302
+    _poly(p, [(6, 14), (58, 14), (58, 52), (6, 52)], QColor("white"), OUTLINE, 2.5)
+    blob = [(18, 22), (34, 19), (46, 26), (44, 40), (30, 46), (17, 38)]
+    _poly(p, blob, QColor("white"), CUT, 1.5)
+    path = QPainterPath(); path.addPolygon(QPolygonF([QPointF(*q) for q in blob])); path.closeSubpath()  # noqa: E702
+    p.save(); p.setClipPath(path); p.setPen(_pen(DARK, 1.5))                                   # noqa: E702
+    for k in range(-40, 60, 6):
+        p.drawLine(QPointF(10 + k, 50), QPointF(44 + k, 16))
+    p.restore()
 def _detail_view(p):                                                                            # noqa: E302
     _poly(p, [(4, 30), (30, 30), (30, 56), (4, 56)], SOLID_TOP, OUTLINE, 2)
     p.setPen(_pen(CUT, 2, True)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(QPointF(26, 34), 8, 8)  # noqa: E702
@@ -603,7 +612,7 @@ DRAW.update({
     "hole_callout": _hole_callout, "note": _note, "leader": _leader, "balloon": _balloon,
     "title_block": _title_block, "pdf": _pdf, "refresh": _refresh, "select": _arrow_select,
     "hidden_lines": _hidden_lines, "view_scale": _view_scale, "close_drawing": _close_drawing, "style": _style,
-    "sheet": _sheet, "section_view": _section_view, "detail_view": _detail_view, "dim_angle": _dim_angle,
+    "sheet": _sheet, "section_view": _section_view, "detail_view": _detail_view, "breakout_view": _breakout_view, "dim_angle": _dim_angle,
 })
 
 

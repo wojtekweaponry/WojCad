@@ -1780,26 +1780,130 @@ class OcctKernel(GeometryKernel):
                 if min(abs((q.X() - o[0]) * n[0] + (q.Y() - o[1]) * n[1] + (q.Z() - o[2]) * n[2] - d)
                        for d in depths) > 1e-6:
                     continue
-                wx = TopExp_Explorer(f, ta.TopAbs_WIRE)
-                while wx.More():
-                    poly = []
-                    we = BRepTools_WireExplorer(TopoDS.Wire_s(wx.Current()), f)
-                    while we.More():
-                        e = we.Current()
-                        c = BRepAdaptor_Curve(e)
-                        t0, t1 = c.FirstParameter(), c.LastParameter()
-                        k = 1 if c.GetType() == GeomAbs_Line else 24
-                        ts = [t0 + (t1 - t0) * i / k for i in range(k + 1)]
-                        if e.Orientation() == ta.TopAbs_REVERSED:
-                            ts.reverse()
-                        for t in ts[:-1]:
-                            p = c.Value(t)
-                            v = np.array([p.X(), p.Y(), p.Z()])
-                            poly.append((float(v @ x), float(v @ y)))
-                        we.Next()
-                    if len(poly) >= 3:
-                        loops.append(poly)
-                    wx.Next()
+                loops += self._face_loops(f, x, y)
+        return visible, hidden, loops
+
+    @staticmethod
+    def _face_loops(f, x, y) -> list:
+        """The wires of a planar face as 2D polygons (curves faceted) in the view axes x, y."""
+        import numpy as np
+        from OCP.BRepTools import BRepTools_WireExplorer
+        loops = []
+        wx = TopExp_Explorer(f, ta.TopAbs_WIRE)
+        while wx.More():
+            poly = []
+            we = BRepTools_WireExplorer(TopoDS.Wire_s(wx.Current()), f)
+            while we.More():
+                e = we.Current()
+                c = BRepAdaptor_Curve(e)
+                t0, t1 = c.FirstParameter(), c.LastParameter()
+                k = 1 if c.GetType() == GeomAbs_Line else 24
+                ts = [t0 + (t1 - t0) * i / k for i in range(k + 1)]
+                if e.Orientation() == ta.TopAbs_REVERSED:
+                    ts.reverse()
+                for t in ts[:-1]:
+                    p = c.Value(t)
+                    v = np.array([p.X(), p.Y(), p.Z()])
+                    poly.append((float(v @ x), float(v @ y)))
+                we.Next()
+            if len(poly) >= 3:
+                loops.append(poly)
+            wx.Next()
+        return loops
+
+    def breakout_view(self, shapes: list[Shape], toward, xdir, cuts) -> tuple[list, list, list]:
+        """A view with broken-out sections: inside each boundary (a closed 2D polygon in
+        the view's coordinates) the material in front of the plane `depth` mm along
+        `toward` from the origin is cut away. (visible, hidden, loops): loops are the
+        outlines of the cut faces at those depths, to hatch."""
+        import numpy as np
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        n = np.array(toward, float)
+        n /= np.linalg.norm(n)
+        x = np.array(xdir, float)
+        x = x - (x @ n) * n
+        x /= np.linalg.norm(x)
+        y = np.cross(n, x)
+        if not shapes:
+            raise KernelError("There is no body to draw.")
+        if not cuts:
+            raise KernelError("A break-out needs an area and a depth.")
+        box = Bnd_Box()
+        for shape in shapes:
+            BRepBndLib.Add_s(shape.native, box)
+        x0, y0, z0, x1, y1, z1 = box.Get()
+        corners = [np.array([a, b, c]) for a in (x0, x1) for b in (y0, y1) for c in (z0, z1)]
+        front = max(float(c @ n) for c in corners)        # the nearest the part comes to the viewer
+        back = min(float(c @ n) for c in corners)
+        work = [[s.native, []] for s in shapes]           # each body with its cut faces so far
+        removed = 0.0
+        for boundary, depth in cuts:
+            depth = float(depth)
+            pts = [np.array([float(q[0]), float(q[1])]) for q in boundary]
+            area = 0.5 * sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
+            if len(pts) < 3 or abs(area) < 1e-9:
+                raise KernelError("The break-out area needs at least three corners that enclose some area.")
+            if front - depth < 1e-6:
+                raise KernelError("The break-out depth is in front of the part: nothing to cut away.")
+            if depth - back < 1e-6:
+                raise KernelError("The break-out depth is behind the part: it would cut right through. "
+                                  "Pick a depth inside the part.")
+            if area < 0:
+                pts.reverse()
+            after = []
+            for native, faces in work:
+                poly = BRepBuilderAPI_MakePolygon()
+                for q in pts:
+                    poly.Add(gp_Pnt(*(q[0] * x + q[1] * y + depth * n)))
+                poly.Close()
+                if not poly.IsDone():
+                    raise KernelError("The break-out area could not be built from those corners.")
+                cap = BRepBuilderAPI_MakeFace(poly.Wire(), True).Face()
+                if not BRepCheck_Analyzer(cap).IsValid():
+                    raise KernelError("The break-out outline crosses itself.")
+                prism = BRepPrimAPI_MakePrism(cap, gp_Vec(*(n * (front - depth + 1.0)))).Shape()
+                before = self._volume(native)
+                op = BRepAlgoAPI_Cut(native, prism)
+                if not op.IsDone():
+                    raise KernelError("OCCT could not cut the part for the break-out.")
+                result = op.Shape()
+                left = self._volume(result)
+                if before - left < 1e-9:                  # this body is not touched
+                    after.append([native, faces])
+                    continue
+                if not BRepCheck_Analyzer(result).IsValid():
+                    raise KernelError("The break-out left an invalid shape; try a simpler outline.")
+                common = BRepAlgoAPI_Common(native, prism)
+                if not common.IsDone():
+                    raise KernelError("OCCT could not check the break-out.")
+                gone = self._volume(common.Shape())
+                if abs(before - left - gone) > 1e-6 * max(1.0, before):
+                    raise KernelError("The break-out failed its volume check (kept + removed does not equal "
+                                      "the part).")
+                removed += gone
+                present = TopTools_IndexedMapOfShape()
+                TopExp.MapShapes_s(result, ta.TopAbs_FACE, present)
+                tracked = []
+                for f in faces + [cap]:
+                    if op.IsDeleted(f):
+                        continue
+                    pieces = [TopoDS.Face_s(q) for q in op.Modified(f)] or [f]
+                    tracked += [q for q in pieces if present.Contains(q)]
+                if left > 1e-9:
+                    after.append([result, tracked])
+            work = after
+        if removed < 1e-9:
+            raise KernelError("The break-out cuts nothing away: draw it over the part and pick a depth inside it.")
+        if not work:
+            raise KernelError("The break-out removes the whole part.")
+        visible, hidden = self.projected_view([Shape(w) for w, _f in work], (tuple(n), tuple(x)))
+        loops = []
+        for _w, faces in work:
+            for f in faces:
+                loops += self._face_loops(f, x, y)
         return visible, hidden, loops
 
     def _select_edges(self, shape: Shape, edges: dict) -> list:

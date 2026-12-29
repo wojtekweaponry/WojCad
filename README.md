@@ -220,8 +220,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
   sheet or together), US title block and revision history, inch (.xxx) or
   mm; snapped smart/horizontal/vertical/aligned, radius, diameter and angle
   dimensions; hole callouts with count, THRU/depth, counterbores and thread
-  sizes (all holes in one click); notes, leaders, balloons; section views
-  with hatching, detail views; parts lists and part balloons for assemblies;
+  sizes (all holes in one click); notes, leaders, balloons; section, offset-section
+  and broken-out section views with hatching, detail views; parts lists and part balloons for assemblies;
   dimensions follow the part on refresh; PDF (one page per sheet) and DXF.
 - Export sets: STEP, IGES, STL, 3MF, 3DM and a drawing written together,
   each verified, with dated backups, optionally on every save.
@@ -256,7 +256,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - 2D profile G-code has no router (Z / tool-radius) mode; 3D roughing
   plunges straight down (no ramps or helical entry yet) and has no rest
   machining.
-- Drawings: no broken-out or revolved sections; offset sections show a line
+- Drawings: no revolved sections; broken-out sections have straight break
+  lines (no freehand or spline outline); offset sections show a line
   where the cut steps; auxiliary views are drawn level, not turned to line up
   with the edge they look at.
 - Assemblies: motion studies drive one mate at a time (no gear, cam or path

@@ -402,6 +402,36 @@ class FakeKernel(GeometryKernel):
     def section_view(self, shapes, toward, xdir, origin, steps=None):
         raise KernelError("The test kernel cannot draw sections.")
 
+    def breakout_view(self, shapes, toward, xdir, cuts):
+        """Stand-in: each body's box outline from that side; a cut face is the part of
+        its boundary's box that lies over the body, when the depth is inside the body."""
+        n, x = list(toward), list(xdir)
+        y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]]
+        dot = lambda a, b: sum(a[i] * b[i] for i in range(3))                     # noqa: E731
+        visible, loops = [], []
+        for shape in shapes:
+            b = shape.native["bbox"]
+            corners = [(cx, cy, cz) for cx in (b[0], b[3]) for cy in (b[1], b[4]) for cz in (b[2], b[5])]
+            us, vs, ds = ([dot(c, a) for c in corners] for a in (x, y, n))
+            c = [(min(us), min(vs)), (max(us), min(vs)), (max(us), max(vs)), (min(us), max(vs))]
+            visible += [("line", c[k], c[(k + 1) % 4]) for k in range(4)]
+            for boundary, depth in cuts:
+                if len(boundary) < 3:
+                    raise KernelError("The break-out area needs at least three corners that enclose some area.")
+                if depth >= max(ds):
+                    raise KernelError("The break-out depth is in front of the part: nothing to cut away.")
+                if depth <= min(ds):
+                    raise KernelError("The break-out depth is behind the part: it would cut right through. "
+                                      "Pick a depth inside the part.")
+                u0, u1 = max(min(us), min(q[0] for q in boundary)), min(max(us), max(q[0] for q in boundary))
+                v0, v1 = max(min(vs), min(q[1] for q in boundary)), min(max(vs), max(q[1] for q in boundary))
+                if u1 - u0 > 1e-9 and v1 - v0 > 1e-9 and min(ds) < depth < max(ds):
+                    loops.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
+                    visible += [("line", loops[-1][k], loops[-1][(k + 1) % 4]) for k in range(4)]
+        if not loops:
+            raise KernelError("The break-out cuts nothing away: draw it over the part and pick a depth inside it.")
+        return visible, [], loops
+
     def face_profile(self, face):
         raise KernelError("Picking is not available in the test kernel.")
 

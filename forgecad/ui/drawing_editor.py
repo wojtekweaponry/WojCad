@@ -29,7 +29,7 @@ from forgecad.drafting.render import paper_transform, render_sheet
 
 TOOLS = ("select", "dimension", "horizontal", "vertical", "aligned", "radius", "diameter", "hole", "note",
          "leader", "balloon", "angle", "section", "detail", "fcf", "datum", "finish", "ordinate_x", "ordinate_y",
-         "centerline", "offset_section", "auxiliary")
+         "centerline", "offset_section", "auxiliary", "breakout")
 PROMPTS = {
     "select": "Select: click a dimension, note or view; drag to move; Delete removes; double-click edits text.",
     "dimension": "Dimension: click the first point (ends, midpoints and centres snap).",
@@ -53,6 +53,8 @@ PROMPTS = {
     "centerline": "Centre line: click the first of two parallel edges.",
     "offset_section": "Offset section: click the corners of a stepped cutting line (cut, step, cut...); "
                       "double-click the last corner, then click where the section goes.",
+    "breakout": "Broken-out section: click the corners of the area to cut away on a view; double-click the "
+                "last corner, then click the depth in another view (a hole centre snaps) or on empty paper to type it.",
     "auxiliary": "Auxiliary view: click the sloped edge, then where the view goes (on the side it looks from).",
 }
 
@@ -147,6 +149,15 @@ class SheetCanvas(QWidget):
         p.save()
         paper_transform(p, self.sheet, self.width(), self.height(), self.zoom, self.pan)
         render_sheet(p, self.session, self.sheet, self.selected, self._snap, self._preview)
+        if self.tool == "breakout" and self._clicks:             # the outline so far
+            from PySide6.QtCore import QPointF
+            from PySide6.QtGui import QPen
+            pts = [QPointF(*q) for q in self._clicks if q != "end"]
+            if "end" in self._clicks:
+                pts.append(pts[0])
+            p.setPen(QPen(QColor("#1e88e5"), 0.4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolyline(pts)
         if self.selected_view:
             for v in self.sheet.views:
                 if v.id == self.selected_view:
@@ -330,6 +341,35 @@ class SheetCanvas(QWidget):
                 else:
                     self._clicks.append((x, y))
                     self.message.emit(f"Corner {len(self._clicks)}: click the next corner; double-click the last.")
+            elif self.tool == "breakout":
+                if self._clicks and self._clicks[-1] == "end":
+                    pts = self._clicks[:-1]
+                    if self.session.view_at(sheet, x, y) is None:        # empty paper: type the depth
+                        inch = self.session.drawing.style.units == "inch"
+                        text = self.ask_text(f"Break-out depth from the nearest surface ({'inch' if inch else 'mm'})")
+                        if text is None:
+                            return
+                        try:
+                            depth = float(text) * (25.4 if inch else 1.0)
+                        except ValueError:
+                            self.message.emit("Type the depth as a number, or click it in another view.")
+                            return
+                        v = self.session.add_breakout(sheet, pts, depth=depth)
+                    else:
+                        v = self.session.add_breakout(sheet, pts, depth_at=(x, y), reach=self.reach())
+                    self._clicks = []
+                    self.selected, self.selected_view = "", v.id
+                    self.changed.emit()
+                    self.message.emit("Added a broken-out section. Drawing > Remove Broken-out Sections takes it off.")
+                elif double:
+                    if not self._clicks or self._clicks[-1] != (x, y):
+                        self._clicks.append((x, y))
+                    self._clicks.append("end")
+                    self.message.emit("Click the depth in another view (a hole centre snaps), or on empty paper to "
+                                      "type it.")
+                else:
+                    self._clicks.append((x, y))
+                    self.message.emit(f"Corner {len(self._clicks)}: click the next corner; double-click the last.")
             elif self.tool == "auxiliary":
                 if not self._clicks:
                     self._clicks.append((x, y))
@@ -481,7 +521,7 @@ class SheetCanvas(QWidget):
             self.click(x, y)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if self.tool == "offset_section" and event.button() == Qt.MouseButton.LeftButton:
+        if self.tool in ("offset_section", "breakout") and event.button() == Qt.MouseButton.LeftButton:
             x, y = self.to_paper_point(event.position().x(), event.position().y())
             self.click(x, y, double=True)
             return

@@ -107,6 +107,12 @@ class DraftSession:
 
     def _geometry(self, v: View):
         if v.kind == "standard":
+            v.ref.pop("problem", None)
+            if v.ref.get("breakouts"):
+                try:
+                    return self._broken_out(v)
+                except KernelError as exc:           # the part changed under it: show the view whole
+                    v.ref["problem"] = str(exc)
             return view_geometry(*self.projection(v.orient))
         parent = self.geoms[v.ref["parent"]]
         if v.kind == "detail":
@@ -141,6 +147,37 @@ class DraftSession:
         g = view_geometry(visible, hidden)
         g.hatch = loops
         return g
+
+    def _broken_out(self, v: View):
+        """A standard view with its broken-out sections cut in, the cut faces hatched."""
+        cuts = [(tuple(tuple(q) for q in b["boundary"]), float(b["depth"])) for b in v.ref["breakouts"]]
+        key = ("breakout", v.orient, tuple(cuts))
+        if key not in self._projections:
+            from forgecad.drafting.curves import recognise
+            from forgecad.exchange.drawing import clean
+            toward, xdir = (_v(c) for c in DRAWING_VIEWS[v.orient])
+            visible, hidden, loops = self.kernel.breakout_view(self.shapes, tuple(toward), tuple(xdir),
+                                                               [(list(b), d) for b, d in cuts])
+            visible, hidden = clean(recognise(visible), recognise(hidden))
+            self._projections[key] = (visible, hidden, loops)
+        visible, hidden, loops = self._projections[key]
+        g = view_geometry(visible, hidden)
+        g.hatch = loops
+        return g
+
+    def part_front(self, orient: str) -> float:
+        """How far along the view's line of sight (toward the viewer) the part comes: the
+        depth of its nearest point, read from a view square to this one."""
+        toward = _v(DRAWING_VIEWS[orient][0])
+        for other in ORTHO:
+            t, xd = (_v(c) for c in DRAWING_VIEWS[other])
+            if abs(sum(t[i] * toward[i] for i in range(3))) > 1e-9:
+                continue
+            yd = _cross(t, xd)
+            b = view_geometry(*self.projection(other)).bounds
+            ax, ay = (sum(a[i] * toward[i] for i in range(3)) for a in (xd, yd))
+            return max(x * ax + y * ay for x in (b[0], b[2]) for y in (b[1], b[3]))
+        raise DrawingError("Broken-out sections go on a front, top or side view.")
 
     @staticmethod
     def section_plane(ref: dict):
@@ -358,6 +395,60 @@ class DraftSession:
             v.origin = [at[0] - (b[0] + b[2]) / 2 * v.scale, at[1] - (b[1] + b[3]) / 2 * v.scale]
             return v
         return self.change(run)
+
+    def add_breakout(self, sheet: Sheet, points, depth_at=None, depth: float | None = None,
+                     reach: float = 3.0) -> View:
+        """A broken-out section: inside the closed outline `points`, drawn on a front, top
+        or side view, the part is cut away down to a depth and the cut face hatched, in
+        that same view. The depth is either `depth` mm into the part from its surface
+        nearest the viewer, or the level of `depth_at`, a point picked in another view
+        that shows this one edge-on (a hole centre there cuts through the hole's middle)."""
+        if len(points) < 3:
+            raise DrawingError("A broken-out section needs an outline of at least three corners.")
+        if (depth is None) == (depth_at is None):
+            raise DrawingError("Give the break-out one depth: a distance, or a point in another view.")
+        cx = sum(p[0] for p in points) / len(points)
+        cy = sum(p[1] for p in points) / len(points)
+        parent = self.view_at(sheet, cx, cy, pad=5.0) or self.view_at(sheet, *points[0], pad=5.0)
+        if parent is None:
+            raise DrawingError("Draw the break-out outline on a view.")
+        if parent.kind != "standard" or parent.orient not in ORTHO:
+            raise DrawingError("Broken-out sections go on a front, top or side view.")
+        boundary = [list(to_view(parent, *p)) for p in points]
+        toward = _v(DRAWING_VIEWS[parent.orient][0])
+        if depth is not None:
+            if not float(depth) > 0:
+                raise DrawingError("The break-out depth must be greater than zero.")
+            level = self.part_front(parent.orient) - float(depth)
+        else:
+            hit = self.snap(sheet, *depth_at, reach)
+            other = hit[0] if hit else self.view_at(sheet, *depth_at, pad=5.0)
+            if other is None or other.id == parent.id:
+                raise DrawingError("Pick the depth in another view of the part, one that shows this view edge-on.")
+            if other.kind != "standard" or other.orient not in ORTHO:
+                raise DrawingError("Pick the depth in a front, top or side view.")
+            t, xd = (_v(c) for c in DRAWING_VIEWS[other.orient])
+            if abs(sum(t[i] * toward[i] for i in range(3))) > 1e-9:
+                raise DrawingError("That view looks the same way as the break-out's view, so it shows no depth: "
+                                   "pick the depth in a view square to it.")
+            yd = _cross(t, xd)
+            q = hit[1][:2] if hit else to_view(other, *depth_at)
+            level = sum((q[0] * xd[i] + q[1] * yd[i]) * toward[i] for i in range(3))
+
+        def run():
+            parent.ref.setdefault("breakouts", []).append({"boundary": boundary, "depth": float(level)})
+            self.geoms[parent.id] = self._broken_out(parent)       # refuses here, before it is kept
+            return parent
+        return self.change(run)
+
+    def remove_breakouts(self, view_id: str) -> int:
+        """Take the broken-out sections off a view; returns how many there were."""
+        _sheet, view = self.drawing.find_view(view_id)
+        count = len(view.ref.get("breakouts", []))
+        if not count:
+            raise DrawingError("That view has no broken-out section.")
+        self.change(lambda: view.ref.pop("breakouts"))
+        return count
 
     def add_auxiliary_view(self, sheet: Sheet, pick, at, reach: float = 3.0) -> View:
         """An auxiliary view: looking square onto a sloped face, seen edge-on as the straight
