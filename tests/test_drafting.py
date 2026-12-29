@@ -421,3 +421,52 @@ def test_gdt_datum_finish_ordinate_and_centerline_on_occt(occt_kernel, tmp_path)
     assert again.detached == 0
     ann = next(a for a in again.drawing.sheets[0].annotations if a["type"] == "ordinate")
     assert label(again.drawing, ann) == ["0", "15.00", "40.00"]
+
+
+def test_offset_section_auxiliary_view_and_frame_edit_on_occt(occt_kernel, tmp_path):
+    s = Session(occt_kernel)
+    sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
+    s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 60.0, "y2": 30.0})
+    body = s.execute_dict({"command": "create_extrude", "sketch_id": sid, "distance": 10.0})["feature_id"]
+    s.execute_dict({"command": "create_fillet", "target": body, "size": 5.0, "chamfer": True,
+                    "edges": {"select": "parallel", "axis": "Z", "within": [59, 29, -1, 61, 31, 11]}})
+    top = s.execute_dict({"command": "create_sketch", "plane": "XY", "offset": 10.0})["feature_id"]
+    for cx, cy in ((15.0, 10.0), (40.0, 20.0)):
+        s.execute_dict({"command": "sketch_add_circle", "sketch_id": top, "cx": cx, "cy": cy, "radius": 1.0})
+    s.execute_dict({"command": "create_hole", "sketch_id": top, "target": s.document.bodies()[-1].id, "size": "M6"})
+    s.save(str(tmp_path / "p.fcad"))
+    ds = drawing_for_part(occt_kernel, str(tmp_path / "p.fcad"), str(tmp_path / "p.fcdrw"), orients=("top",),
+                          size="C", units="mm")
+    sheet = ds.drawing.sheets[0]
+    tv = sheet.views[0]
+    P = lambda x, y: to_paper(tv, x, y)                                       # noqa: E731
+    # stepped line through both holes: along y = 10, step at x = 28, along y = 20
+    with pytest.raises(DrawingError, match="cut, step, cut"):
+        ds.add_offset_section(sheet, [P(-5, 10), P(28, 10), P(28, 20)], P(30, -30))
+    with pytest.raises(DrawingError, match="square to it"):
+        ds.add_offset_section(sheet, [P(-5, 10), P(28, 10), P(35, 20), P(65, 20)], P(30, -30))
+    sec = ds.add_offset_section(sheet, [P(-5, 10), P(28, 10), P(28, 20), P(65, 20)], P(30, -40))
+    g = ds.geoms[sec.id]
+    assert len(g.hatch) == 4                          # material either side of each hole
+    xs = {round(abs(p[0]), 3) for p in g.points if p[2] == "end"}
+    assert {11.7, 18.3, 36.7, 43.3} <= xs             # both 6.6 mm holes cut through their middles
+    # an auxiliary view square onto the chamfer (the sloped line at the top view's corner)
+    with pytest.raises(DrawingError, match="level or upright"):
+        ds.add_auxiliary_view(sheet, P(30, 0), P(30, -80))
+    aux = ds.add_auxiliary_view(sheet, P(57.5, 27.5), P(100, 60))
+    ag = ds.geoms[aux.id]
+    assert ag.bounds[3] - ag.bounds[1] == pytest.approx(10.0)          # the part's height, true size
+    lengths = [math.hypot(e[2][0] - e[1][0], e[2][1] - e[1][1]) for e in ag.lines()]
+    assert any(abs(L - 5 * math.sqrt(2)) < 1e-6 for L in lengths)     # the chamfer face, true width
+    # edit a frame in place
+    fr = ds.add_fcf(sheet, "flatness", "0.05", (P(70, 40)[0], P(70, 40)[1]))
+    ds.edit_fcf(fr["id"], "perpendicularity", "0.02", datums=["a"])
+    assert label(ds.drawing, ds.find(fr["id"])[1]) == ["0.02", "A"]
+    with pytest.raises(DrawingError, match="datum"):
+        ds.edit_fcf(fr["id"], "position", "0.1")
+    from forgecad.drafting.export import export_dxf, export_pdf
+    assert export_pdf(ds, str(tmp_path / "p.pdf"))["pages"] == 1
+    export_dxf(ds, str(tmp_path / "p.dxf"))
+    save_drawing(ds.drawing, str(tmp_path / "p.fcdrw"))
+    again = DraftSession(occt_kernel, load_drawing(str(tmp_path / "p.fcdrw")))
+    assert len(again.geoms[sec.id].hatch) == 4 and again.geoms[aux.id].bounds == pytest.approx(ag.bounds)

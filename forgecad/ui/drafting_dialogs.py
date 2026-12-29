@@ -156,7 +156,7 @@ class FcfDialog(QDialog):
     """A geometric tolerance: characteristic, tolerance, diameter zone, material modifier,
     up to three datums, and whether it has a leader."""
 
-    def __init__(self, parent=None, units: str = "inch"):
+    def __init__(self, parent=None, units: str = "inch", current: dict | None = None):
         super().__init__(parent)
         from forgecad.drafting.model import GDT
         self.setWindowTitle("Geometric tolerance")
@@ -182,6 +182,14 @@ class FcfDialog(QDialog):
         form.addRow("", self.leader)
         self.symbol.currentIndexChanged.connect(self._sync)
         self._sync()
+        if current:                                   # editing a frame: start from its values
+            self.symbol.setCurrentIndex(self.symbol.findData(current["symbol"]))
+            self.tolerance.setText(current.get("tol", ""))
+            self.diameter.setChecked(bool(current.get("dia")))
+            self.modifier.setCurrentIndex(self.modifier.findData(current.get("mod", "")))
+            for edit, d in zip(self.datums, list(current.get("datums", [])) + ["", "", ""]):
+                edit.setText(d)
+            self.leader.setVisible(False)
         _buttons(self, form)
 
     def _sync(self) -> None:

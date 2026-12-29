@@ -480,7 +480,8 @@ class MainWindow(QMainWindow):
                            ("angle", "Angle Dimension"), ("section", "Section View"), ("detail", "Detail View"),
                            ("fcf", "Geometric Tolerance (GD&&T Frame)"), ("datum", "Datum Feature"),
                            ("finish", "Surface Finish"), ("ordinate_x", "Ordinate Dimensions (Horizontal)"),
-                           ("ordinate_y", "Ordinate Dimensions (Vertical)"), ("centerline", "Centre Line")):
+                           ("ordinate_y", "Ordinate Dimensions (Vertical)"), ("centerline", "Centre Line"),
+                           ("offset_section", "Offset Section View"), ("auxiliary", "Auxiliary View")):
             act = a(text, lambda t=tool: self.drawing_editor.canvas.set_tool(t), None, True)
             tool_group.addAction(act)
             self._dwg_tools[tool] = act
@@ -799,6 +800,8 @@ class MainWindow(QMainWindow):
         g.small(self.act_dwg_hidden, "Hidden Lines", "hidden_lines")
         g.small(self._dwg_tools["section"], "Section", "section_view")
         g.small(self._dwg_tools["detail"], "Detail", "detail_view")
+        g.small(self._dwg_tools["offset_section"], "Offset Section", "section_view")
+        g.small(self._dwg_tools["auxiliary"], "Auxiliary", "view_add")
         g = dw.group("Sheets")
         g.small(self.act_dwg_sheet_add, "Add Sheet", "sheet_add")
         g.small(self.act_dwg_sheet_size, "Sheet Size", "sheet_size")
@@ -3151,10 +3154,10 @@ class MainWindow(QMainWindow):
     def draft(self):
         return self.drawing_editor.session
 
-    def _ask_fcf(self):
+    def _ask_fcf(self, current=None):
         from forgecad.ui.drafting_dialogs import FcfDialog
         session = self.drawing_editor.session
-        dlg = FcfDialog(self, session.drawing.style.units if session else "inch")
+        dlg = FcfDialog(self, session.drawing.style.units if session else "inch", current)
         return dlg.values() if dlg.exec() else None
 
     def _ask_thread(self):

@@ -94,7 +94,7 @@ class DraftSession:
             self.load_part()
         self.geoms = {}
         views = [v for s in self.drawing.sheets for v in s.views]
-        for kind in ("standard", "section", "detail"):          # parents before the views made from them
+        for kind in ("standard", "section", "auxiliary", "detail"):   # parents before views made from them
             for v in views:
                 if v.kind == kind:
                     try:
@@ -119,12 +119,22 @@ class DraftSession:
             g.clip = (cx, cy, r)
             g.bounds = (cx - r, cy - r, cx + r, cy + r)
             return g
-        key = ("section", v.ref["parent_orient"], tuple(v.ref["p1"]), tuple(v.ref["p2"]), bool(v.ref.get("flip")))
+        if v.kind == "auxiliary":
+            key = ("aux", tuple(v.ref["toward"]), tuple(v.ref["xdir"]))
+            if key not in self._projections:
+                from forgecad.drafting.curves import recognise
+                from forgecad.exchange.drawing import clean
+                visible, hidden = self.kernel.projected_view(self.shapes, (tuple(v.ref["toward"]), tuple(v.ref["xdir"])))
+                self._projections[key] = clean(recognise(visible), recognise(hidden))
+            return view_geometry(*self._projections[key])
+        key = ("section", v.ref["parent_orient"], tuple(v.ref["p1"]), tuple(v.ref["p2"]), bool(v.ref.get("flip")),
+               tuple(tuple(p) for p in v.ref.get("path", [])))
         if key not in self._projections:
             from forgecad.drafting.curves import recognise
             from forgecad.exchange.drawing import clean
             toward, xdir, origin = self.section_plane(v.ref)
-            visible, hidden, loops = self.kernel.section_view(self.shapes, toward, xdir, origin)
+            steps = self.section_steps(v.ref, toward, xdir, origin) if v.ref.get("path") else None
+            visible, hidden, loops = self.kernel.section_view(self.shapes, toward, xdir, origin, steps)
             visible, hidden = clean(recognise(visible), recognise(hidden))
             self._projections[key] = (visible, hidden, loops)
         visible, hidden, loops = self._projections[key]
@@ -151,6 +161,29 @@ class DraftSession:
         if sum(y[i] * up[i] for i in range(3)) < 0:
             L = [-c for c in L]
         return tuple(n), tuple(L), tuple(p1)
+
+    @staticmethod
+    def section_steps(ref: dict, toward, xdir, origin) -> list:
+        """[(depth, lo, hi)] of an offset section's cutting segments (see GeometryKernel.
+        section_view), from its stepped line `path` in the parent view."""
+        t, xd = (_v(c) for c in DRAWING_VIEWS[ref["parent_orient"]])
+        yd = _cross(t, xd)
+        pts = [[p[0] * xd[i] + p[1] * yd[i] for i in range(3)] for p in ref["path"]]
+        dot = lambda a, b: sum(a[i] * b[i] for i in range(3))                      # noqa: E731
+        rel = [[q[i] - origin[i] for i in range(3)] for q in pts]
+        cuts = []
+        for a, b in zip(rel, rel[1:]):
+            d = [b[i] - a[i] for i in range(3)]
+            if abs(dot(d, toward)) < 1e-9 * max(1.0, math.sqrt(dot(d, d))):      # runs across: a cutting segment
+                lo, hi = sorted((dot(a, xdir), dot(b, xdir)))
+                cuts.append([dot(a, toward), lo, hi])
+        cuts.sort(key=lambda c: c[1])
+        steps = []
+        for k, (depth, lo, hi) in enumerate(cuts):
+            left = None if k == 0 else (cuts[k - 1][2] + lo) / 2
+            right = None if k == len(cuts) - 1 else (hi + cuts[k + 1][1]) / 2
+            steps.append((depth, left, right))
+        return steps
 
     def weight_text(self) -> str:
         try:
@@ -276,6 +309,92 @@ class DraftSession:
             ref = {"parent": parent.id, "parent_orient": parent.orient, "p1": ends[0], "p2": ends[1],
                    "flip": bool(flip), "letter": next_letter(self.drawing)}
             v = View(new_id(), parent.orient, parent.scale, [0.0, 0.0], hidden=False, kind="section", ref=ref)
+            sheet.views.append(v)
+            self.geoms[v.id] = self._geometry(v)
+            b = self.geoms[v.id].bounds
+            v.origin = [at[0] - (b[0] + b[2]) / 2 * v.scale, at[1] - (b[1] + b[3]) / 2 * v.scale]
+            return v
+        return self.change(run)
+
+    def add_offset_section(self, sheet: Sheet, points, at, flip: bool = False, reach: float = 3.0) -> View:
+        """An offset (stepped) section: a cutting line of several segments across an
+        orthographic view, each segment along or square to the first (the square ones are
+        the steps). Each along-segment cuts at its own depth; ends snap to geometry."""
+        from forgecad.drafting.model import next_letter
+        if len(points) < 4:
+            raise DrawingError("An offset section needs at least three segments: cut, step, cut.")
+        mid = ((points[0][0] + points[1][0]) / 2, (points[0][1] + points[1][1]) / 2)
+        parent = self.view_at(sheet, *mid, pad=5.0) or self.view_at(sheet, *points[1], pad=5.0)
+        if parent is None or parent.kind != "standard" or parent.orient not in ORTHO:
+            raise DrawingError("Draw the section line across a front, top or side view.")
+        pts = []
+        for p in points:
+            hit = self.snap(sheet, *p, reach)
+            pts.append(list(hit[1][:2]) if hit and hit[0].id == parent.id else list(to_view(parent, *p)))
+        d0 = (pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])
+        n0 = math.hypot(*d0)
+        if n0 < 1e-6:
+            raise DrawingError("The section line needs two different ends.")
+        for k, (a, b) in enumerate(zip(pts, pts[1:])):
+            d = (b[0] - a[0], b[1] - a[1])
+            n = math.hypot(*d)
+            if n < 1e-6:
+                raise DrawingError("Two points of the section line are the same.")
+            cross = abs(d[0] * d0[1] - d[1] * d0[0]) / (n * n0)
+            along = abs(d[0] * d0[0] + d[1] * d0[1]) / (n * n0)
+            if min(cross, along) > 1e-3:
+                raise DrawingError("Each part of an offset section line runs along the first part or square to it.")
+            if (k % 2 == 0) != (cross < 1e-3):
+                raise DrawingError("An offset section line goes cut, step, cut...: along the first part, then "
+                                   "square to it, in turn.")
+
+        def run():
+            ref = {"parent": parent.id, "parent_orient": parent.orient, "p1": pts[0], "p2": pts[1],
+                   "path": pts, "flip": bool(flip), "letter": next_letter(self.drawing)}
+            v = View(new_id(), parent.orient, parent.scale, [0.0, 0.0], hidden=False, kind="section", ref=ref)
+            sheet.views.append(v)
+            self.geoms[v.id] = self._geometry(v)
+            b = self.geoms[v.id].bounds
+            v.origin = [at[0] - (b[0] + b[2]) / 2 * v.scale, at[1] - (b[1] + b[3]) / 2 * v.scale]
+            return v
+        return self.change(run)
+
+    def add_auxiliary_view(self, sheet: Sheet, pick, at, reach: float = 3.0) -> View:
+        """An auxiliary view: looking square onto a sloped face, seen edge-on as the straight
+        edge picked in an orthographic view, from the side the view is placed on (drawn with
+        that edge horizontal), so the face shows at its true shape and size."""
+        from forgecad.drafting.model import nearest_line, next_letter
+        parent = None
+        for v in sheet.views:
+            if v.kind == "standard" and v.orient in ORTHO:
+                hit = nearest_line(self.geoms[v.id], *to_view(v, *pick), reach / v.scale)
+                if hit is not None:
+                    parent, line = v, hit
+                    break
+        if parent is None:
+            raise DrawingError("Click a straight edge in a front, top or side view.")
+        (x1, y1), (x2, y2) = line
+        ex, ey = x2 - x1, y2 - y1
+        n = math.hypot(ex, ey)
+        ex, ey = ex / n, ey / n
+        if abs(ex) < 1e-9 or abs(ey) < 1e-9:
+            raise DrawingError("That edge is level or upright: the standard views already show that face square on.")
+        t, xd = (_v(c) for c in DRAWING_VIEWS[parent.orient])
+        yd = _cross(t, xd)
+        side = to_view(parent, *at)
+        nx, ny = -ey, ex
+        if (side[0] - (x1 + x2) / 2) * nx + (side[1] - (y1 + y2) / 2) * ny < 0:
+            nx, ny = -nx, -ny
+        if ex < 0:
+            ex, ey = -ex, -ey
+        toward = tuple(nx * xd[i] + ny * yd[i] for i in range(3))
+        xdir = tuple(ex * xd[i] + ey * yd[i] for i in range(3))
+
+        def run():
+            ref = {"parent": parent.id, "parent_orient": parent.orient, "edge": [list(line[0]), list(line[1])],
+                   "toward": list(toward), "xdir": list(xdir), "letter": next_letter(self.drawing)}
+            v = View(new_id(), parent.orient, parent.scale, [0.0, 0.0], hidden=parent.hidden, kind="auxiliary",
+                     ref=ref)
             sheet.views.append(v)
             self.geoms[v.id] = self._geometry(v)
             b = self.geoms[v.id].bounds
@@ -823,6 +942,30 @@ class DraftSession:
                 _s, view = self.drawing.find_view(ann["view"])
                 ann["at"] = list(to_view(view, *sheet_point))
         self.change(run)
+
+    def edit_fcf(self, ann_id: str, symbol: str, tolerance, diameter: bool = False, modifier: str = "",
+                 datums=()) -> dict:
+        """Change a geometric tolerance frame in place (same checks as adding one)."""
+        from forgecad.drafting.model import GDT, GDT_NEEDS_DATUM
+        sheet, ann = self.find(ann_id)
+        if ann["type"] != "fcf":
+            raise DrawingError("That is not a geometric tolerance frame.")
+        if symbol not in GDT:
+            raise DrawingError("Choose a tolerance type: " + ", ".join(GDT.values()) + ".")
+        text = str(tolerance).strip()
+        try:
+            if float(text) <= 0:
+                raise ValueError
+        except ValueError:
+            raise DrawingError("The tolerance is a positive number, e.g. .005 or 0.1.") from None
+        datums = [str(d).strip().upper() for d in datums if str(d).strip()]
+        if symbol in GDT_NEEDS_DATUM and not datums:
+            raise DrawingError(f"{GDT[symbol]} is measured from a datum: name at least one (A, B, C).")
+        if modifier not in ("", "M", "L"):
+            raise DrawingError("The material modifier is M (maximum), L (least) or none.")
+        self.change(lambda: ann.update(symbol=symbol, tol=text, dia=bool(diameter), mod=modifier,
+                                       datums=datums[:3], override=None))
+        return ann
 
     def edit_annotation(self, ann_id: str, **changes) -> None:
         sheet, ann = self.find(ann_id)

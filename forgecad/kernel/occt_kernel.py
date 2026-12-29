@@ -1641,7 +1641,7 @@ class OcctKernel(GeometryKernel):
             raise KernelError(f"The {view} view came out empty.")
         return visible, hidden
 
-    def section_view(self, shapes: list[Shape], toward, xdir, origin) -> tuple[list, list, list]:
+    def section_view(self, shapes: list[Shape], toward, xdir, origin, steps=None) -> tuple[list, list, list]:
         """Cut the shapes by the plane through `origin` facing `toward`, keep what lies
         behind it, and project that: (visible, hidden, loops) where loops are the cut
         faces' boundaries as 2D polygons (to hatch), in the same view coordinates."""
@@ -1655,17 +1655,44 @@ class OcctKernel(GeometryKernel):
         x /= np.linalg.norm(x)
         y = np.cross(n, x)
         o = np.array(origin, float)
-        face = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(*o), gp_Dir(*n))).Face()
-        behind = gp_Pnt(*(o - n))
         kept = []
-        for shape in shapes:
-            half = BRepPrimAPI_MakeHalfSpace(face, behind).Solid()
-            op = BRepAlgoAPI_Common(shape.native, half)
-            if not op.IsDone():
-                raise KernelError("OCCT could not cut the part for the section.")
-            result = op.Shape()
-            if self._volume(result) > 1e-9:
-                kept.append(Shape(result))
+        depths = [0.0]
+        if steps:
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+            from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+            from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+            big = 1e5
+            depths = [float(d) for d, _lo, _hi in steps]
+            for shape in shapes:
+                pieces = []
+                for d, lo, hi in steps:
+                    lo = -big if lo is None else float(lo)
+                    hi = big if hi is None else float(hi)
+                    corner = o + lo * x - big * y - big * n
+                    box = BRepPrimAPI_MakeBox(gp_Ax2(gp_Pnt(*corner), gp_Dir(*n), gp_Dir(*x)),
+                                              hi - lo, 2 * big, big + d).Solid()
+                    op = BRepAlgoAPI_Common(shape.native, box)
+                    if not op.IsDone():
+                        raise KernelError("OCCT could not cut the part for the section.")
+                    if self._volume(op.Shape()) > 1e-9:
+                        pieces.append(Shape(op.Shape()))
+                if not pieces:
+                    continue
+                joined = pieces[0] if len(pieces) == 1 else self.boolean("union", pieces[0], pieces[1:])
+                unify = ShapeUpgrade_UnifySameDomain(BRepBuilderAPI_Copy(joined.native).Shape(), True, True, True)
+                unify.Build()
+                kept.append(Shape(unify.Shape()))
+        else:
+            face = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(*o), gp_Dir(*n))).Face()
+            behind = gp_Pnt(*(o - n))
+            for shape in shapes:
+                half = BRepPrimAPI_MakeHalfSpace(face, behind).Solid()
+                op = BRepAlgoAPI_Common(shape.native, half)
+                if not op.IsDone():
+                    raise KernelError("OCCT could not cut the part for the section.")
+                result = op.Shape()
+                if self._volume(result) > 1e-9:
+                    kept.append(Shape(result))
         if not kept:
             raise KernelError("The section line misses the part.")
         visible, hidden = self.projected_view(kept, (tuple(n), tuple(x)))
@@ -1682,7 +1709,8 @@ class OcctKernel(GeometryKernel):
                 if abs(abs(pn.X() * n[0] + pn.Y() * n[1] + pn.Z() * n[2]) - 1) > 1e-7:
                     continue
                 q = surf.Plane().Location()
-                if abs((q.X() - o[0]) * n[0] + (q.Y() - o[1]) * n[1] + (q.Z() - o[2]) * n[2]) > 1e-6:
+                if min(abs((q.X() - o[0]) * n[0] + (q.Y() - o[1]) * n[1] + (q.Z() - o[2]) * n[2] - d)
+                       for d in depths) > 1e-6:
                     continue
                 wx = TopExp_Explorer(f, ta.TopAbs_WIRE)
                 while wx.More():

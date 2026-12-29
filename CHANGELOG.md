@@ -10,6 +10,16 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Drawings: offset (stepped) section views, from a cutting line of several
+  segments (cut, step, cut...), each cut at its own depth, with hatching on
+  every cut face and the stepped line and arrows on the parent; auxiliary
+  views looking square onto a sloped face (click its edge in a front, top or
+  side view, then where the view goes), drawn with that edge level and marked
+  with a viewing arrow; geometric tolerance frames edited in place
+  (double-click). Tested (real kernel): a stepped section through two holes
+  at different depths (4 hatched faces, both holes cut through the middle),
+  an auxiliary view of a 45° chamfer showing its true 7.07 mm width and the
+  part's 10 mm height, a frame changed from flatness to perpendicularity.
 - File > Import as Separate Bodies: a STEP file with several parts (an
   assembly from another program, say) comes in as one body per solid, each
   with its name and colour from the file (parts inside assemblies included,

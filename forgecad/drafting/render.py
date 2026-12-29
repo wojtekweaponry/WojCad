@@ -217,7 +217,8 @@ def render_sheet(p: QPainter, session, sheet, selected: str = "", snap=None, pre
                     P.line((c[0] - s, c[1]), (c[0] + s, c[1]))
                     P.line((c[0], c[1] - s), (c[0], c[1] + s))
         x0, y0, x1, _y1 = session.view_bounds_paper(v)
-        name = {"section": f"SECTION {v.ref.get('letter', '')}-{v.ref.get('letter', '')}",
+        name = {"auxiliary": f"VIEW {v.ref.get('letter', '')}",
+                "section": f"SECTION {v.ref.get('letter', '')}-{v.ref.get('letter', '')}",
                 "detail": f"DETAIL {v.ref.get('letter', '')}"}.get(v.kind, VIEW_NAMES.get(v.orient, ""))
         caption = v.label or f"{name}   SCALE {scale_text(v.scale)}"
         P.text(caption, (x0 + x1) / 2, y0 - 2.2 * th, 0.7 * th, INK, bold=False)
@@ -269,6 +270,8 @@ def _hatch(P: Painter, view, loops, width) -> None:
 
 
 def _view_marks(P: Painter, session, sheet) -> None:
+    from forgecad.kernel.interface import DRAWING_VIEWS
+    DRAWING_VIEWS_ = {k: (_unit3(t), x) for k, (t, x) in DRAWING_VIEWS.items()}
     """On a parent view: the cutting line of each section made from it (chain line,
     arrows the way it is seen, letters) and the circle of each detail."""
     here = {v.id: v for v in sheet.views}
@@ -285,6 +288,36 @@ def _view_marks(P: Painter, session, sheet) -> None:
                 P.pen(INK, 0.08 * th, dash=[1.6 * th, 0.4 * th, 0.3 * th, 0.4 * th])
                 P.p.drawEllipse(QPointF(cx, cy), r, r)
                 P.text(letter, cx + r * 0.75 + 0.8 * th, cy + r * 0.75 + 0.8 * th, 1.0 * th, bold=True)
+            elif v.kind == "auxiliary":
+                (x1, y1), (x2, y2) = (to_paper(parent, *q) for q in v.ref["edge"])
+                m = ((x1 + x2) / 2, (y1 + y2) / 2)
+                t, xd = DRAWING_VIEWS_[parent.orient]
+                tv = v.ref["toward"]
+                yd = [t[1] * xd[2] - t[2] * xd[1], t[2] * xd[0] - t[0] * xd[2], t[0] * xd[1] - t[1] * xd[0]]
+                sx = sum(tv[i] * xd[i] for i in range(3))
+                sy = sum(tv[i] * yd[i] for i in range(3))
+                start = (m[0] + sx * 5.0 * th, m[1] + sy * 5.0 * th)       # the arrow looks at the face
+                tip = (m[0] + sx * 1.5 * th, m[1] + sy * 1.5 * th)
+                P.pen(INK, 0.12 * th)
+                P.line(start, tip)
+                P.arrow(tip, start, INK, 1.2 * th)
+                P.text(letter, start[0] + sx * 1.6 * th, start[1] + sy * 1.6 * th, 1.0 * th, bold=True)
+            elif v.kind == "section" and v.ref.get("path"):
+                pts = [to_paper(parent, *q) for q in v.ref["path"]]
+                P.pen(INK, 0.12 * th, dash=[3.0 * th, 0.5 * th, 0.6 * th, 0.5 * th])
+                for a, b in zip(pts, pts[1:]):
+                    P.line(a, b)
+                toward, _xdir, _o = session.section_plane(v.ref)
+                t, xd = DRAWING_VIEWS_[parent.orient]
+                yd = [t[1] * xd[2] - t[2] * xd[1], t[2] * xd[0] - t[0] * xd[2], t[0] * xd[1] - t[1] * xd[0]]
+                sx = -sum(toward[i] * xd[i] for i in range(3))
+                sy = -sum(toward[i] * yd[i] for i in range(3))
+                for end in (pts[0], pts[-1]):
+                    tip = (end[0] + sx * 3.0 * th, end[1] + sy * 3.0 * th)
+                    P.pen(INK, 0.12 * th)
+                    P.line(end, tip)
+                    P.arrow(tip, end, INK, 1.2 * th)
+                    P.text(letter, tip[0] + sx * 1.6 * th, tip[1] + sy * 1.6 * th, 1.0 * th, bold=True)
             elif v.kind == "section":
                 a, b = to_paper(parent, *v.ref["p1"]), to_paper(parent, *v.ref["p2"])
                 dx, dy = b[0] - a[0], b[1] - a[1]
@@ -310,6 +343,11 @@ def _view_marks(P: Painter, session, sheet) -> None:
                     P.line(end, tip)
                     P.arrow(tip, end, INK, 1.2 * th)
                     P.text(letter, tip[0] + sx * 1.6 * th, tip[1] + sy * 1.6 * th, 1.0 * th, bold=True)
+
+
+def _unit3(v):
+    n = math.sqrt(sum(c * c for c in v))
+    return [c / n for c in v]
 
 
 def _view_of(session, sheet, ann):

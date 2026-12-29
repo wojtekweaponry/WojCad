@@ -29,7 +29,7 @@ from forgecad.drafting.render import paper_transform, render_sheet
 
 TOOLS = ("select", "dimension", "horizontal", "vertical", "aligned", "radius", "diameter", "hole", "note",
          "leader", "balloon", "angle", "section", "detail", "fcf", "datum", "finish", "ordinate_x", "ordinate_y",
-         "centerline")
+         "centerline", "offset_section", "auxiliary")
 PROMPTS = {
     "select": "Select: click a dimension, note or view; drag to move; Delete removes; double-click edits text.",
     "dimension": "Dimension: click the first point (ends, midpoints and centres snap).",
@@ -51,6 +51,9 @@ PROMPTS = {
     "ordinate_x": "Ordinate (horizontal values): click the zero point.",
     "ordinate_y": "Ordinate (vertical values): click the zero point.",
     "centerline": "Centre line: click the first of two parallel edges.",
+    "offset_section": "Offset section: click the corners of a stepped cutting line (cut, step, cut...); "
+                      "double-click the last corner, then click where the section goes.",
+    "auxiliary": "Auxiliary view: click the sloped edge, then where the view goes (on the side it looks from).",
 }
 
 
@@ -77,7 +80,7 @@ class SheetCanvas(QWidget):
         # answers the editor asks for (the window replaces these with dialogs)
         self.ask_text = lambda title, current="": None
         self.ask_thread = lambda: ""
-        self.ask_fcf = lambda: None           # {"symbol", "tolerance", "diameter", "modifier", "datums", "leader"}
+        self.ask_fcf = lambda current=None: None   # {"symbol", "tolerance", "diameter", "modifier", "datums", "leader"}
         self._ordinate = ""                   # the ordinate group being added to
 
     # ---- plumbing -----------------------------------------------------------------------
@@ -286,7 +289,7 @@ class SheetCanvas(QWidget):
                 if self.tool == "datum":
                     ann = self.session.add_datum(sheet, target, (x, y), reach=self.reach())
                 else:
-                    spec = self.ask_fcf()
+                    spec = self.ask_fcf(None)
                     if not spec:
                         return
                     ann = self.session.add_fcf(sheet, spec["symbol"], spec["tolerance"], (x, y),
@@ -311,6 +314,32 @@ class SheetCanvas(QWidget):
                 else:
                     self.session.add_ordinate_point(self._ordinate, (x, y), reach=self.reach())
                     self.changed.emit()
+            elif self.tool == "offset_section":
+                if self._clicks and self._clicks[-1] == "end":
+                    pts = self._clicks[:-1]
+                    self._clicks = []
+                    v = self.session.add_offset_section(sheet, pts, (x, y), reach=self.reach())
+                    self.selected, self.selected_view = "", v.id
+                    self.changed.emit()
+                    self.message.emit(f"Added offset section {v.ref['letter']}-{v.ref['letter']}.")
+                elif double:
+                    if not self._clicks or self._clicks[-1] != (x, y):
+                        self._clicks.append((x, y))
+                    self._clicks.append("end")
+                    self.message.emit("Click where the section view goes.")
+                else:
+                    self._clicks.append((x, y))
+                    self.message.emit(f"Corner {len(self._clicks)}: click the next corner; double-click the last.")
+            elif self.tool == "auxiliary":
+                if not self._clicks:
+                    self._clicks.append((x, y))
+                    self.message.emit("Click where the auxiliary view goes, on the side it looks from.")
+                    return
+                pick = self._clicks.pop()
+                v = self.session.add_auxiliary_view(sheet, pick, (x, y), reach=self.reach())
+                self.selected, self.selected_view = "", v.id
+                self.changed.emit()
+                self.message.emit(f"Added view {v.ref['letter']}.")
             elif self.tool == "centerline":
                 if not self._clicks:
                     self._clicks.append((x, y))
@@ -373,6 +402,17 @@ class SheetCanvas(QWidget):
         _s, ann = self.session.find(self.selected)
         from forgecad.drafting.model import label
         if ann["type"] == "centerline":
+            return
+        if ann["type"] == "fcf":
+            spec = self.ask_fcf(ann)
+            if spec:
+                try:
+                    self.session.edit_fcf(ann["id"], spec["symbol"], spec["tolerance"], spec.get("diameter", False),
+                                          spec.get("modifier", ""), spec.get("datums", ()))
+                except ForgeCadError as exc:
+                    self._fail(exc)
+            self.changed.emit()
+            self.update()
             return
         if ann["type"] in ("note", "balloon", "datum", "finish"):
             text = self.ask_text("Edit text", ann.get("text", ""))
@@ -441,6 +481,10 @@ class SheetCanvas(QWidget):
             self.click(x, y)
 
     def mouseDoubleClickEvent(self, event) -> None:
+        if self.tool == "offset_section" and event.button() == Qt.MouseButton.LeftButton:
+            x, y = self.to_paper_point(event.position().x(), event.position().y())
+            self.click(x, y, double=True)
+            return
         if self.tool == "select" and event.button() == Qt.MouseButton.LeftButton:
             x, y = self.to_paper_point(event.position().x(), event.position().y())
             self.click(x, y, double=True)

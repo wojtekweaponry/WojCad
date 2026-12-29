@@ -143,7 +143,8 @@ def _write_sheet(msp, session, sheet) -> dict:
         x0, y0, x1, _ = session.view_bounds_paper(v)
         from forgecad.drafting.model import VIEW_NAMES, scale_text
         letter = v.ref.get("letter", "")
-        name = {"section": f"SECTION {letter}-{letter}", "detail": f"DETAIL {letter}"}.get(v.kind, VIEW_NAMES.get(v.orient, ""))
+        name = {"section": f"SECTION {letter}-{letter}", "detail": f"DETAIL {letter}",
+                "auxiliary": f"VIEW {letter}"}.get(v.kind, VIEW_NAMES.get(v.orient, ""))
         msp.add_text(v.label or f"{name}   SCALE {scale_text(v.scale)}", height=0.7 * th,
                      dxfattribs={"layer": "NOTES"}).set_placement(((x0 + x1) / 2, y0 - 2.2 * th),
                                                                   align=_align("MIDDLE_CENTER"))
