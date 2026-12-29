@@ -29,6 +29,9 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
 - Broken-out sections in drawings (`breakout_view` kernel op; `DraftSession.add_breakout` /
   `remove_breakouts`; stored on the view as `ref["breakouts"]`; Drawing tab > Broken-out).
 
+- Assembly couplings (`Assembly.couple` / `apply_couplings`, `couplings` in the .fcasm:
+  gear, rack, screw, cam) and the signed `turn` mate (`face_b2` is the axis on b).
+
 ## Waiting on the user (do not guess)
 
 - Hand checks on a real screen: 3D viewport, picking, drag handles, drawing-editor clicks,
@@ -37,11 +40,9 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
 
 ## Next, in order
 
-1. Assembly couplings: gear and cam links (motion study drives one mate today:
-   `assembly/motion.py`).
-2. STL import: rebuild spheres and tori as true geometry.
-3. Roughing: ramped / helical entry instead of straight plunges; rest machining.
-4. Keep ROADMAP.md (and the project copy) in step with the above.
+1. STL import: rebuild spheres and tori as true geometry.
+2. Roughing: ramped / helical entry instead of straight plunges; rest machining.
+3. Keep ROADMAP.md (and the project copy) in step with the above.
 
 ## Rules and gotchas learned
 

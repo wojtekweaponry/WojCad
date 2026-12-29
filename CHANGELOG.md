@@ -10,6 +10,27 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Assemblies: couplings between mates (Assembly > Couple Two Mates; Assembly
+  tab > Motion). A gear pair ties one angle to another by tooth counts
+  (20:40; add + when both turn the same way) or a ratio; a rack and pinion or
+  a screw ties an angle to a distance by pitch diameter or lead; a cam ties
+  any two mate values by a table (0:0, 90:5, 180:10, 270:5, 360:0),
+  interpolated, repeating each turn when it spans 360 degrees. Followers are
+  set from their driver before every solve, chains follow through, and a
+  motion study of the driver carries them along and reports where each went.
+  Couplings are saved in the .fcasm, listed in the assembly panel, and go
+  when a mate they use is removed. They tie the values only: tooth counts and
+  cam shapes are typed, not read from the parts.
+- Assemblies: Turn mate (Assembly > Turn): a face or edge of one part is a
+  face or edge of the other turned by a signed angle about an axis of that
+  other part, for any number of turns either way. Unlike Angle (0 to 180
+  degrees, no sense) it can be driven right round, which gears, cranks and
+  wheels need.
+  Tested (real kernel): two wheels geared 40:20 and a car on a rack, solved
+  at 30 to 450 and -45 degrees with each part's heading and position checked;
+  motion studies over one and two turns with rack and cam followers; saved
+  and reopened; made, played and removed from the window. Not yet checked by
+  hand on a real screen.
 - Drawings: broken-out sections (Drawing tab > Broken-out; Drawing > Remove
   Broken-out Sections). Click the corners of an area on a front, top or side
   view and double-click the last; then click the depth in another view of

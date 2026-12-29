@@ -214,8 +214,10 @@ Linux). This is the least-proven part of the release - see Known limitations.
   through 3 points) that sketches and cuts follow; kept relationships
   between faces (keep coplanar, coaxial, offset).
 - Assemblies of part files: mate, align, axial, insert, connect, parallel,
-  angle, tangent, center, lock and ground, picked on faces and edges;
-  interference check; STEP export with one named solid per part.
+  angle, turn (signed, about an axis), tangent, center, lock and ground,
+  picked on faces and edges; couplings between mates (gear pair, rack and
+  pinion, screw, cam table) that motion studies carry along; interference
+  check; STEP export with one named solid per part.
 - Drafting: drawings of parts and assemblies, every view at once (one per
   sheet or together), US title block and revision history, inch (.xxx) or
   mm; snapped smart/horizontal/vertical/aligned, radius, diameter and angle
@@ -260,8 +262,9 @@ Linux). This is the least-proven part of the release - see Known limitations.
   lines (no freehand or spline outline); offset sections show a line
   where the cut steps; auxiliary views are drawn level, not turned to line up
   with the edge they look at.
-- Assemblies: motion studies drive one mate at a time (no gear, cam or path
-  couplings yet); mates are solved part by part in the order parts were
+- Assemblies: couplings tie mate values together (gear, rack, screw, cam
+  table); they do not read tooth counts or cam shapes off the parts, and
+  there is no path coupling or mate limits yet; mates are solved part by part in the order parts were
   placed.
 - Spline-only imports: faces that do not validate after conversion stay
   splines (blends, some hole walls), so a hole there reads as a plain

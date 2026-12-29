@@ -44,9 +44,15 @@ class AssemblyPanel(QTreeWidget):
                 if comp.name in (m.a, m.b):
                     other = m.b if m.a == comp.name else m.a
                     child = QTreeWidgetItem(item, [f"{m.kind} with {other}", ""])
-                    child.setIcon(0, icon({"rigid": "rigid"}.get(m.kind, m.kind if m.kind in (
+                    child.setIcon(0, icon({"rigid": "rigid", "turn": "angle"}.get(m.kind, m.kind if m.kind in (
                         "mate", "align", "axial", "connect", "parallel", "angle", "tangent", "center") else "mate")))
                     child.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        for c in asm.couplings:
+            d, f = asm.mates[c["driver"]], asm.mates[c["follower"]]
+            how = "table" if c["kind"] == "cam" else f"{c['ratio']:.4g} : 1"
+            row = QTreeWidgetItem(self, [f"{c['kind'].capitalize()} coupling: {f.a} follows {d.a}", how])
+            row.setIcon(0, icon("angle"))
+            row.setFlags(Qt.ItemFlag.ItemIsEnabled)
         if asm.explode:
             ex = QTreeWidgetItem(self, [f"Exploded view: {len(asm.explode)} step(s)"
                                         + ("  (showing)" if asm.exploded else ""), ""])

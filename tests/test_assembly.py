@@ -480,3 +480,182 @@ def test_motion_study_from_the_window_on_occt(occt_kernel, tmp_path, monkeypatch
     assert win._assembly.mates[2].offset == 0.0                # back where it was
     win.session.document.dirty = False
     win.close()
+
+
+def _plane_rule(n, v):
+    return {"select": "plane", "normal": n, "value": v}
+
+
+def _zedge(x, y, h):
+    return {"select": "parallel", "axis": "Z", "within": [x - 1e-3, y - 1e-3, -1, x + 1e-3, y + 1e-3, h + 1],
+            "entity": "edge", "curve": "line"}
+
+
+def _geared(kernel, tmp_path):
+    """Two square wheels pivoting on the near corners of a base, and a car sliding along it.
+    Returns (assembly, turn of wheel 1, turn of wheel 2, the car's slide) as mate indices."""
+    _block(kernel, tmp_path / "base.fcad", 100.0, 40.0, 10.0)
+    _block(kernel, tmp_path / "w1.fcad", 20.0, 20.0, 5.0)
+    _block(kernel, tmp_path / "w2.fcad", 20.0, 20.0, 5.0)
+    _block(kernel, tmp_path / "car.fcad", 10.0, 10.0, 10.0)
+    asm = Assembly(path=str(tmp_path / "gears.fcasm"))
+    asm.add("base", "base.fcad", grounded=True)
+    for name in ("w1", "w2", "car"):
+        asm.add(name, name + ".fcad")
+    turns = []
+    for w, x in (("w1", 0.0), ("w2", 100.0)):
+        asm.mate("mate", w, _plane_rule("Z", 0.0), "base", _plane_rule("Z", 10.0))
+        asm.mate("axial", w, _zedge(0, 0, 5), "base", _zedge(x, 0, 10))
+        turns.append(asm.mate("turn", w, _plane_rule("X", 20.0), "base", _plane_rule("X", 100.0), 0.0,
+                              face_b2=_zedge(x, 0, 10)))
+    asm.mate("mate", "car", _plane_rule("Z", 0.0), "base", _plane_rule("Z", 10.0))
+    asm.mate("align", "car", _plane_rule("Y", 10.0), "base", _plane_rule("Y", 40.0))
+    slide = asm.mate("align", "car", _plane_rule("X", 0.0), "base", _plane_rule("X", 0.0), -40.0)
+    return asm, asm.mates.index(turns[0]), asm.mates.index(turns[1]), asm.mates.index(slide)
+
+
+def _heading(asm, name):
+    R = np.array(asm.component(name).placement)
+    assert R[:3, 2] == pytest.approx([0.0, 0.0, 1.0], abs=1e-6)
+    return math.degrees(math.atan2(R[1, 0], R[0, 0]))
+
+
+def test_coupling_rules(fake_kernel):
+    asm = Assembly()
+    for name in "abcd":
+        asm.add(name, name + ".fcad", grounded=name == "a")
+    with pytest.raises(AssemblyError, match="axis it turns about"):
+        asm.mate("turn", "b", _plane("X", 0.0), "a", _plane("X", 0.0))
+    t1 = asm.mate("turn", "b", _plane("X", 0.0), "a", _plane("X", 0.0), 10.0, face_b2=_plane("Z", 0.0))
+    t2 = asm.mate("angle", "c", _plane("X", 0.0), "a", _plane("X", 0.0), 20.0)
+    sl = asm.mate("align", "d", _plane("X", 0.0), "a", _plane("X", 0.0), 5.0)
+    lock = asm.mate("parallel", "d", _plane("Z", 0.0), "a", _plane("Z", 0.0))
+    i1, i2, i3, i4 = (asm.mates.index(m) for m in (t1, t2, sl, lock))
+    for args, why in ((("belt", i1, i2), "one of"), (("gear", i1, i1), "two different"), (("gear", i1, 99), "Choose"),
+                      (("gear", i1, i2), "ratio or the two tooth counts"), (("gear", i3, i2), "driven by an angle"),
+                      (("gear", i1, i3), "drives an angle"), (("rack", i1, i2), "with a distance"),
+                      (("rack", i1, i3), "pitch diameter"), (("screw", i1, i3), "lead"),
+                      (("cam", i1, i4), "distance or an angle")):
+        with pytest.raises(AssemblyError, match=why):
+            asm.couple(*args)
+    with pytest.raises(AssemblyError, match="at least one tooth"):
+        asm.couple("gear", i1, i2, teeth=(0, 20))
+    with pytest.raises(AssemblyError, match="two points"):
+        asm.couple("cam", i1, i3, table=[[0, 0]])
+    with pytest.raises(AssemblyError, match="same driver value"):
+        asm.couple("cam", i1, i3, table=[[0, 0], [0, 5], [10, 2]])
+    with pytest.raises(AssemblyError, match="ends where it starts"):
+        asm.couple("cam", i1, i3, table=[[0, 0], [180, 5], [360, 1]])
+    gear = asm.couple("gear", i1, i2, teeth=(40, 20))                 # twice as fast, the other way
+    assert gear["ratio"] == -2.0 and gear["at"] == [10.0, 20.0] and t2.offset == 20.0
+    with pytest.raises(AssemblyError, match="already follows"):
+        asm.couple("gear", i1, i2, ratio=1.0)
+    with pytest.raises(AssemblyError, match="other way round"):
+        asm.couple("gear", i2, i1, ratio=1.0)
+    screw = asm.couple("screw", i2, i3, lead=2.0)                     # a chain: turn -> angle -> slide
+    assert screw["ratio"] == pytest.approx(2.0 / 360.0)
+    t1.offset = 100.0
+    assert asm.apply_couplings() == [i2, i3]
+    assert t2.offset == pytest.approx(20.0 - 2.0 * 90.0) and sl.offset == pytest.approx(5.0 - 180.0 * 2.0 / 360.0)
+    # a cam over a full turn repeats; a shorter table dwells at its ends
+    cam = {"kind": "cam", "table": [[0.0, 0.0], [90.0, 5.0], [180.0, 10.0], [360.0, 0.0]], "repeat": 360.0}
+    assert [asm.coupled_value(cam, v) for v in (0, 45, 90, 270, 360, 405, -90)] == \
+        pytest.approx([0.0, 2.5, 5.0, 5.0, 0.0, 2.5, 5.0])
+    cam["repeat"] = None
+    assert [asm.coupled_value(cam, v) for v in (-10, 400)] == [0.0, 0.0]
+    # removing a mate takes the couplings that used it and renumbers the rest; it can be put back
+    extra = asm.mate("align", "d", _plane("Y", 0.0), "a", _plane("Y", 0.0), 1.0)
+    asm.couple("rack", i1, asm.mates.index(extra), diameter=-20.0)
+    assert asm.couplings[-1]["ratio"] == pytest.approx(-math.pi * 20.0 / 360.0)
+    mate, before = asm.remove_mate(i2)
+    assert [(c["kind"], c["driver"], c["follower"]) for c in asm.couplings] == [("rack", i1, asm.mates.index(extra))]
+    asm.restore_mate(i2, mate, before)
+    assert [c["kind"] for c in asm.couplings] == ["gear", "screw", "rack"] and asm.mates[i2] is t2
+
+
+def test_gear_rack_and_cam_couplings_on_occt(occt_kernel, tmp_path):
+    from forgecad.assembly.motion import drivable_mates, sweep
+    asm, i1, i2, i3 = _geared(occt_kernel, tmp_path)
+    assert solve(asm, occt_kernel)["problems"] == [] and {i1, i2, i3} <= set(drivable_mates(asm))
+    asm.couple("gear", i1, i2, teeth=(40, 20))                    # wheel 2: twice as far, the other way
+    asm.couple("rack", i1, i3, diameter=-20.0)                    # the car: a 20 mm pinion's travel, toward +X
+    t1 = asm.mates[i1]
+    sense = None
+    for angle in (30.0, 90.0, 180.0, 270.0, 360.0, 450.0, -45.0):      # signed, and past a full turn
+        t1.offset = angle
+        result = solve(asm, occt_kernel)
+        assert result["problems"] == []
+        h1, h2 = _heading(asm, "w1"), _heading(asm, "w2")
+        if sense is None:
+            sense = 1.0 if abs(h1 - angle) < 1e-6 else -1.0       # which way the base edge's axis runs
+        wrap = lambda d: (d + 180.0) % 360.0 - 180.0              # noqa: E731
+        assert wrap(h1 - sense * angle) == pytest.approx(0.0, abs=1e-5)
+        assert wrap(h2 + sense * 2.0 * angle) == pytest.approx(0.0, abs=1e-5)
+        assert asm.mates[i2].offset == pytest.approx(-2.0 * angle)
+        assert np.array(asm.component("w1").placement)[:, 3] == pytest.approx([0.0, 0.0, 10.0], abs=1e-6)
+        assert np.array(asm.component("w2").placement)[:, 3] == pytest.approx([100.0, 0.0, 10.0], abs=1e-6)
+        car = np.array(asm.component("car").placement)[:, 3]
+        assert car == pytest.approx([40.0 + math.pi * 20.0 * angle / 360.0, 30.0, 10.0], abs=1e-6)
+    t1.offset = 0.0
+    # the motion study carries the followers along; the car runs off the base's wheel-2 corner
+    out = sweep(asm, occt_kernel, i1, 0.0, 360.0, 8)
+    assert out["followers"][i2] == pytest.approx([-90.0 * k for k in range(9)])
+    assert out["followers"][i3][-1] == pytest.approx(-40.0 - math.pi * 20.0)
+    assert "followed from 0 to -720°" in out["summary"] and "followed from -40 to -102.832 mm" in out["summary"]
+    assert [m.offset for m in (asm.mates[i1], asm.mates[i2], asm.mates[i3])] == [0.0, 0.0, -40.0]
+    with pytest.raises(AssemblyError, match="drive that one instead"):
+        sweep(asm, occt_kernel, i2, 0.0, 90.0, 3)
+    # saved and read back, the couplings still hold
+    save_assembly(asm, asm.path)
+    again = load_assembly(asm.path)
+    assert [(c["kind"], c["ratio"]) for c in again.couplings] == [(c["kind"], c["ratio"]) for c in asm.couplings]
+    again.mates[i1].offset = 90.0
+    assert solve(again, occt_kernel)["problems"] == [] and again.mates[i2].offset == pytest.approx(-180.0)
+    # a cam instead of the rack: the car rises 20 mm over half a turn and comes back
+    asm.couplings.pop()
+    asm.couple("cam", i1, i3, table=[[0, -40.0], [180, -60.0], [360, -40.0]])
+    out = sweep(asm, occt_kernel, i1, 0.0, 720.0, 8, keep_frames=True)
+    assert out["followers"][i3] == pytest.approx([-40.0, -50.0, -60.0, -50.0, -40.0, -50.0, -60.0, -50.0, -40.0])
+    xs = [occt_kernel.signature(frame["car"]).bbox[0] for frame in out["frames"]]
+    assert xs == pytest.approx([40.0, 50.0, 60.0, 50.0, 40.0, 50.0, 60.0, 50.0, 40.0], abs=1e-5)
+    assert all(not p for p in out["problems"])
+
+
+def test_couple_mates_from_the_window_on_occt(occt_kernel, tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from forgecad.ui.main_window import MainWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: pytest.fail(a[2]))
+    asm, i1, i2, i3 = _geared(occt_kernel, tmp_path)
+    save_assembly(asm, asm.path)
+    win = MainWindow(occt_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.open_assembly(asm.path)
+    assert win.couple_mates("gear", i1, i2, "abc") is None and "could not be read" in said[-1]
+    assert win.couple_mates("gear", i1, i2, "40:20")["ratio"] == -2.0
+    assert "Gear coupling" in said[-1] and "-2° per degree" in said[-1]
+    assert win.couple_mates("cam", i1, i3, "0:-40, 180:-60, 360:-40")["repeat"] == 360.0
+    assert len(load_assembly(asm.path).couplings) == 2            # saved with the assembly
+    out = win.motion_study(choice=i1, start=0.0, end=180.0, steps=2, animate=True)
+    assert out["followers"][i3] == pytest.approx([-40.0, -50.0, -60.0])
+    win._motion_timer.stop()                                    # play it by hand
+    seen = []
+    while win._motion_step():
+        car = next(f for f, n in win._asm_bodies.items() if n == "car")
+        seen.append(round(occt_kernel.signature(win.session.document.find(car).result).bbox[0], 5))
+    assert seen == [40.0, 50.0, 60.0]
+    assert [win._assembly.mates[i].offset for i in (i1, i2, i3)] == [0.0, 0.0, -40.0]
+    win.remove_last_coupling()
+    assert [c["kind"] for c in win._assembly.couplings] == ["gear"] and "Removed the cam coupling" in said[-1]
+    win.remove_last_mate()                                      # the car's slide: no coupling used it any more
+    win.remove_last_mate()
+    win.remove_last_mate()
+    win.remove_last_mate()                                      # wheel 2's turn: its gear coupling goes too
+    assert win._assembly.couplings == [] and "and the coupling that used it" in said[-1]
+    assert load_assembly(asm.path).couplings == []
+    win.session.document.dirty = False
+    win.close()

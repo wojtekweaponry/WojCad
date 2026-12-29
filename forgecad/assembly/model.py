@@ -16,6 +16,9 @@ An assembly (.fcasm, JSON) lists components and mates:
                point, line or face of the other part;
     "parallel" two directions (flat faces, axes, straight edges) are parallel;
     "angle"    two directions are `offset` degrees apart;
+    "turn"     a direction on the first part is one on the second turned by `offset`
+               degrees about an axis of the second (signed, any number of turns:
+               what gears and cranks need; the sense follows the axis's direction);
     "tangent"  a round face touches a flat or another round face from outside,
                `offset` mm clear;
     "center"   centred: the mid-plane between two faces of one part lies on the
@@ -27,6 +30,11 @@ An assembly (.fcasm, JSON) lists components and mates:
 
 Placement is solved part by part, in the way the parts were put together:
 grounded parts first, then each part whose mates reach parts already placed.
+Couplings tie one mate's offset or angle to another's, so driving one moves both:
+a gear pair (angle to angle by a ratio), rack and pinion or screw (angle to
+distance) and a cam (a table of driver and follower values, interpolated).
+They are applied before every solve.
+
 Each part's turn and move are solved together (least squares from where it
 was, so it moves as little as the mates allow). Every mate is then measured
 again; mates that disagree are reported, not hidden.
@@ -74,7 +82,7 @@ class Mate:
     face_b: dict
     offset: float = 0.0                          # mm; degrees for "angle"
     face_a2: dict | None = None                  # "center": the second face on each side
-    face_b2: dict | None = None
+    face_b2: dict | None = None                  # "turn": the axis on b that a turns about
     relative: list | None = None                 # "rigid": placement of a in b's frame
 
 
@@ -85,6 +93,132 @@ class Assembly:
     path: str = ""
     explode: list = field(default_factory=list)  # steps: {"parts": [names], "move": [dx, dy, dz]}
     exploded: bool = False                       # show (and draw) the explode steps
+    couplings: list = field(default_factory=list)
+    # {"kind": gear | rack | screw | cam, "driver": mate index, "follower": mate index,
+    #  "ratio": follower units per driver unit, "at": [driver, follower] values that go together}
+    #  or, for a cam, "table": [[driver, follower]...] and "repeat": the driver's period or None
+
+    def couple(self, kind: str, driver: int, follower: int, ratio: float | None = None, teeth=None,
+               same_way: bool = False, diameter: float | None = None, lead: float | None = None,
+               table=None) -> dict:
+        """Tie mate `follower` to mate `driver` (indices into `mates`). gear: both are angles;
+        `ratio` follower degrees per driver degree, or `teeth` (driver, follower), which turn
+        opposite ways unless `same_way` (an internal gear or a belt). rack: an angle drives a
+        distance by the pinion's pitch `diameter`. screw: an angle drives a distance by `lead`
+        mm per turn (a negative diameter or lead runs the other way). cam: `table`
+        [[driver, follower]...]; between points the follower is interpolated; a table that
+        spans 360 degrees of an angle repeats every turn."""
+        if kind not in COUPLINGS:
+            raise AssemblyError("A coupling is one of: " + ", ".join(COUPLINGS) + ".")
+        for i in (driver, follower):
+            if not isinstance(i, int) or not 0 <= i < len(self.mates):
+                raise AssemblyError("Choose the two mates to couple.")
+        if driver == follower:
+            raise AssemblyError("A coupling ties two different mates.")
+        d, f = self.mates[driver], self.mates[follower]
+        if any(c["follower"] == follower for c in self.couplings):
+            raise AssemblyError(f"The {f.kind} mate between {f.a} and {f.b} already follows another mate.")
+        seen, front = {follower}, [follower]
+        while front:                                 # what the follower drives must not come back round
+            nxt = [c["follower"] for c in self.couplings if c["driver"] in front]
+            if driver in nxt:
+                raise AssemblyError("Those mates already drive each other the other way round.")
+            front = [i for i in nxt if i not in seen]
+            seen.update(front)
+        turning, sliding = ("angle", "turn"), ("mate", "align", "tangent", "center")
+        if kind != "cam" and d.kind not in turning:
+            raise AssemblyError(f"A {kind} coupling is driven by an angle or turn mate.")
+        if kind == "gear" and f.kind not in turning:
+            raise AssemblyError("A gear coupling drives an angle or turn mate.")
+        if kind in ("rack", "screw") and f.kind not in sliding:
+            raise AssemblyError(f"A {kind} coupling drives a mate with a distance: mate, align, tangent or center.")
+        if kind == "cam":
+            if d.kind not in turning + sliding or f.kind not in turning + sliding:
+                raise AssemblyError("A cam couples mates that have a distance or an angle.")
+            try:
+                points = sorted([float(x), float(y)] for x, y in table)
+            except (TypeError, ValueError):
+                raise AssemblyError("A cam table is a list of driver and follower values.") from None
+            if len(points) < 2 or not all(math.isfinite(v) for q in points for v in q):
+                raise AssemblyError("A cam table needs at least two points.")
+            if any(b[0] - a[0] < 1e-9 for a, b in zip(points, points[1:])):
+                raise AssemblyError("Two points of the cam table have the same driver value.")
+            span = points[-1][0] - points[0][0]
+            repeat = 360.0 if d.kind in turning and abs(span - 360.0) < 1e-9 else None
+            if repeat and abs(points[-1][1] - points[0][1]) > 1e-9:
+                raise AssemblyError("A cam table over a full turn ends where it starts.")
+            c = {"kind": "cam", "driver": driver, "follower": follower, "table": points, "repeat": repeat}
+        else:
+            if kind == "gear" and teeth is not None:
+                try:
+                    td, tf = (int(t) for t in teeth)
+                except (TypeError, ValueError):
+                    raise AssemblyError("Give the two tooth counts: driver, follower.") from None
+                if td < 1 or tf < 1:
+                    raise AssemblyError("A gear has at least one tooth.")
+                ratio = (1.0 if same_way else -1.0) * td / tf
+            elif kind == "rack" and diameter is not None:         # a negative diameter runs the rack the other way
+                ratio = math.pi * float(diameter) / 360.0
+            elif kind == "screw" and lead is not None:
+                ratio = float(lead) / 360.0
+            if ratio is None or not math.isfinite(float(ratio)) or float(ratio) == 0.0:
+                raise AssemblyError({"gear": "A gear coupling needs a ratio or the two tooth counts.",
+                                     "rack": "A rack coupling needs the pinion's pitch diameter.",
+                                     "screw": "A screw coupling needs its lead (mm per turn)."}[kind])
+            c = {"kind": kind, "driver": driver, "follower": follower, "ratio": float(ratio),
+                 "at": [float(d.offset), float(f.offset)]}
+        self.couplings.append(c)
+        self.apply_couplings()
+        return c
+
+    def coupled_value(self, coupling: dict, value: float) -> float:
+        """The follower's value for a driver value."""
+        if coupling["kind"] != "cam":
+            return coupling["at"][1] + coupling["ratio"] * (value - coupling["at"][0])
+        pts = coupling["table"]
+        if coupling.get("repeat"):
+            value = pts[0][0] + (value - pts[0][0]) % coupling["repeat"]
+        if value <= pts[0][0]:
+            return pts[0][1]                         # before and after the table the follower dwells
+        for a, b in zip(pts, pts[1:]):
+            if value <= b[0]:
+                return a[1] + (b[1] - a[1]) * (value - a[0]) / (b[0] - a[0])
+        return pts[-1][1]
+
+    def apply_couplings(self) -> list:
+        """Set every follower from its driver (drivers first, so chains follow through);
+        returns the mate indices that follow."""
+        done, left = [], list(self.couplings)
+        while left:
+            ready = [c for c in left if not any(o["follower"] == c["driver"] for o in left)]
+            if not ready:                            # a loop: refused when made, so a damaged file
+                raise AssemblyError("The couplings drive each other in a circle.")
+            for c in ready:
+                self.mates[c["follower"]].offset = self.coupled_value(c, self.mates[c["driver"]].offset)
+                done.append(c["follower"])
+                left.remove(c)
+        return done
+
+    def remove_mate(self, index: int) -> tuple:
+        """Take a mate out with the couplings that use it; returns (mate, couplings before)
+        so the caller can put them back with `restore_mate`."""
+        before = [dict(c) for c in self.couplings]
+        mate = self.mates.pop(index)
+        kept = []
+        for c in self.couplings:
+            if index in (c["driver"], c["follower"]):
+                continue
+            c = dict(c)
+            for key in ("driver", "follower"):
+                if c[key] > index:
+                    c[key] -= 1
+            kept.append(c)
+        self.couplings = kept
+        return mate, before
+
+    def restore_mate(self, index: int, mate, couplings: list) -> None:
+        self.mates.insert(index, mate)
+        self.couplings = couplings
 
     def explode_offset(self, name: str) -> list:
         """How far a component moves in the exploded view: the sum of the steps it is in."""
@@ -137,6 +271,8 @@ class Assembly:
                     check_reference(rule)
             if kind == "center" and face_b2 is None:
                 raise AssemblyError("Centring needs two faces on the part it centres in.")
+            if kind == "turn" and face_b2 is None:
+                raise AssemblyError("A turn needs the axis it turns about, on the second part.")
         if not math.isfinite(float(offset)):
             raise AssemblyError("The mate offset must be a number.")
         m = Mate(kind, a, dict(face_a), b, dict(face_b), float(offset),
@@ -145,7 +281,8 @@ class Assembly:
         return m
 
 
-KINDS = ("mate", "align", "axial", "connect", "parallel", "angle", "tangent", "center", "rigid")
+KINDS = ("mate", "align", "axial", "connect", "parallel", "angle", "turn", "tangent", "center", "rigid")
+COUPLINGS = ("gear", "rack", "screw", "cam")
 
 
 def check_reference(rule: dict) -> None:
@@ -164,7 +301,7 @@ def save_assembly(assembly: Assembly, path: str) -> None:
     data = {"format": FORMAT, "version": VERSION,
             "components": [vars(c) for c in assembly.components],
             "mates": [vars(m) for m in assembly.mates],
-            "explode": assembly.explode, "exploded": assembly.exploded}
+            "explode": assembly.explode, "exploded": assembly.exploded, "couplings": assembly.couplings}
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
@@ -191,6 +328,16 @@ def load_assembly(path: str) -> Assembly:
     for step in data.get("explode", []):
         asm.add_explode_step(step.get("parts", []), step.get("move", [0, 0, 0]))
     asm.exploded = bool(data.get("exploded", False)) and bool(asm.explode)
+    try:
+        for c in data.get("couplings", []):
+            if c.get("kind") == "cam":
+                asm.couple("cam", int(c["driver"]), int(c["follower"]), table=c["table"])
+            else:
+                made = asm.couple(c.get("kind"), int(c["driver"]), int(c["follower"]), ratio=float(c["ratio"]))
+                made["at"] = [float(v) for v in c["at"]]
+        asm.apply_couplings()
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AssemblyError(f"'{os.path.basename(path)}' has a coupling that cannot be read ({exc}).") from None
     return asm
 
 
@@ -304,7 +451,7 @@ def _world(geom: dict, m: np.ndarray) -> dict:
     for key in ("point", "centre", "end"):
         if key in geom:
             out[key] = _apply(m, geom[key])
-    for key in ("normal", "dir"):
+    for key in ("normal", "dir", "about"):
         if key in geom:
             out[key] = _turn(m, geom[key])
     return out
@@ -358,6 +505,17 @@ def _rows(kind: str, offset: float, P: dict, Q: dict) -> np.ndarray:
         return np.cross(_direction(P), _direction(Q))
     if kind == "angle":
         return np.array([_direction(P) @ _direction(Q) - math.cos(math.radians(offset))])
+    if kind == "turn-swapped":
+        return _rows("turn", offset, Q, P)
+    if kind == "turn":
+        k = np.asarray(Q["about"], float)
+        k = k / np.linalg.norm(k)
+        base, mine = _perp(k, _direction(Q)), _perp(k, _direction(P))
+        need(np.linalg.norm(base) > 1e-6, "a direction on the second part that is not along the axis")
+        target = _about(k, math.radians(offset)) @ (base / np.linalg.norm(base))
+        # the part's direction, seen along the axis, points along the turned one (signed: a
+        # full circle of values gives a full circle of positions)
+        return mine - np.linalg.norm(mine) * target if np.linalg.norm(mine) > 1e-9 else mine - target
     if kind == "tangent":
         if P["kind"] == "plane" and Q["kind"] == "axis":
             P, Q, p, q = Q, P, q, p                  # the same condition, either way round
@@ -515,6 +673,7 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
     if not assembly.components:
         raise AssemblyError("The assembly has no components.")
     parts = parts or load_parts(assembly, kernel)
+    assembly.apply_couplings()
     if not any(c.grounded for c in assembly.components):
         assembly.components[0].grounded = True          # the first part holds still
     geom: dict = {}
@@ -533,6 +692,10 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
 
     def ends(m):
         """(part geometry, its component, other geometry, its component) in part terms."""
+        if m.kind == "turn":
+            other = dict(g(m.b, m.face_b))
+            other["about"] = tuple(_direction(g(m.b, m.face_b2)))
+            return g(m.a, m.face_a), other
         return side(m.a, m.face_a, m.face_a2), side(m.b, m.face_b, m.face_b2)
 
     def compose(outer, inner):
@@ -568,7 +731,8 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
                     mine, theirs = ends(m)
                     ties.append((m, mine, _world(theirs, placement[m.b])))
                 elif m.b == comp.name and m.a in placed and m.kind != "center":
-                    flipped = Mate(m.kind, m.b, m.face_b, m.a, m.face_a, m.offset)
+                    flipped = Mate("turn-swapped" if m.kind == "turn" else m.kind, m.b, m.face_b, m.a, m.face_a,
+                                   m.offset)
                     theirs, mine = ends(m)
                     ties.append((flipped, mine, _world(theirs, placement[m.a])))
                 elif m.b == comp.name and m.a in placed:

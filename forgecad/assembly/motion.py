@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Motion studies: drive one mate's offset or angle through a range, solve the assembly at
+"""Motion studies: drive one mate's offset or angle through a range (mates coupled to it
+by gears, racks, screws or cams follow), solve the assembly at
 each step (each step starts from the last, so the parts move continuously) and check where
 parts collide. Answers "how far can this slide / turn before it hits something?"."""
 
@@ -12,7 +13,8 @@ import numpy as np
 from forgecad.assembly.model import Assembly, AssemblyError, interference, load_parts, solve
 from forgecad.kernel.interface import GeometryKernel
 
-DRIVABLE = {"mate", "align", "axial", "angle", "connect", "tangent"}
+DRIVABLE = {"mate", "align", "axial", "angle", "turn", "connect", "tangent"}
+TURNING = ("angle", "turn")
 
 
 def drivable_mates(assembly: Assembly) -> list[int]:
@@ -24,7 +26,7 @@ def sweep(assembly: Assembly, kernel: GeometryKernel, mate_index: int, start: fl
     """Step mate `mate_index` from `start` to `end` in `steps` equal steps (both ends
     included). Returns {"values", "clashes" (per step: [(a, b, shared mm^3)]), "problems"
     (per step), "clear" (ranges with no clash), "first_clash", "summary", "frames" (placed
-    shapes per step, if asked)}. The assembly is left as it was."""
+    shapes per step, if asked), "followers" ({mate index: its value at each step})}. The assembly is left as it was."""
     if not 0 <= mate_index < len(assembly.mates):
         raise AssemblyError("Choose a mate to drive.")
     mate = assembly.mates[mate_index]
@@ -34,24 +36,33 @@ def sweep(assembly: Assembly, kernel: GeometryKernel, mate_index: int, start: fl
         raise AssemblyError("Use between 1 and 500 steps.")
     if start == end:
         raise AssemblyError("The start and end values are the same.")
+    lead = next((c for c in assembly.couplings if c["follower"] == mate_index), None)
+    if lead is not None:
+        d = assembly.mates[lead["driver"]]
+        raise AssemblyError(f"That mate follows the {d.kind} mate between {d.a} and {d.b} through a "
+                            f"{lead['kind']} coupling: drive that one instead.")
     parts = parts or load_parts(assembly, kernel)
-    saved_offset = mate.offset
+    assembly.apply_couplings()
+    saved_offsets = [m.offset for m in assembly.mates]
     saved_places = {c.name: copy.deepcopy(c.placement) for c in assembly.components}
     values = [float(v) for v in np.linspace(start, end, steps + 1)]
-    clashes, problems, frames = [], [], []
+    clashes, problems, frames, followers = [], [], [], {}
     try:
         for v in values:
             mate.offset = v
+            for i in assembly.apply_couplings():
+                followers.setdefault(i, []).append(assembly.mates[i].offset)
             result = solve(assembly, kernel, parts)
             clashes.append(interference(kernel, result["placed"], tol))
             problems.append(list(result["problems"]))
             if keep_frames:
                 frames.append(result["placed"])
     finally:
-        mate.offset = saved_offset
+        for m, value in zip(assembly.mates, saved_offsets):
+            m.offset = value
         for c in assembly.components:
             c.placement = saved_places[c.name]
-    unit = "°" if mate.kind == "angle" else " mm"
+    unit = "°" if mate.kind in TURNING else " mm"
     clear, run = [], None
     for v, c, p in zip(values, clashes, problems):
         ok = not c and not p
@@ -68,6 +79,10 @@ def sweep(assembly: Assembly, kernel: GeometryKernel, mate_index: int, start: fl
     stuck = next((v for v, p in zip(values, problems) if p), None)
     lines = [f"Drove the {mate.kind} mate between {mate.a} and {mate.b} from {start:g} to {end:g}{unit} "
              f"in {steps} steps."]
+    for i, seen in followers.items():
+        f = assembly.mates[i]
+        lines.append(f"The {f.kind} mate between {f.a} and {f.b} followed from {seen[0]:g} to {seen[-1]:g}"
+                     f"{'°' if f.kind in TURNING else ' mm'}.")
     if first is None and stuck is None:
         lines.append("No collisions and every mate held all the way.")
     else:
@@ -80,4 +95,4 @@ def sweep(assembly: Assembly, kernel: GeometryKernel, mate_index: int, start: fl
                          f"{next(p for p in problems if p)[0]}")
         lines.append("Clear: " + (", ".join(f"{a:g} to {b:g}{unit}" for a, b in clear) if clear else "nowhere") + ".")
     return {"values": values, "clashes": clashes, "problems": problems, "clear": clear, "first_clash": first,
-            "summary": " ".join(lines), "frames": frames}
+            "summary": " ".join(lines), "frames": frames, "followers": followers}

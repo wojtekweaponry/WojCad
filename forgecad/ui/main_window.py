@@ -530,12 +530,15 @@ class MainWindow(QMainWindow):
                             ("connect", "&Connect (point, edge or face onto point, edge or face)"),
                             ("parallel", "&Parallel (faces, axes or edges)"),
                             ("angle", "An&gle (between faces, axes or edges)"),
+                            ("turn", "T&urn (signed angle about an axis: gears, cranks, wheels)"),
                             ("tangent", "&Tangent (round face against flat or round face)"),
                             ("center", "Cen&ter (centred between two faces)"),
                             ("rigid", "&Lock Together (keep present position)")):
             setattr(self, f"act_asm_{kind}", asm_menu.addAction(label, lambda k=kind: self.assembly_mate(k)))
         self.act_asm_ground = asm_menu.addAction("&Ground / Unground Picked Part", self.toggle_ground)
         self.act_asm_undo = asm_menu.addAction("&Remove Last Mate", self.remove_last_mate)
+        self.act_asm_couple = asm_menu.addAction("Coup&le Two Mates (gear, rack, screw, cam)...", self.couple_mates)
+        self.act_asm_uncouple = asm_menu.addAction("Remove Last Coupl&ing", self.remove_last_coupling)
         asm_menu.addSeparator()
         self.act_asm_edit_part = asm_menu.addAction("&Edit Part (picked or selected in the list)", self.edit_assembly_part)
         self.act_asm_back = asm_menu.addAction("&Back to Assembly", self.back_to_assembly)
@@ -761,6 +764,7 @@ class MainWindow(QMainWindow):
         g.small(self.act_asm_connect, "Connect", "connect")
         g.small(self.act_asm_parallel, "Parallel", "parallel")
         g.small(self.act_asm_angle, "Angle", "angle")
+        g.small(self.act_asm_turn, "Turn", "angle")
         g.small(self.act_asm_tangent, "Tangent", "tangent")
         g.small(self.act_asm_center, "Center", "center")
         g.small(self.act_asm_rigid, "Lock", "rigid")
@@ -779,6 +783,10 @@ class MainWindow(QMainWindow):
         g.large(self.act_asm_check, "Interference", "interference")
         g.small(self.act_asm_undo, "Remove Last", "mate_undo")
         g.small(self.act_asm_step, "Export STEP", "asm_step")
+        g = asm.group("Motion")
+        g.large(self.act_asm_motion, "Motion Study", "move")
+        g.small(self.act_asm_couple, "Couple Mates", "angle")
+        g.small(self.act_asm_uncouple, "Remove Coupling", "mate_undo")
 
         out = r.page("Export")
         g = out.group("Several at Once")
@@ -2875,6 +2883,8 @@ class MainWindow(QMainWindow):
                    "should move, then a point, edge or face on the part it goes to.",
         "parallel": "Pick a face, round face or edge on each of two parts.",
         "angle": "Pick a face, round face or edge on each of two parts.",
+        "turn": "Pick a flat face or straight edge on the part that turns, then on the other part a flat face "
+                "or edge to measure from and the round face or edge it turns about.",
         "tangent": "Pick a round face on one part and a flat or round face on the other.",
         "center": "Pick one or two faces on the part to centre, then two parallel faces on the part "
                   "it centres between.",
@@ -2911,7 +2921,8 @@ class MainWindow(QMainWindow):
         parts = list(dict.fromkeys(name for name, _r, _w in picks))
         mine = [p for p in picks if parts and p[0] == parts[0]]
         theirs = [p for p in picks if len(parts) > 1 and p[0] == parts[1]]
-        want = {"insert": (2, 2), "center": ((1, 2), 2), "rigid": ((1, 99), (1, 99))}.get(kind, (1, 1))
+        want = {"insert": (2, 2), "center": ((1, 2), 2), "rigid": ((1, 99), (1, 99)),
+                "turn": (1, 2)}.get(kind, (1, 1))
         fits = lambda n, w: n in (range(w[0], w[1] + 1) if isinstance(w, tuple) else (w,))   # noqa: E731
         if len(parts) != 2 or not fits(len(mine), want[0]) or not fits(len(theirs), want[1]):
             self._say(self._MATE_HELP[kind])
@@ -2940,9 +2951,19 @@ class MainWindow(QMainWindow):
                     offset = self._value("Gap", "Gap or offset (mm, 0 for touching / flush / centred):", 0.0, -1e6)
                 elif kind == "angle":
                     offset = self._value("Angle", "Angle between them (degrees):", 90.0, 0.0)
+                elif kind == "turn":
+                    offset = self._value("Turn", "Turned by (degrees, either way, any number of turns):", 0.0, -1e6)
                 if offset is None:
                     return
-                if kind == "center":
+                if kind == "turn":
+                    # of the two picks on the other part, the round face or edge is the axis;
+                    # two alike: the first is measured from, the second is the axis
+                    flat = [r for _n, r, _w in theirs if r.get("select") == "plane"]
+                    ref, axis = theirs[0][1], theirs[1][1]
+                    if len(flat) == 1 and theirs[0][1] is not flat[0]:
+                        ref, axis = axis, ref
+                    new.append(asm.mate("turn", a, mine[0][1], b, ref, offset, face_b2=axis))
+                elif kind == "center":
                     new.append(asm.mate("center", a, mine[0][1], b, theirs[0][1], offset,
                                         mine[1][1] if len(mine) > 1 else None, theirs[1][1]))
                 else:
@@ -2974,9 +2995,97 @@ class MainWindow(QMainWindow):
         if not self._assembly or not self._assembly.mates:
             self._say("There is no mate to remove.")
             return
-        m = self._assembly.mates.pop()
-        if not self._save_and_show(self._assembly, f"Removed the {m.kind} mate between {m.a} and {m.b}."):
-            self._assembly.mates.append(m)
+        asm = self._assembly
+        index = len(asm.mates) - 1
+        m, couplings = asm.remove_mate(index)
+        gone = len(couplings) - len(asm.couplings)
+        note = f" and the coupling{'s' if gone > 1 else ''} that used it" if gone else ""
+        if not self._save_and_show(asm, f"Removed the {m.kind} mate between {m.a} and {m.b}{note}."):
+            asm.restore_mate(index, m, couplings)
+
+    def couple_mates(self, kind: str | None = None, driver: int | None = None, follower: int | None = None,
+                     value=None) -> dict | None:
+        """Tie one mate's angle or distance to another's: gear (value: ratio, or "20:40"
+        teeth), rack (pinion pitch diameter), screw (lead per turn) or cam (a table,
+        "0:0, 90:5, 180:10, 270:5, 360:0")."""
+        from forgecad.assembly.motion import TURNING, drivable_mates
+        asm = self._assembly
+        if not asm:
+            self._say("Open an assembly first.")
+            return None
+        idx = [i for i in drivable_mates(asm) if asm.mates[i].kind not in ("axial", "connect")]
+        if len(idx) < 2:
+            self._say("Coupling needs two mates with an angle or a distance: add turn, angle, mate or align mates first.")
+            return None
+        if kind is None:
+            names = {"Gear pair (angle drives angle)": "gear", "Rack and pinion (angle drives distance)": "rack",
+                     "Screw (angle drives distance)": "screw", "Cam (table of values)": "cam"}
+            text, ok = QInputDialog.getItem(self, "Couple mates", "Kind:", list(names), 0, False)
+            if not ok:
+                return None
+            kind = names[text]
+        labels = [f"{i + 1}. {asm.mates[i].kind}: {asm.mates[i].a} to {asm.mates[i].b} (now {asm.mates[i].offset:g})"
+                  for i in idx]
+        if driver is None:
+            text, ok = QInputDialog.getItem(self, "Couple mates", "Mate that drives:", labels, 0, False)
+            if not ok:
+                return None
+            driver = idx[labels.index(text)]
+        if follower is None:
+            rest = [t for t, i in zip(labels, idx) if i != driver]
+            text, ok = QInputDialog.getItem(self, "Couple mates", "Mate that follows:", rest, 0, False)
+            if not ok:
+                return None
+            follower = idx[labels.index(text)]
+        if value is None:
+            prompt, default = {
+                "gear": ("Teeth, driver:follower (20:40; add + for gears turning the same way), or a ratio:", "20:40"),
+                "rack": ("Pinion pitch diameter (mm; negative runs the rack the other way):", "20"),
+                "screw": ("Lead (mm per turn; negative for a left-hand thread):", "2"),
+                "cam": ("Driver:follower values, in order (a full turn ends where it starts):",
+                        "0:0, 90:5, 180:10, 270:5, 360:0")}[kind]
+            value, ok = QInputDialog.getText(self, "Couple mates", prompt, text=default)
+            if not ok:
+                return None
+        try:
+            text = str(value).replace(" ", "")
+            if kind == "cam":
+                args = {"table": [[float(v) for v in pair.split(":")] for pair in text.split(",") if pair]}
+                if any(len(pair) != 2 for pair in args["table"]):
+                    raise ValueError
+            elif kind == "gear" and ":" in text:
+                args = {"teeth": [int(v) for v in text.rstrip("+").split(":")], "same_way": text.endswith("+")}
+                if len(args["teeth"]) != 2:
+                    raise ValueError
+            else:
+                args = {{"gear": "ratio", "rack": "diameter", "screw": "lead"}[kind]: float(text)}
+        except ValueError:
+            self._say("That value could not be read. Use numbers, such as 20:40 for teeth or 0:0, 180:10, 360:0 "
+                      "for a cam.")
+            return None
+        before = ([dict(c) for c in asm.couplings], [m.offset for m in asm.mates])
+        c = self._run(lambda: asm.couple(kind, driver, follower, **args))
+        if c is None:
+            return None
+        d, f = asm.mates[driver], asm.mates[follower]
+        how = "by its table" if kind == "cam" else (f"{c['ratio']:.6g}{'°' if f.kind in TURNING else ' mm'} per "
+                                                    f"{'degree' if d.kind in TURNING else 'mm'}")
+        if not self._save_and_show(asm, f"{kind.capitalize()} coupling: the {f.kind} mate between {f.a} and {f.b} "
+                                        f"follows the {d.kind} mate between {d.a} and {d.b} ({how})."):
+            asm.couplings = before[0]
+            for mate, offset in zip(asm.mates, before[1]):
+                mate.offset = offset
+            return None
+        return c
+
+    def remove_last_coupling(self) -> None:
+        asm = self._assembly
+        if not asm or not asm.couplings:
+            self._say("There is no coupling to remove.")
+            return
+        c = asm.couplings.pop()
+        if not self._save_and_show(asm, f"Removed the {c['kind']} coupling."):
+            asm.couplings.append(c)
 
     def _asm_names(self, names: list) -> list:
         """Parts chosen in the list, else the bodies picked in the 3D view."""
@@ -3136,13 +3245,13 @@ class MainWindow(QMainWindow):
                 return None
             choice = idx[labels.index(text)]
         m = asm.mates[choice]
-        unit = "degrees" if m.kind == "angle" else "mm"
+        unit = "degrees" if m.kind in ("angle", "turn") else "mm"
         if start is None:
             start = self._value("Motion study", f"From ({unit}):", m.offset, -1e6)
             if start is None:
                 return None
         if end is None:
-            end = self._value("Motion study", f"To ({unit}):", m.offset + (90.0 if m.kind == "angle" else 50.0), -1e6)
+            end = self._value("Motion study", f"To ({unit}):", m.offset + (90.0 if m.kind in ("angle", "turn") else 50.0), -1e6)
             if end is None:
                 return None
         if steps is None:
