@@ -10,6 +10,15 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Assembly motion study (Assembly > Motion Study): drive one mate's offset or
+  angle from one value to another in steps; the assembly is solved at each
+  step (starting from the last, so parts move continuously), collisions and
+  mates that stop holding are found, and the clear ranges are reported ("first
+  collision at 55 mm: stop and car; clear 0 to 50 and 70 to 90"). The motion
+  then plays in the view and the mate goes back to its value. Tested (real
+  kernel): a car sliding along a rail hits a stop exactly between 55 and 65 mm
+  (touching at 50 and 70 is not a collision); playback steps through the
+  positions and restores the mate.
 - Drag handle on round faces: pick a hole wall and one arrow changes the
   hole's diameter; pick a fillet and it changes the radius (the status bar
   shows the new size as you drag). Click an arrow without dragging to type

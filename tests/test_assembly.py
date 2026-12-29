@@ -417,3 +417,66 @@ def test_hide_isolate_explode_and_edit_part_on_occt(occt_kernel, tmp_path, monke
     assert occt_kernel.signature(win.session.document.find(cap_body).result).bbox[5] == pytest.approx(18.0)
     win.session.document.dirty = False
     win.close()
+
+
+def test_motion_study_finds_the_collision_on_occt(occt_kernel, tmp_path):
+    from forgecad.assembly.motion import drivable_mates, sweep
+    _block(occt_kernel, tmp_path / "rail.fcad", 100.0, 20.0, 10.0)
+    _block(occt_kernel, tmp_path / "car.fcad", 10.0, 10.0, 10.0)
+    s = Session(occt_kernel)                                   # a stop, already at x = 60..70 on the rail
+    sid = _run(s, command="create_sketch", plane="XY", offset=10.0)["feature_id"]
+    _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=60.0, y1=0.0, x2=70.0, y2=20.0)
+    _run(s, command="create_extrude", sketch_id=sid, distance=10.0)
+    s.save(str(tmp_path / "stop.fcad"))
+    asm = Assembly(path=str(tmp_path / "slide.fcasm"))
+    asm.add("rail", "rail.fcad", grounded=True)
+    asm.add("stop", "stop.fcad", grounded=True)
+    asm.add("car", "car.fcad")
+    plane = lambda n, v: {"select": "plane", "normal": n, "value": v}          # noqa: E731
+    asm.mate("mate", "car", plane("Z", 0.0), "rail", plane("Z", 10.0))
+    asm.mate("align", "car", plane("Y", 0.0), "rail", plane("Y", 0.0))
+    slide = asm.mate("align", "car", plane("X", 0.0), "rail", plane("X", 0.0), offset=0.0)
+    i = asm.mates.index(slide)
+    assert i in drivable_mates(asm)
+    # the offset runs along the rail end face's outward normal (-X): -90 slides the car along +X
+    out = sweep(asm, occt_kernel, i, 0.0, -90.0, 18)           # every 5 mm
+    hits = [v for v, c in zip(out["values"], out["clashes"]) if c]
+    assert hits == [-55.0, -60.0, -65.0]                       # touching at 50 and 70 is not a clash
+    assert out["first_clash"] == -55.0 and out["clear"] == [(0.0, -50.0), (-70.0, -90.0)]
+    assert "First collision at -55 mm: stop and car" in out["summary"]
+    assert slide.offset == 0.0                                  # left as it was
+
+
+def test_motion_study_from_the_window_on_occt(occt_kernel, tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from forgecad.ui.main_window import MainWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail(a[2]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: pytest.fail(a[2]))
+    _block(occt_kernel, tmp_path / "rail.fcad", 100.0, 20.0, 10.0)
+    _block(occt_kernel, tmp_path / "car.fcad", 10.0, 10.0, 10.0)
+    asm = Assembly(path=str(tmp_path / "slide.fcasm"))
+    asm.add("rail", "rail.fcad", grounded=True)
+    asm.add("car", "car.fcad")
+    plane = lambda n, v: {"select": "plane", "normal": n, "value": v}          # noqa: E731
+    asm.mate("mate", "car", plane("Z", 0.0), "rail", plane("Z", 10.0))
+    asm.mate("align", "car", plane("Y", 0.0), "rail", plane("Y", 0.0))
+    asm.mate("align", "car", plane("X", 0.0), "rail", plane("X", 0.0))
+    save_assembly(asm, asm.path)
+    win = MainWindow(occt_kernel, use_3d_viewport=False)
+    said = []
+    monkeypatch.setattr(win, "_say", said.append)
+    win.open_assembly(asm.path)
+    out = win.motion_study(choice=2, start=0.0, end=-40.0, steps=4)
+    assert out["first_clash"] is None and "No collisions" in said[-1]
+    win._motion_timer.stop()                                    # play it by hand
+    seen = []
+    while win._motion_step():
+        car = next(f for f, n in win._asm_bodies.items() if n == "car")
+        seen.append(round(occt_kernel.signature(win.session.document.find(car).result).bbox[0], 6))
+    assert seen == [0.0, 10.0, 20.0, 30.0, 40.0]
+    assert win._assembly.mates[2].offset == 0.0                # back where it was
+    win.session.document.dirty = False
+    win.close()

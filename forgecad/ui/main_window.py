@@ -537,6 +537,7 @@ class MainWindow(QMainWindow):
         self.act_asm_toggle_explode = asm_menu.addAction("Show E&xploded / Assembled", self.toggle_exploded)
         self.act_asm_clear_explode = asm_menu.addAction("Clear Explode Steps", self.clear_explode)
         asm_menu.addSeparator()
+        self.act_asm_motion = asm_menu.addAction("&Motion Study (drive a mate, find collisions)...", self.motion_study)
         self.act_asm_check = asm_menu.addAction("Check &Interference", self.check_interference)
         self.act_asm_step = asm_menu.addAction("&Export Assembly STEP...", self.export_assembly_step)
         view_menu = mb.addMenu("&View")
@@ -3011,6 +3012,74 @@ class MainWindow(QMainWindow):
         asm.explode, asm.exploded = [], False
         if not self._save_and_show(asm, "Explode steps cleared."):
             asm.explode, asm.exploded = before
+
+    def motion_study(self, choice: int | None = None, start: float | None = None, end: float | None = None,
+                     steps: int | None = None, animate: bool = True) -> dict | None:
+        """Drive one mate's offset or angle through a range, report where parts collide, then
+        play the motion in the view."""
+        from forgecad.assembly.motion import drivable_mates, sweep
+        asm = self._assembly
+        if not asm:
+            self._say("Open an assembly first.")
+            return None
+        idx = drivable_mates(asm)
+        if not idx:
+            self._say("No mate with an offset or angle to drive: add an align, mate, axial or angle mate first.")
+            return None
+        if choice is None:
+            labels = [f"{asm.mates[i].kind}: {asm.mates[i].a} to {asm.mates[i].b} (now {asm.mates[i].offset:g})"
+                      for i in idx]
+            text, ok = QInputDialog.getItem(self, "Motion study", "Mate to drive:", labels, 0, False)
+            if not ok:
+                return None
+            choice = idx[labels.index(text)]
+        m = asm.mates[choice]
+        unit = "degrees" if m.kind == "angle" else "mm"
+        if start is None:
+            start = self._value("Motion study", f"From ({unit}):", m.offset, -1e6)
+            if start is None:
+                return None
+        if end is None:
+            end = self._value("Motion study", f"To ({unit}):", m.offset + (90.0 if m.kind == "angle" else 50.0), -1e6)
+            if end is None:
+                return None
+        if steps is None:
+            steps, ok = QInputDialog.getInt(self, "Motion study", "Steps:", 20, 1, 500)
+            if not ok:
+                return None
+        out = self._run(lambda: sweep(asm, self.kernel, choice, start, end, steps, self._asm_parts))
+        if out is None:
+            return None
+        self._say(out["summary"])
+        if animate:
+            self._motion = {"asm": asm, "mate": choice, "values": out["values"], "i": 0, "saved": m.offset}
+            from PySide6.QtCore import QTimer
+            self._motion_timer = QTimer(self)
+            self._motion_timer.setInterval(120)
+            self._motion_timer.timeout.connect(self._motion_step)
+            self._motion_timer.start()
+        return out
+
+    def _motion_step(self) -> bool:
+        """Show the next step of a played motion; False when it has finished (and the mate is
+        back where it was)."""
+        mo = getattr(self, "_motion", None)
+        if not mo:
+            return False
+        asm, m = mo["asm"], mo["asm"].mates[mo["mate"]]
+        if mo["i"] >= len(mo["values"]) or self._assembly is not asm:
+            m.offset = mo["saved"]
+            self._motion = None
+            if getattr(self, "_motion_timer", None):
+                self._motion_timer.stop()
+            if self._assembly is asm:
+                self._show_assembly(asm, self._asm_parts)
+            return False
+        m.offset = mo["values"][mo["i"]]
+        mo["i"] += 1
+        self._show_assembly(asm, self._asm_parts)
+        self.statusBar().showMessage(f"Motion: {m.offset:g}")
+        return True
 
     def check_interference(self) -> None:
         if not self._assembly:
