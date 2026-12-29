@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Example files: `python -m forgecad.tools.make_examples examples` (the setup
+  scripts run it) writes a plate with its drawing (a broken-out section in
+  the front view), a geared assembly ready for a motion study, and a
+  pocketed part with roughing and rest-roughing G-code. README, "Verifying",
+  says what to try with each. Tested: the files are written, load again and
+  hold what they should. The two setup-script lines are written, not run
+  (no Windows or desktop Linux here).
 - 3D roughing enters the stock by a ramp or a helix instead of plunging
   (File > Export 3D Roughing G-code asks which). Ramp: each cut goes down the
   step-down along its own line, to and fro, at 3 degrees (`ramp_angle`).

@@ -67,6 +67,9 @@ QT_QPA_PLATFORM=offscreen "$VPY" -m pytest -q -rs && tests_ok=1 || tests_ok=0
 step "End-to-end check on the real geometry kernel"
 "$VPY" scripts/verify_milestone1.py out && e2e_ok=1 || e2e_ok=0
 
+step "Example files (examples/)"
+"$VPY" -m forgecad.tools.make_examples examples || echo "The example files could not be written (see above); ForgeCAD itself is not affected."
+
 step "Application menu, desktop and .fcad files"
 BIN="$HOME/.local/bin"; APPS="$HOME/.local/share/applications"; MIME="$HOME/.local/share/mime"
 mkdir -p "$BIN" "$APPS" "$MIME/packages"

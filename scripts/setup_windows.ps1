@@ -43,6 +43,10 @@ Step "End-to-end check on the real geometry kernel"
 & $venvPy scripts\verify_milestone1.py out
 $e2eOk = ($LASTEXITCODE -eq 0)
 
+Step "Example files (examples\)"
+& $venvPy -m forgecad.tools.make_examples examples
+if ($LASTEXITCODE -ne 0) { Write-Host "The example files could not be written (see above); ForgeCAD itself is not affected." -ForegroundColor Yellow }
+
 Step "Desktop shortcut"
 $pythonw = Join-Path $root ".venv\Scripts\pythonw.exe"
 $shell = New-Object -ComObject WScript.Shell

@@ -59,6 +59,7 @@ python scripts/verify_milestone1.py out     # headless end-to-end on OCCT
 python -m forgecad                          # the application
 python -m forgecad.tools.batch_export SRC OUT --format step
 python -m forgecad.tools.run_commands script.json out.fcad   # JSON command scripts
+python -m forgecad.tools.make_examples examples             # example part, drawing, assembly, G-code
 ```
 
 ## Adding a modeling feature

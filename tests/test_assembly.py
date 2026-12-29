@@ -621,6 +621,26 @@ def test_gear_rack_and_cam_couplings_on_occt(occt_kernel, tmp_path):
     assert all(not p for p in out["problems"])
 
 
+def test_make_examples_command_line_on_occt(occt_kernel, tmp_path, capsys):
+    from forgecad.cam.surface import read_moves
+    from forgecad.drafting.model import load_drawing
+    from forgecad.drafting.session import DraftSession
+    from forgecad.tools.make_examples import main
+    out = tmp_path / "examples"
+    assert main([str(out)]) == 0
+    said = capsys.readouterr().out
+    for name in ("plate.fcad", "plate.fcdrw", "plate.pdf", "gears.fcasm", "pocket.fcad", "pocket_rough_8mm.nc",
+                 "pocket_rest_3mm.nc"):
+        assert (out / name).stat().st_size > 0 and name in said
+    asm = load_assembly(str(out / "gears.fcasm"))
+    assert [c["kind"] for c in asm.couplings] == ["gear", "rack"] and solve(asm, occt_kernel)["problems"] == []
+    ds = DraftSession(occt_kernel, load_drawing(str(out / "plate.fcdrw")))
+    assert len(ds.geoms[ds.drawing.sheets[0].views[0].id].hatch) == 2 and ds.detached == 0
+    rough, rest = (read_moves((out / n).read_text()) for n in ("pocket_rough_8mm.nc", "pocket_rest_3mm.nc"))
+    assert len(rough) > 100 and len(rest) > 100
+    assert main(["--help"]) == 2
+
+
 def test_couple_mates_from_the_window_on_occt(occt_kernel, tmp_path, monkeypatch):
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

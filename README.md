@@ -159,6 +159,26 @@ python -m forgecad                         # 3. the application itself
      dialog opens. Restart ForgeCAD: the key still works.
    - Make an unsaved change, wait a minute, end the process from Task Manager,
      start again: the recovery prompt appears.
+   - Example files: the setup script writes an `examples` folder (or run
+     `python -m forgecad.tools.make_examples examples`). With them:
+     - **Assembly > Open Assembly**, `gears.fcasm`. **Assembly > Motion Study**,
+       choose the first *turn* mate, from 0 to 360 in 24 steps: wheel 1 turns
+       once, wheel 2 twice the other way, the car slides along the base
+       (62.8 mm, a 20 mm pinion's turn) and the summary says where each went.
+       The assembly panel lists the gear and rack couplings.
+     - **Drawing > Open Drawing**, `plate.fcdrw`: the front view is cut away
+       round the first hole and hatched. With the Broken-out tool, click a
+       box round the second hole in the front view, double-click the last
+       corner, then click that hole's centre in the top view. **Drawing >
+       Remove Broken-out Sections** takes them off the selected view.
+     - Open `pocket_rough_8mm.nc` and `pocket_rest_3mm.nc` in a G-code
+       simulator: the first ramps into each level and never plunges; the
+       second runs only round the pocket's corners, down the slot and over
+       the last layer of floor. Do not cut from either until a simulator run
+       looks right.
+   - Import an STL of a part with a domed or ball-nosed feature (**File >
+     Import**): the report lists what was rebuilt (e.g. "dome R6") and what
+     was left as facets.
 
 If the viewport stays blank or the application reports that the 3D viewport
 could not start, the rest of the application still works; send the log file
