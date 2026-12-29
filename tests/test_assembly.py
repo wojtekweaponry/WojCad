@@ -563,6 +563,20 @@ def test_coupling_rules(fake_kernel):
         pytest.approx([0.0, 2.5, 5.0, 5.0, 0.0, 2.5, 5.0])
     cam["repeat"] = None
     assert [asm.coupled_value(cam, v) for v in (-10, 400)] == [0.0, 0.0]
+    # limits (stops) on a mate's value
+    for args, why in (((99,), "Choose"), ((i4, 0.0, 1.0), "no distance or angle"), ((i3, 5.0, 1.0), "above the highest"),
+                      ((i3, float("nan"), None), "must be a number")):
+        with pytest.raises(AssemblyError, match=why):
+            asm.set_limits(*args)
+    asm.set_limits(i3, None, 4.5)
+    assert sl.limits == [None, 4.5] and asm.limit_problems() == []          # the slide is at 4 now
+    t1.offset = 10.0
+    asm.apply_couplings()
+    assert asm.limit_problems() == ["The align mate between d and a is at 5 mm, above its limit of 4.5 mm."]
+    asm.set_limits(i3)
+    assert sl.limits is None and asm.limit_problems() == []
+    t1.offset = 100.0
+    asm.apply_couplings()
     # removing a mate takes the couplings that used it and renumbers the rest; it can be put back
     extra = asm.mate("align", "d", _plane("Y", 0.0), "a", _plane("Y", 0.0), 1.0)
     asm.couple("rack", i1, asm.mates.index(extra), diameter=-20.0)
@@ -611,6 +625,14 @@ def test_gear_rack_and_cam_couplings_on_occt(occt_kernel, tmp_path):
     assert [(c["kind"], c["ratio"]) for c in again.couplings] == [(c["kind"], c["ratio"]) for c in asm.couplings]
     again.mates[i1].offset = 90.0
     assert solve(again, occt_kernel)["problems"] == [] and again.mates[i2].offset == pytest.approx(-180.0)
+    # a stop on the car's slide: the study shows how far the wheel can turn before it
+    asm.set_limits(i3, -80.0, None)
+    out = sweep(asm, occt_kernel, i1, 0.0, 360.0, 24)          # every 15 degrees; -80 mm is reached at 229.2
+    assert out["clear"] == [(0.0, 225.0)] and out["first_clash"] is None
+    assert "From 240° the mates cannot all hold" in out["summary"] and "below its limit of -80 mm" in out["summary"]
+    save_assembly(asm, asm.path)
+    assert load_assembly(asm.path).mates[i3].limits == [-80.0, None]
+    asm.set_limits(i3)
     # a cam instead of the rack: the car rises 20 mm over half a turn and comes back
     asm.couplings.pop()
     asm.couple("cam", i1, i3, table=[[0, -40.0], [180, -60.0], [360, -40.0]])
@@ -669,6 +691,13 @@ def test_couple_mates_from_the_window_on_occt(occt_kernel, tmp_path, monkeypatch
         seen.append(round(occt_kernel.signature(win.session.document.find(car).result).bbox[0], 5))
     assert seen == [40.0, 50.0, 60.0]
     assert [win._assembly.mates[i].offset for i in (i1, i2, i3)] == [0.0, 0.0, -40.0]
+    win.mate_limits(i1, "one, two")
+    assert "comma between them" in said[-1] and win._assembly.mates[i1].limits is None
+    win.mate_limits(i1, "-90, 180")
+    assert win._assembly.mates[i1].limits == [-90.0, 180.0] and "limits -90 to 180" in said[-1]
+    assert load_assembly(asm.path).mates[i1].limits == [-90.0, 180.0]
+    win.mate_limits(i1, "")
+    assert win._assembly.mates[i1].limits is None and "has no limits" in said[-1]
     win.remove_last_coupling()
     assert [c["kind"] for c in win._assembly.couplings] == ["gear"] and "Removed the cam coupling" in said[-1]
     win.remove_last_mate()                                      # the car's slide: no coupling used it any more

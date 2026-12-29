@@ -539,6 +539,7 @@ class MainWindow(QMainWindow):
         self.act_asm_undo = asm_menu.addAction("&Remove Last Mate", self.remove_last_mate)
         self.act_asm_couple = asm_menu.addAction("Coup&le Two Mates (gear, rack, screw, cam)...", self.couple_mates)
         self.act_asm_uncouple = asm_menu.addAction("Remove Last Coupl&ing", self.remove_last_coupling)
+        self.act_asm_limits = asm_menu.addAction("Mate Li&mits (stops)...", self.mate_limits)
         asm_menu.addSeparator()
         self.act_asm_edit_part = asm_menu.addAction("&Edit Part (picked or selected in the list)", self.edit_assembly_part)
         self.act_asm_back = asm_menu.addAction("&Back to Assembly", self.back_to_assembly)
@@ -787,6 +788,7 @@ class MainWindow(QMainWindow):
         g.large(self.act_asm_motion, "Motion Study", "move")
         g.small(self.act_asm_couple, "Couple Mates", "angle")
         g.small(self.act_asm_uncouple, "Remove Coupling", "mate_undo")
+        g.small(self.act_asm_limits, "Mate Limits", "ground")
 
         out = r.page("Export")
         g = out.group("Several at Once")
@@ -3077,6 +3079,48 @@ class MainWindow(QMainWindow):
                 mate.offset = offset
             return None
         return c
+
+    def mate_limits(self, index: int | None = None, text: str | None = None) -> None:
+        """Set, change or clear the lowest and highest value a mate may take ("-30, 90";
+        a side left empty has no limit; nothing at all clears them)."""
+        from forgecad.assembly.model import LIMITABLE
+        asm = self._assembly
+        if not asm:
+            self._say("Open an assembly first.")
+            return
+        idx = [i for i, m in enumerate(asm.mates) if m.kind in LIMITABLE]
+        if not idx:
+            self._say("No mate with a distance or an angle to limit.")
+            return
+        if index is None:
+            labels = [f"{i + 1}. {asm.mates[i].kind}: {asm.mates[i].a} to {asm.mates[i].b} (now {asm.mates[i].offset:g})"
+                      for i in idx]
+            choice, ok = QInputDialog.getItem(self, "Mate limits", "Mate:", labels, 0, False)
+            if not ok:
+                return
+            index = idx[labels.index(choice)]
+        mate = asm.mates[index]
+        if text is None:
+            now = "" if not mate.limits else ", ".join("" if v is None else f"{v:g}" for v in mate.limits)
+            text, ok = QInputDialog.getText(self, "Mate limits", "Lowest, highest (a side left empty has no limit; "
+                                                                 "empty clears):", text=now)
+            if not ok:
+                return
+        parts = [p.strip() for p in text.split(",")] if text.strip() else ["", ""]
+        try:
+            if len(parts) != 2:
+                raise ValueError
+            low, high = (float(p) if p else None for p in parts)
+        except ValueError:
+            self._say("Type the lowest and highest value with a comma between them, such as -30, 90.")
+            return
+        before = mate.limits
+        if self._run(lambda: asm.set_limits(index, low, high) or True) is None:
+            return
+        said = "no limits" if mate.limits is None else "limits " + " to ".join("any" if v is None else f"{v:g}"
+                                                                               for v in mate.limits)
+        if not self._save_and_show(asm, f"The {mate.kind} mate between {mate.a} and {mate.b} has {said}."):
+            mate.limits = before
 
     def remove_last_coupling(self) -> None:
         asm = self._assembly

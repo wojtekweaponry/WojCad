@@ -151,7 +151,8 @@ Status after 0.11.0:
   drawings with parts lists; an assembly panel (show/hide, isolate, Edit Part
   and back); exploded views; motion studies driving one mate with collision
   ranges; a signed turn mate and gear, rack, screw and cam couplings that
-  follow the driven mate. Next: path couplings, limits, editing a part in place
+  follow the driven mate; mate limits (stops) that solving and motion
+  studies report. Next: path couplings, editing a part in place
   without leaving the assembly, explode lines in drawings.
 - Modeling: fill patterns, patterns cut from a body and editable; hole
   patterns found in any solid and respaced as one; drag handles on flat

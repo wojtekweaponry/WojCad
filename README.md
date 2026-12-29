@@ -288,7 +288,8 @@ Linux). This is the least-proven part of the release - see Known limitations.
   with the edge they look at.
 - Assemblies: couplings tie mate values together (gear, rack, screw, cam
   table); they do not read tooth counts or cam shapes off the parts, and
-  there is no path coupling or mate limits yet; mates are solved part by part in the order parts were
+  there is no path coupling yet; mate limits are reported when passed,
+  not enforced by stopping the parts; mates are solved part by part in the order parts were
   placed.
 - Spline-only imports: faces that do not validate after conversion stay
   splines (blends, some hole walls), so a hole there reads as a plain

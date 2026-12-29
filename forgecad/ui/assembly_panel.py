@@ -43,7 +43,9 @@ class AssemblyPanel(QTreeWidget):
             for m in asm.mates:
                 if comp.name in (m.a, m.b):
                     other = m.b if m.a == comp.name else m.a
-                    child = QTreeWidgetItem(item, [f"{m.kind} with {other}", ""])
+                    stops = "" if not m.limits else "limits " + " to ".join("any" if v is None else f"{v:g}"
+                                                                             for v in m.limits)
+                    child = QTreeWidgetItem(item, [f"{m.kind} with {other}", stops])
                     child.setIcon(0, icon({"rigid": "rigid", "turn": "angle"}.get(m.kind, m.kind if m.kind in (
                         "mate", "align", "axial", "connect", "parallel", "angle", "tangent", "center") else "mate")))
                     child.setFlags(Qt.ItemFlag.ItemIsEnabled)

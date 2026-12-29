@@ -25,6 +25,8 @@ An assembly (.fcasm, JSON) lists components and mates:
                mid-plane between two faces of the other (or a face, axis or point
                of the first lies on it);
     "rigid"    the two parts keep their present relative position (locked).
+  A mate with a distance or an angle may have limits (lowest, highest): a stop.
+  Solving reports a mate past its limit; a motion study shows where it is reached.
   "Insert" (a pin or bolt into a hole) is an axial mate plus a mate of the
   shoulder face: two mates.
 
@@ -84,6 +86,7 @@ class Mate:
     face_a2: dict | None = None                  # "center": the second face on each side
     face_b2: dict | None = None                  # "turn": the axis on b that a turns about
     relative: list | None = None                 # "rigid": placement of a in b's frame
+    limits: list | None = None                   # [lowest, highest] the offset may be; None: free that side
 
 
 @dataclass
@@ -199,6 +202,38 @@ class Assembly:
                 left.remove(c)
         return done
 
+    def set_limits(self, index: int, low: float | None = None, high: float | None = None) -> None:
+        """How far a mate's distance or angle may go (a stop): motion studies and solving
+        report where it is passed. Both None takes the limits off."""
+        if not isinstance(index, int) or not 0 <= index < len(self.mates):
+            raise AssemblyError("Choose the mate to limit.")
+        m = self.mates[index]
+        if m.kind not in LIMITABLE:
+            raise AssemblyError(f"A {m.kind} mate has no distance or angle to limit.")
+        for v in (low, high):
+            if v is not None and not math.isfinite(float(v)):
+                raise AssemblyError("A limit must be a number.")
+        if low is not None and high is not None and float(low) > float(high):
+            raise AssemblyError("The lowest value is above the highest.")
+        m.limits = None if low is None and high is None else [None if low is None else float(low),
+                                                              None if high is None else float(high)]
+
+    def limit_problems(self) -> list[str]:
+        """One sentence for every mate whose value is past a limit."""
+        out = []
+        for m in self.mates:
+            if not m.limits:
+                continue
+            low, high = m.limits
+            unit = "°" if m.kind in ("angle", "turn") else " mm"
+            if low is not None and m.offset < low - 1e-9:
+                out.append(f"The {m.kind} mate between {m.a} and {m.b} is at {m.offset:g}{unit}, below its limit "
+                           f"of {low:g}{unit}.")
+            elif high is not None and m.offset > high + 1e-9:
+                out.append(f"The {m.kind} mate between {m.a} and {m.b} is at {m.offset:g}{unit}, above its limit "
+                           f"of {high:g}{unit}.")
+        return out
+
     def remove_mate(self, index: int) -> tuple:
         """Take a mate out with the couplings that use it; returns (mate, couplings before)
         so the caller can put them back with `restore_mate`."""
@@ -283,6 +318,7 @@ class Assembly:
 
 KINDS = ("mate", "align", "axial", "connect", "parallel", "angle", "turn", "tangent", "center", "rigid")
 COUPLINGS = ("gear", "rack", "screw", "cam")
+LIMITABLE = ("mate", "align", "angle", "turn", "tangent", "center")
 
 
 def check_reference(rule: dict) -> None:
@@ -325,6 +361,11 @@ def load_assembly(path: str) -> Assembly:
     for m in data.get("mates", []):
         asm.mate(m["kind"], m["a"], m.get("face_a", {}), m["b"], m.get("face_b", {}), m.get("offset", 0.0),
                  m.get("face_a2"), m.get("face_b2"), m.get("relative"))
+        if m.get("limits"):
+            try:
+                asm.set_limits(len(asm.mates) - 1, *m["limits"])
+            except (TypeError, ValueError):
+                raise AssemblyError(f"'{os.path.basename(path)}' has mate limits that cannot be read.") from None
     for step in data.get("explode", []):
         asm.add_explode_step(step.get("parts", []), step.get("move", [0, 0, 0]))
     asm.exploded = bool(data.get("exploded", False)) and bool(asm.explode)
@@ -767,6 +808,7 @@ def solve(assembly: Assembly, kernel: GeometryKernel, parts: dict[str, Shape] | 
                 err = _residual(m, _world(mine, placement[m.a]), _world(theirs, placement[m.b]))
             if err > TOL * 10:
                 problems.append(f"The {m.kind} mate between {m.a} and {m.b} cannot also hold (off by {err:.4g}).")
+    problems += assembly.limit_problems()
     for comp in assembly.components:
         comp.placement = placement[comp.name].tolist()
     shapes = {c.name: kernel.transform(parts[c.name], "matrix", {"rows": c.placement})

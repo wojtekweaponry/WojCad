@@ -10,6 +10,13 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- Assemblies: mate limits (Assembly > Mate Limits): a lowest and highest
+  value for a mate's distance or angle, a stop. Solving reports a mate past
+  its limit, and a motion study shows how far the driven mate can go before
+  any mate, a coupled follower included, reaches one. Shown in the assembly
+  panel and saved in the .fcasm. Tested (real kernel): with a stop on the
+  rack-driven car a wheel's study is clear from 0 to 225 degrees and names
+  the limit at 240; set and cleared from the window.
 - Example files: `python -m forgecad.tools.make_examples examples` (the setup
   scripts run it) writes a plate with its drawing (a broken-out section in
   the front view), a geared assembly ready for a motion study, and a

@@ -31,7 +31,9 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
   `remove_breakouts`; stored on the view as `ref["breakouts"]`; Drawing tab > Broken-out).
 
 - Assembly couplings (`Assembly.couple` / `apply_couplings`, `couplings` in the .fcasm:
-  gear, rack, screw, cam) and the signed `turn` mate (`face_b2` is the axis on b).
+  gear, rack, screw, cam), the signed `turn` mate (`face_b2` is the axis on b), mate limits
+  (`Mate.limits`, `Assembly.set_limits`, reported by `solve` and `sweep`).
+- Example files: `python -m forgecad.tools.make_examples examples` (setup scripts run it).
 
 - STL spheres and rings (`occt_meshfeat.py`: `_curved`, `_fit_sphere`, `_fit_torus`, `_via_shell`,
   ball-nosed holes as `Stack` with `nose`). Rounds on circular edges of bosses/holes are found
@@ -49,7 +51,7 @@ github.com/wojtekweaponry/WojCad. 486 tests pass on Linux; check the CI branches
 
 1. STL: rounds on circular edges (revolved profile per boss/hole, see above).
 2. Drawings: revolved sections; auxiliary views turned to their edge.
-3. Assemblies: mate limits, path couplings.
+3. Assemblies: path couplings.
 4. CAM: waterline passes; router mode for 2D profiles.
 5. Keep ROADMAP.md (and the project copy) in step with the above.
 
