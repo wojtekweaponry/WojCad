@@ -253,8 +253,9 @@ Linux). This is the least-proven part of the release - see Known limitations.
 - Linux needs X11 or XWayland for the viewport.
 - Flat patterns need straight bends and corner relief where flanges meet;
   K-factor is one value per part.
-- 2D profile G-code has no router (Z / tool-radius) mode; 3D milling is
-  finishing passes only (no roughing step-downs yet).
+- 2D profile G-code has no router (Z / tool-radius) mode; 3D roughing
+  plunges straight down (no ramps or helical entry yet) and has no rest
+  machining.
 - Drawings: no broken-out or revolved sections; offset sections show a line
   where the cut steps; auxiliary views are drawn level, not turned to line up
   with the edge they look at.

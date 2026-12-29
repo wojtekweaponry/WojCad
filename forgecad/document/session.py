@@ -203,6 +203,41 @@ class Session:
             raise ExchangeError(f"Unknown G-code source '{source}'.")
         return write_gcode(entities, path, settings, title=self.document.name, offsetter=self.kernel.offset_contour)
 
+    def export_rough_gcode(self, path: str, tool=None, settings=None, quality: str = "fine") -> dict:
+        """3D roughing G-code (step-down levels clearing the stock box down to the part, an
+        allowance left for finishing; see cam/roughing.py). Checked for gouges and for the
+        stock left, and read back."""
+        import os
+        import tempfile
+        from forgecad.cam.roughing import RoughSettings, check, rough, write_gcode
+        from forgecad.cam.surface import Tool
+        from forgecad.exchange.stl import export_stl, read_stl
+        tool = tool or Tool("flat", 6.0)
+        settings = settings or RoughSettings()
+        bodies = self.document.valid_bodies()
+        if not bodies:
+            raise ExchangeError("There is no valid solid body to machine.")
+        with tempfile.TemporaryDirectory() as tmp:
+            stl_path = os.path.join(tmp, "part.stl")
+            stl = export_stl(self.kernel, [b.result for b in bodies], stl_path, quality)
+            if not stl.ok:
+                raise ExchangeError("The part could not be meshed for machining: " + " ".join(stl.problems))
+            triangles = read_stl(stl_path)
+        levels = rough(triangles, tool, settings)
+        if not levels:
+            raise ExchangeError("Nothing to rough: the stock top is at the part.")
+        verdict = check(triangles, tool, levels, settings)
+        if verdict["gouge"] > 1e-6:
+            raise ExchangeError(f"The roughing would cut {verdict['gouge']:.4f} mm into the finishing allowance; "
+                                "not written.")
+        report = write_gcode(levels, path, tool, settings, title=self.document.name)
+        report.update(verdict)
+        report["summary"] = (f"3D roughing G-code: {report['levels']} levels, {report['cuts']} cuts, "
+                             f"{report['length']:.0f} mm of cutting (about {report['minutes']:.1f} min at "
+                             f"{settings.feed:g} mm/min); {settings.allowance:g} mm left for finishing, at most "
+                             f"{verdict['left']:.2f} mm on sloped walls; read back and checked: {path}")
+        return report
+
     def export_raster_gcode(self, path: str, tool=None, settings=None, quality: str = "fine") -> dict:
         """3D raster finishing G-code over every valid body (ball or flat end mill, drop
         cutter on the verified STL mesh; see cam/surface.py). The path is checked for

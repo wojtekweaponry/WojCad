@@ -227,6 +227,7 @@ class MainWindow(QMainWindow):
         self.act_batch = a("&Batch Export...", self.batch_export)
         self.act_export_section = a("Export &Section as DXF...", self.export_section_dxf)
         self.act_export_raster = a("Export 3D &Finishing G-code (mill)...", self.export_raster_gcode)
+        self.act_export_rough = a("Export 3D &Roughing G-code (mill)...", self.export_rough_gcode)
         self.act_export_set = a("Export Se&t (several formats at once)...", self.export_set)
         self.act_export_set_again = a("Export Set A&gain", self.export_set_again, "Ctrl+Shift+E")
         self.act_export_drawing = a("Export &Drawing (DXF + printable SVG)...", self.export_drawing, "Ctrl+D")
@@ -237,7 +238,7 @@ class MainWindow(QMainWindow):
         file_menu.addActions(self._export_actions)
         file_menu.addActions([self.act_export_set, self.act_export_set_again])
         file_menu.addAction(self.act_export_section)
-        file_menu.addAction(self.act_export_raster)
+        file_menu.addActions([self.act_export_rough, self.act_export_raster])
         file_menu.addAction(self.act_export_drawing)
         file_menu.addAction(self.act_batch)
         file_menu.addSeparator()
@@ -797,6 +798,7 @@ class MainWindow(QMainWindow):
         g = out.group("Machining")
         g.small(self.act_sel_gcode, "Face G-code", "gcode")
         g.small(self.act_sketch_gcode, "Sketch G-code", "gcode")
+        g.small(self.act_export_rough, "3D Roughing", "gcode")
         g.small(self.act_export_raster, "3D Finishing", "gcode")
         g = out.group("Bring In")
         g.large(self.act_import, "Import", "import")
@@ -3290,6 +3292,32 @@ class MainWindow(QMainWindow):
         if report:
             self._say(report["summary"])
             QMessageBox.information(self, APP_NAME, report["summary"])
+
+    def export_rough_gcode(self) -> None:
+        from forgecad.cam.roughing import RoughSettings
+        from forgecad.cam.surface import Tool
+        if not self.session.document.valid_bodies():
+            self._say("Build a body first: 3D roughing machines the solid bodies.")
+            return
+        d = self._value("3D roughing", "Flat end mill diameter (mm):", 6.0, 0.1)
+        if d is None:
+            return
+        values = []
+        for label, default in (("Step-down (mm):", 0.25 * d), ("Stepover (mm):", 0.5 * d),
+                               ("Allowance left for finishing (mm):", 0.3)):
+            v = self._value("3D roughing", label, default, 0.0)
+            if v is None:
+                return
+            values.append(v)
+        base = os.path.splitext(self.session.document.path or self.session.document.name)[0]
+        path, _ = QFileDialog.getSaveFileName(self, "Save 3D roughing G-code", base + "_rough.nc",
+                                              "G-code (*.nc *.ngc *.tap *.gcode)")
+        if not path:
+            return
+        settings = RoughSettings(stepdown=values[0], stepover=values[1], allowance=values[2])
+        report = self._run(lambda: self.session.export_rough_gcode(path, Tool("flat", d), settings))
+        if report:
+            self._say(report["summary"])
 
     def export_face_dxf(self) -> None:
         faces = [sub for _fid, sub in self._picked if self._is_face(sub)]

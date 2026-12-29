@@ -10,6 +10,14 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- 3D roughing G-code (File > Export 3D Roughing G-code; Export tab): step-down
+  levels clear a block of stock (the part's box plus a margin) down to the
+  part, leaving an even allowance for the finishing pass, with flat (or ball)
+  end mills. Each cut plunges at its level and lifts clear; every cutting
+  point is checked against the allowance-grown part, the stock left is
+  measured (at most a step-down on sloped walls), and the file is read back.
+  Tested (real kernel): a plate with a boss roughed in 3 mm steps leaves the
+  0.5 mm allowance untouched and never more than one step of stock.
 - McMaster-Carr parts by number (File > McMaster-Carr Part by Number; Tools >
   McMaster-Carr Settings): with the API access McMaster-Carr gives approved
   customers (client certificate plus account), ForgeCAD subscribes to the
