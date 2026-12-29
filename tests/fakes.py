@@ -411,6 +411,12 @@ class FakeKernel(GeometryKernel):
     def subshapes(self, shape, kind):
         return []
 
+    def solids(self, shape):
+        return [shape]
+
+    def step_parts(self, path):
+        return [(n, c, (0.0, 0.0, 0.0)) for n, c in self.step_appearance(path)]
+
     def selector_for(self, sub):
         raise KernelError("Picking is not available in the test kernel.")
 

@@ -216,6 +216,7 @@ class MainWindow(QMainWindow):
         self.act_save = a("&Save", self.save_document, K.Save)
         self.act_save_as = a("Save &As...", self.save_document_as, "Ctrl+Shift+S")
         self.act_import = a("&Import...", self.import_file, "Ctrl+I")
+        self.act_import_separate = a("Import as Separate &Bodies (names, colours)...", self.import_separate)
         self.act_export = a("&Export STEP...", lambda: self.export_file("step"), "Ctrl+E")
         self.act_export_iges = a("Export &IGES...", lambda: self.export_file("iges"))
         self.act_export_stl = a("Export ST&L...", lambda: self.export_file("stl"))
@@ -230,7 +231,7 @@ class MainWindow(QMainWindow):
         self._export_actions = [self.act_export, self.act_export_iges, self.act_export_stl, self.act_export_3mf, self.act_export_3dm]
         file_menu.addActions([self.act_new, self.act_open, self.act_save, self.act_save_as])
         file_menu.addSeparator()
-        file_menu.addAction(self.act_import)
+        file_menu.addActions([self.act_import, self.act_import_separate])
         file_menu.addActions(self._export_actions)
         file_menu.addActions([self.act_export_set, self.act_export_set_again])
         file_menu.addAction(self.act_export_section)
@@ -3133,6 +3134,17 @@ class MainWindow(QMainWindow):
 
     def import_step(self) -> None:
         self.import_file()
+
+    def import_separate(self) -> None:
+        """Import a STEP file with one body per solid, names and colours as in the file."""
+        path, _ = QFileDialog.getOpenFileName(self, "Import as separate bodies", "", _IMPORT_FILTER)
+        if not path:
+            return
+        result = self._run(lambda: self.session.execute(ImportFile(path, split=True)))
+        if result:
+            for line in result["report"].splitlines():
+                self._say(line)
+            self.viewport.fit()
 
     # --- drafting -------------------------------------------------------------------
     @property

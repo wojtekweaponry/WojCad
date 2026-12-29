@@ -10,6 +10,11 @@ screen (rendering, mouse navigation), which must be checked by hand.
 ## Unreleased
 
 ### Added
+- File > Import as Separate Bodies: a STEP file with several parts (an
+  assembly from another program, say) comes in as one body per solid, each
+  with its name and colour from the file (parts inside assemblies included,
+  placed). Tested (real kernel): two named, coloured bodies written to STEP
+  come back as "Base plate" in red and "Riser" in blue with the right volumes.
 - Claude, built in (Tools > Claude Assistant, Ctrl+Shift+Space; Tools >
   Claude Settings for your API key and model): ask for an edit ("make the
   holes 8 mm") or a simple part ("a 60 x 40 x 6 bracket with two M5 holes")

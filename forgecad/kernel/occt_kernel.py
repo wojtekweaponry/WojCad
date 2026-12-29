@@ -2277,6 +2277,66 @@ class OcctKernel(GeometryKernel):
             out.append((name, colour))
         return out
 
+    def step_parts(self, path: str) -> list[tuple[str, tuple | None, tuple]]:
+        from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
+        from OCP.STEPCAFControl import STEPCAFControl_Reader
+        from OCP.TDF import TDF_Label, TDF_LabelSequence
+        from OCP.XCAFDoc import XCAFDoc_ColorGen, XCAFDoc_ColorSurf
+        if not os.path.isfile(path):
+            raise KernelError(f"File not found: {path}")
+        Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
+        app = XCAFApp_Application.GetApplication_s()
+        doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+        app.InitDocument(doc)
+        reader = STEPCAFControl_Reader()
+        reader.SetNameMode(True)
+        reader.SetColorMode(True)
+        if reader.ReadFile(path) != IFSelect_RetDone or not reader.Transfer(doc):
+            raise KernelError(f"'{os.path.basename(path)}' could not be read as a STEP file.")
+        tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+        paint = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
+        out = []
+
+        def name_of(label):
+            attr = TDataStd_Name()
+            return attr.Get().ToExtString() if label.FindAttribute(TDataStd_Name.GetID_s(), attr) else ""
+
+        def colour_of(*labels):
+            found = Quantity_Color()
+            for label in labels:
+                for kind in (XCAFDoc_ColorSurf, XCAFDoc_ColorGen):
+                    if paint.GetColor(tool.GetShape_s(label), kind, found):
+                        return tuple(found.Values(Quantity_TOC_RGB))
+            return None
+
+        def visit(label, loc_shape, name, colour):
+            if tool.IsAssembly_s(label):
+                comps = TDF_LabelSequence()
+                tool.GetComponents_s(label, comps)
+                for i in range(1, comps.Length() + 1):
+                    comp = comps.Value(i)
+                    ref = TDF_Label()
+                    target = ref if tool.GetReferredShape_s(comp, ref) else comp
+                    visit(target, tool.GetShape_s(comp), name_of(comp) or name_of(target),
+                          colour_of(comp, target) or colour)
+                return
+            for k, solid in enumerate(self.solids(Shape(loc_shape))):
+                box = Bnd_Box()
+                BRepBndLib.Add_s(solid.native, box)
+                x0, y0, z0, x1, y1, z1 = box.Get()
+                out.append((name or "Part", colour, ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)))
+        labels = TDF_LabelSequence()
+        tool.GetFreeShapes(labels)
+        for i in range(1, labels.Length() + 1):
+            label = labels.Value(i)
+            visit(label, tool.GetShape_s(label), name_of(label), colour_of(label))
+        return out
+
+    def solids(self, shape: Shape) -> list[Shape]:
+        found = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape.native, ta.TopAbs_SOLID, found)
+        return [Shape(found.FindKey(i)) for i in range(1, found.Extent() + 1)]
+
     def import_step(self, path: str) -> Shape:
         return self._read_xstep(STEPControl_Reader(), path, "STEP")
 

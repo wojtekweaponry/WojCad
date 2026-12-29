@@ -501,6 +501,15 @@ class GeometryKernel(ABC):
         """(name, colour or None) of each body in a STEP file, read through XDE."""
 
     @abstractmethod
+    def step_parts(self, path: str) -> list[tuple[str, tuple | None, tuple]]:
+        """(name, colour or None, bounding-box centre) of each solid in a STEP file, parts of
+        assemblies included (placed), for importing them as separate bodies."""
+
+    @abstractmethod
+    def solids(self, shape: Shape) -> list[Shape]:
+        """The separate solids of a shape (one for a single solid)."""
+
+    @abstractmethod
     def sweep(self, profile_plane: Plane, region: Region, path_plane: Plane, path: Sequence) -> Shape:
         """Sweep a closed profile along a chain of segments (Seg) lying in path_plane."""
 

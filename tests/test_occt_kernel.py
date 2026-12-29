@@ -2055,3 +2055,27 @@ def test_fill_and_hole_pattern_actions_in_the_window_on_occt(occt_kernel, tmp_pa
     assert "11.00 mm by 10.00 mm" in edit.found or "10.00 mm by 11.00 mm" in edit.found
     s.document.dirty = False
     win.close()
+
+
+def test_step_parts_keep_names_and_colours_as_separate_bodies(occt_kernel, tmp_path):
+    from forgecad.exchange.step import export_step
+    s = Session(occt_kernel)
+    shapes = []
+    for i, (x, h) in enumerate(((0.0, 10.0), (50.0, 20.0))):
+        sid = _run(s, command="create_sketch", plane="XY")["feature_id"]
+        _run(s, command="sketch_add_rectangle", sketch_id=sid, x1=x, y1=0.0, x2=x + 30.0, y2=20.0)
+        shapes.append(s.document.find(_run(s, command="create_extrude", sketch_id=sid, distance=h)["feature_id"]).result)
+    path = str(tmp_path / "two.step")
+    export_step(occt_kernel, shapes, path, "mm", names=["Base plate", "Riser"],
+                colours=[(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)])
+    parts = occt_kernel.step_parts(path)
+    assert sorted(p[0] for p in parts) == ["Base plate", "Riser"]
+    t = Session(occt_kernel)
+    r = t.execute_dict({"command": "import_file", "path": path, "split": True})
+    assert len(r["feature_ids"]) == 2
+    names = {t.document.find(f).name: t.document.properties["colours"][f] for f in r["feature_ids"]}
+    assert names == {"Base plate": "#FF0000", "Riser": "#0000FF"}
+    riser = next(t.document.find(f) for f in r["feature_ids"] if t.document.find(f).name == "Riser")
+    assert occt_kernel.signature(riser.result).volume == pytest.approx(30 * 20 * 20)
+    one = Session(occt_kernel).execute_dict({"command": "import_file", "path": path})
+    assert "feature_ids" not in one                     # without split: one body, as before

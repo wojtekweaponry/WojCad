@@ -1551,6 +1551,7 @@ class ImportFile(Command):
     heal: str = "auto"
     tolerance: float = 0.01
     merge: bool = True
+    split: bool = False        # STEP: one body per solid, keeping each part's name and colour
 
     def validate(self, document) -> None:
         from forgecad.exchange.importer import FORMATS, HEAL_POLICIES
@@ -1568,6 +1569,25 @@ class ImportFile(Command):
     def apply(self, document, kernel) -> dict[str, Any]:
         from forgecad.exchange.importer import import_geometry
         shape, report = import_geometry(kernel, self.path, self.heal, float(self.tolerance), bool(self.merge))
+        if self.split:
+            parts = _split_parts(kernel, self.path, shape)
+            if len(parts) > 1:
+                ids = []
+                colours = dict(document.properties.get("colours", {}))
+                for name, solid, colour in parts:
+                    taken = {x.name for x in document.features}
+                    label = name if name and name not in taken else document.unique_name(name or "Import")
+                    f = create_feature("imported_body", document.new_feature_id(), label,
+                                       {"source": os.path.basename(self.path), "brep": kernel.serialize(solid),
+                                        "report": report.text()})
+                    document.add_feature(f)
+                    ids.append(f.id)
+                    if colour:
+                        colours[f.id] = colour
+                document.properties["colours"] = colours
+                return {"feature_id": ids[-1], "feature_ids": ids, "healed": report.healed,
+                        "report": report.text() + f"\nSplit into {len(ids)} bodies, named as in the file.",
+                        "colour": ""}
         feature = create_feature(
             "imported_body", document.new_feature_id(), document.unique_name("Import"),
             {"source": os.path.basename(self.path), "brep": kernel.serialize(shape),
@@ -1579,6 +1599,31 @@ class ImportFile(Command):
             colours[feature.id] = colour
             document.properties["colours"] = colours
         return {"feature_id": feature.id, "healed": report.healed, "report": report.text(), "colour": colour}
+
+
+def _split_parts(kernel, path: str, shape) -> list:
+    """[(name, solid, '#RRGGBB' or '')]: the imported shape's solids, each given the name and
+    colour of the file's part nearest to it (STEP); plain numbered names otherwise."""
+    solids = kernel.solids(shape)
+    parts = []
+    if os.path.splitext(path)[1].lower() in (".step", ".stp"):
+        try:
+            parts = kernel.step_parts(path)
+        except Exception:                    # names are a nicety; the geometry is already in
+            parts = []
+    out = []
+    base = os.path.splitext(os.path.basename(path))[0]
+    for i, solid in enumerate(solids):
+        b = kernel.signature(solid).bbox
+        c = ((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2)
+        best = min(parts, key=lambda p: sum((x - y) ** 2 for x, y in zip(p[2], c)), default=None)
+        if best is not None and sum((x - y) ** 2 for x, y in zip(best[2], c)) < 1e-4:
+            name, colour = best[0], best[1]
+        else:
+            name, colour = f"{base} {i + 1}", None
+        hexc = "#{:02X}{:02X}{:02X}".format(*(round(v * 255) for v in colour)) if colour else ""
+        out.append((name, solid, hexc))
+    return out
 
 
 def _file_colour(kernel, path: str) -> str:
