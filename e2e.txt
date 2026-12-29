@@ -1,0 +1,21 @@
+Kernel: OCP 7.9.3.1.1   Output folder: out
+
+[PASS] 3. New document
+[PASS] 4. Sketch on the XY plane
+[PASS] 5. Rectangle 40 x 30 and circle R5
+[PASS] 6. Extrude 10 mm into a valid solid - volume 11214.601837 mm^3, expected 11214.601837; 
+[PASS] 8. Save native document - out/milestone1.fcad
+[PASS] 9. Reopen and rebuild from history
+[32;1m
+*******************************************************************
+******        Statistics on Transfer (Write)                 ******[0m
+[32;1m
+*******************************************************************
+******        Transfer Mode = 0  I.E.  As Is       ******[0m
+[32;1m******        Transferring Shape, ShapeType = 2                      ******[0m
+[32;1m** WorkSession : Sending all data[0m
+[32;1m Step File Name : out/milestone1.step(442 ents)  Write  Done[0m
+[PASS] 10. Export STEP (reopened and compared) - Exported and verified milestone1.step (STEP): 1 solid(s), volume 11214.602 mm^3, units mm, body names kept.
+[PASS] 11. Import STEP and verify geometry - volume 11214.601837 mm^3. 
+
+8/8 steps passed.
