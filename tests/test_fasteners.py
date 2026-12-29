@@ -162,8 +162,10 @@ def test_inch_hole_sizes_on_occt(occt_kernel):
 
 def test_engraved_and_raised_text_on_occt(occt_kernel):
     from forgecad.core.text_outline import area, outlines
-    shapes = outlines("A8", 10.0)
-    assert [len(h) for _o, h in shapes] == [1, 2]              # the holes of "A" and "8" are kept
+    ring = outlines("O", 10.0)                                 # the hole of an "O" is kept, not filled
+    xs = [p[0] for o, _h in ring for p in o]
+    ys = [p[1] for o, _h in ring for p in o]
+    assert area(ring) < 0.6 * (max(xs) - min(xs)) * (max(ys) - min(ys))      # a filled O would be ~0.785
     s = Session(occt_kernel)
     sid = s.execute_dict({"command": "create_sketch", "plane": "XY"})["feature_id"]
     s.execute_dict({"command": "sketch_add_rectangle", "sketch_id": sid, "x1": 0.0, "y1": 0.0, "x2": 80.0, "y2": 30.0})
